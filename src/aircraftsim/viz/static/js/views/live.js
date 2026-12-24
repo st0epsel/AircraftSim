@@ -28,7 +28,8 @@ function gridTexture() {
 export class LiveView {
   constructor(canvas) {
     this.canvas = canvas;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    // Log depth: near 5 cm (cockpit) to 20 km (horizon) without z-fighting.
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color("#9ec9f0");
@@ -42,9 +43,12 @@ export class LiveView {
 
     const tex = gridTexture();
     tex.repeat.set(20000 / 50, 20000 / 50);
+    // Ground and runway are flat layers drawn first without depth writes, so they never
+    // z-fight each other (or hide the aircraft) however coarse the depth buffer is.
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(20000, 20000),
-      new THREE.MeshLambertMaterial({ map: tex }));
+      new THREE.MeshLambertMaterial({ map: tex, depthWrite: false }));
     ground.rotation.x = -Math.PI / 2;
+    ground.renderOrder = -3;
     this.scene.add(ground);
     this._buildRunway();
     this._buildProps();
@@ -75,13 +79,19 @@ export class LiveView {
 
   _buildRunway() {
     const len = 800, wid = 30;
-    const rw = new THREE.Mesh(new THREE.BoxGeometry(wid, 0.06, len), new THREE.MeshLambertMaterial({ color: "#4a4d52" }));
-    rw.position.copy(nedToThree([len / 2 - 60, 0, -0.03]));
+    const rw = new THREE.Mesh(new THREE.PlaneGeometry(wid, len),
+      new THREE.MeshLambertMaterial({ color: "#4a4d52", depthWrite: false }));
+    rw.rotation.x = -Math.PI / 2;
+    rw.renderOrder = -2;
+    rw.position.copy(nedToThree([len / 2 - 60, 0, -0.01]));
     this.scene.add(rw);
-    const m = new THREE.MeshBasicMaterial({ color: "#f2f2f2" });
+    const m = new THREE.MeshBasicMaterial({ color: "#f2f2f2", depthWrite: false });
+    const dash = new THREE.PlaneGeometry(0.6, 12);
     for (let n = -40; n < len - 80; n += 30) {
-      const d = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.07, 12), m);
-      d.position.copy(nedToThree([n + 6, 0, -0.035]));
+      const d = new THREE.Mesh(dash, m);
+      d.rotation.x = -Math.PI / 2;
+      d.renderOrder = -1; // markings over the asphalt
+      d.position.copy(nedToThree([n + 6, 0, -0.02]));
       this.scene.add(d);
     }
   }

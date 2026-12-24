@@ -78,11 +78,18 @@ def parse_table(el) -> dict:
     blocks = el.findall("tableData")
 
     def rows_of(block):
-        return [list(map(float, ln.split())) for ln in block.text.strip().splitlines() if ln.strip()]
+        return [
+            list(map(float, ln.split())) for ln in block.text.strip().splitlines() if ln.strip()
+        ]
 
     if len(vars_) == 1:
         r = np.array(rows_of(blocks[0]))
-        return {"op": "table", "vars": [vars_["row"]], "grids": [r[:, 0].tolist()], "data": r[:, 1].tolist()}
+        return {
+            "op": "table",
+            "vars": [vars_["row"]],
+            "grids": [r[:, 0].tolist()],
+            "data": r[:, 1].tolist(),
+        }
 
     def two_d(block):
         rows = rows_of(block)
@@ -118,7 +125,10 @@ def parse_expr(el) -> dict:
     if tag == "property":
         name = el.text.strip()
         if name.startswith("-"):
-            return {"op": "product", "args": [{"op": "value", "v": -1.0}, {"op": "property", "name": name[1:]}]}
+            return {
+                "op": "product",
+                "args": [{"op": "value", "v": -1.0}, {"op": "property", "name": name[1:]}],
+            }
         return {"op": "property", "name": name}
     if tag == "table":
         return parse_table(el)
@@ -158,9 +168,16 @@ def mass_properties(root_dir: str, model: str) -> dict:
         # JSBSim reports the products already as tensor entries (J = [[Ixx, -Ixy, -Ixz], ...]
         # in the usual notation) in the structural frame; body axes flip x and z, which
         # leaves J_xz unchanged and negates J_xy and J_yz.
-        "inertia_kgm2": (j * SLUG * FT**2 * np.array([[1, -1, 1], [-1, 1, -1], [1, -1, 1]])).tolist(),
+        "inertia_kgm2": (
+            j * SLUG * FT**2 * np.array([[1, -1, 1], [-1, 1, -1], [1, -1, 1]])
+        ).tolist(),
         "jsbsim_version": jsbsim.__version__,
     }
+
+
+def _child_float(el, tag: str, default: float = 0.0) -> float:
+    child = el.find(tag)
+    return float(child.text) if child is not None else default
 
 
 def parse_ground(root, cg) -> list[dict]:
@@ -169,7 +186,6 @@ def parse_ground(root, cg) -> list[dict]:
         loc = _location(c.find("location"))
         brake = c.find("brake_group")
         steer = c.find("max_steer")
-        get = lambda tag, default=0.0: float(c.find(tag).text) if c.find(tag) is not None else default  # noqa: E731
         out.append(
             {
                 "name": c.get("name"),
@@ -177,9 +193,11 @@ def parse_ground(root, cg) -> list[dict]:
                 "pos_b_m": struct_to_body(loc, cg),
                 "k_N_m": _num(c.find("spring_coeff"), _SPRING),
                 "c_N_s_m": _num(c.find("damping_coeff"), _DAMP),
-                "mu_static": get("static_friction"),
-                "mu_dynamic": get("dynamic_friction", get("static_friction")),
-                "mu_rolling": get("rolling_friction"),
+                "mu_static": _child_float(c, "static_friction"),
+                "mu_dynamic": _child_float(
+                    c, "dynamic_friction", _child_float(c, "static_friction")
+                ),
+                "mu_rolling": _child_float(c, "rolling_friction"),
                 "max_steer_rad": _num(steer, _ANGLE, "DEG") if steer is not None else 0.0,
                 "brake": brake is not None and brake.text.strip() not in ("NONE", ""),
             }
@@ -191,7 +209,11 @@ def _tables_by_name(el) -> dict:
     out = {}
     for t in el.findall("table"):
         rows = np.array(
-            [list(map(float, ln.split())) for ln in t.find("tableData").text.strip().splitlines() if ln.strip()]
+            [
+                list(map(float, ln.split()))
+                for ln in t.find("tableData").text.strip().splitlines()
+                if ln.strip()
+            ]
         )
         out[t.get("name")] = rows
     return out
