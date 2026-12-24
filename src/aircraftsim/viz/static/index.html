@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AircraftSim viewer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/static/style.css">
+<script type="importmap">
+{ "imports": {
+    "three": "/static/vendor/three/three.module.js",
+    "three/OrbitControls": "/static/vendor/three/OrbitControls.js"
+} }
+</script>
+</head>
+<body>
+<header>
+  <div class="brand">AircraftSim</div>
+  <nav id="tabs">
+    <button data-tab="live" class="active">Live</button>
+    <button data-tab="cube">3D Cube</button>
+    <button data-tab="top">Top View</button>
+    <button data-tab="gamepad">Gamepad</button>
+  </nav>
+  <div class="controls">
+    <select id="vehicle" title="vehicle"></select>
+    <select id="spawn" title="spawn"></select>
+    <button id="btn-reset" title="Reset (R)">Reset</button>
+    <button id="btn-pause" title="Pause (Space)">Pause</button>
+    <label class="chk"><input type="checkbox" id="chk-record"> Record</label>
+  </div>
+  <div class="status">
+    <span id="st-ws" class="pill bad">offline</span>
+    <span id="st-input" class="pill">no input</span>
+    <span id="st-failsafe" class="pill hidden bad">FAILSAFE</span>
+    <span id="st-hold" class="pill hidden bad" title="The sim is frozen because no controls arrived for over 1 s">HOLD · no controls</span>
+  </div>
+</header>
+
+<main>
+  <section id="tab-live" class="tab active">
+    <canvas id="live-canvas"></canvas>
+    <div id="hud">
+      <div class="hud-left">
+        <div class="hud-big"><span id="hud-ias">0</span><small> m/s</small></div>
+        <div class="hud-label">airspeed</div>
+        <div class="hud-row">α <span id="hud-alpha">0</span>° β <span id="hud-beta">0</span>°</div>
+      </div>
+      <canvas id="hud-adi" width="220" height="220"></canvas>
+      <div class="hud-right">
+        <div class="hud-big"><span id="hud-alt">0</span><small> m</small></div>
+        <div class="hud-label">height AGL</div>
+        <div class="hud-row">hdg <span id="hud-hdg">0</span>° · vs <span id="hud-vs">0</span> m/s</div>
+      </div>
+      <div class="hud-bottom">
+        <canvas id="hud-sticks" width="260" height="110"></canvas>
+        <div class="hud-row"><span id="hud-mode">MANUAL</span> · t=<span id="hud-t">0</span>s · cam <span id="hud-cam">chase</span> (C)</div>
+      </div>
+    </div>
+    <div id="live-msg" class="toast hidden"></div>
+  </section>
+
+  <section id="tab-cube" class="tab">
+    <canvas id="cube-canvas"></canvas>
+    <div class="overlay-info" id="cube-info"></div>
+  </section>
+
+  <section id="tab-top" class="tab">
+    <canvas id="top-canvas"></canvas>
+    <div class="overlay-info" id="top-info"></div>
+  </section>
+
+  <section id="tab-gamepad" class="tab scroll">
+    <div class="pad-grid">
+      <div class="card">
+        <h3>Device</h3>
+        <p id="pad-device">No gamepad detected. Plug in the radio (EdgeTX: USB → Joystick) and move a stick.</p>
+        <label>Input source
+          <select id="pad-source"><option value="auto">auto (gamepad, else keyboard)</option><option value="keyboard">keyboard only</option></select>
+        </label>
+        <h3>Raw axes</h3>
+        <div id="pad-axes"></div>
+        <div class="btnrow">
+          <button id="pad-cal">Calibrate</button>
+          <button id="pad-reset">Reset mapping</button>
+        </div>
+        <p class="hint" id="pad-cal-hint">Calibrate: click, move every stick and switch through its full range, centre the sticks, then click "Done".</p>
+      </div>
+      <div class="card">
+        <h3>Mapping</h3>
+        <table id="pad-map"></table>
+        <label>Deadband <input type="number" id="pad-deadband" step="0.01" min="0" max="0.3"></label>
+        <label>Expo <input type="number" id="pad-expo" step="0.05" min="0" max="0.9"></label>
+        <h3>Output</h3>
+        <div id="pad-out"></div>
+      </div>
+      <div class="card">
+        <h3>Keyboard</h3>
+        <ul class="keys">
+          <li><b>← →</b> roll, <b>↑ ↓</b> pitch (↓ = pull up), <b>A D</b> yaw</li>
+          <li><b>W S</b> throttle up / down, <b>B</b> brake (hold), <b>F</b> flaps</li>
+          <li><b>1</b> manual / acro, <b>2</b> stabilised / angle, <b>X</b> arm toggle</li>
+          <li><b>R</b> reset, <b>Space</b> pause, <b>C</b> camera, <b>T G</b> pitch trim</li>
+        </ul>
+        <h3>EdgeTX notes</h3>
+        <ul class="keys">
+          <li>Model → USB Joystick: mode <i>Classic</i> is enough; replug USB after changing it.</li>
+          <li>Default mapping assumes AETR: CH1 roll, CH2 pitch, CH3 throttle, CH4 yaw, CH5 arm, CH6 mode.</li>
+          <li>Run Calibrate once: EdgeTX axes are slightly asymmetric around centre.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <aside id="logs-panel" class="hidden">
+    <h3>Trajectories</h3>
+    <label class="chk"><input type="checkbox" id="chk-live-trail" checked> current flight</label>
+    <div id="log-list"></div>
+    <button id="btn-refresh-logs">Refresh logs</button>
+    <div class="scrub">
+      <input type="range" id="scrub" min="0" max="1000" value="1000">
+      <div class="btnrow"><button id="btn-play">▶</button><span id="scrub-t">t = –</span></div>
+    </div>
+  </aside>
+</main>
+
+<script type="module" src="/static/js/app.js"></script>
+</body>
+</html>

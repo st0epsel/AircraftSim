@@ -1,0 +1,66 @@
+:root {
+  --bg: #11151c; --panel: #1a202a; --line: #2c3442; --fg: #e6e9ef; --muted: #8b95a7;
+  --accent: #4ea1ff; --good: #3fb950; --bad: #f85149; --warn: #d29922;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg);
+  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
+header { height: 44px; display: flex; align-items: center; gap: 14px; padding: 0 12px;
+  background: var(--panel); border-bottom: 1px solid var(--line); }
+.brand { font-weight: 700; letter-spacing: .3px; }
+nav button, .controls button, .btnrow button, #logs-panel button {
+  background: transparent; color: var(--fg); border: 1px solid var(--line); border-radius: 6px;
+  padding: 4px 10px; cursor: pointer; }
+nav button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+button:hover { border-color: var(--accent); }
+select, input[type=number] { background: var(--bg); color: var(--fg); border: 1px solid var(--line);
+  border-radius: 6px; padding: 3px 6px; }
+.controls { display: flex; gap: 6px; align-items: center; }
+.status { margin-left: auto; display: flex; gap: 6px; }
+.pill { padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); color: var(--muted); }
+.pill.good { color: var(--good); border-color: var(--good); }
+.pill.bad { color: var(--bad); border-color: var(--bad); }
+.hidden { display: none !important; }
+.chk { display: inline-flex; gap: 4px; align-items: center; }
+main { position: absolute; top: 44px; left: 0; right: 0; bottom: 0; }
+.tab { display: none; position: absolute; inset: 0; }
+.tab.active { display: block; }
+.tab.scroll { overflow: auto; }
+.tab canvas#live-canvas, .tab canvas#cube-canvas, .tab canvas#top-canvas { width: 100%; height: 100%; display: block; }
+body.with-logs #tab-cube, body.with-logs #tab-top { right: 280px; }
+#logs-panel { position: absolute; top: 0; right: 0; bottom: 0; width: 280px; padding: 10px;
+  background: var(--panel); border-left: 1px solid var(--line); overflow: auto; }
+#log-list { margin: 8px 0; display: flex; flex-direction: column; gap: 4px; }
+#log-list label { display: flex; gap: 6px; align-items: center; word-break: break-all; }
+#log-list .swatch { width: 10px; height: 10px; border-radius: 2px; flex: none; }
+.scrub { margin-top: 12px; }
+.scrub input { width: 100%; }
+.overlay-info { position: absolute; left: 10px; top: 10px; background: rgba(17,21,28,.75);
+  border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; color: var(--muted); pointer-events: none; }
+
+/* HUD */
+#hud { position: absolute; inset: 0; pointer-events: none; color: #fff; text-shadow: 0 1px 2px #000; }
+.hud-left { position: absolute; left: 24px; top: 50%; transform: translateY(-50%); }
+.hud-right { position: absolute; right: 24px; top: 50%; transform: translateY(-50%); text-align: right; }
+.hud-big { font-size: 34px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.hud-big small { font-size: 14px; font-weight: 400; }
+.hud-label { color: #cfd6e2; text-transform: uppercase; font-size: 11px; letter-spacing: 1px; }
+.hud-row { margin-top: 4px; font-variant-numeric: tabular-nums; }
+#hud-adi { position: absolute; right: 24px; bottom: 24px; width: 180px; height: 180px; opacity: .9; }
+.hud-bottom { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); text-align: center; }
+.toast { position: absolute; left: 50%; top: 16px; transform: translateX(-50%); background: rgba(0,0,0,.7);
+  padding: 6px 14px; border-radius: 6px; }
+
+/* Gamepad tab */
+.pad-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 12px; padding: 12px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+.card h3 { margin: 4px 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); }
+.card label { display: block; margin: 6px 0; }
+.axis { display: grid; grid-template-columns: 54px 1fr 54px; gap: 8px; align-items: center; margin: 3px 0; }
+.bar { position: relative; height: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.bar .fill { position: absolute; top: 0; bottom: 0; background: var(--accent); }
+.bar .mid { position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--line); }
+#pad-map td { padding: 3px 6px; }
+.hint { color: var(--muted); }
+.keys { padding-left: 18px; margin: 4px 0; }
+.btnrow { display: flex; gap: 6px; align-items: center; margin: 8px 0; }

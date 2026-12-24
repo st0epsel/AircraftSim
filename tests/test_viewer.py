@@ -1,0 +1,279 @@
+"""Viewer side: frame conventions, log round-trips, live-session safety logic and the
+WebSocket/HTTP API (with a fake source, so no JAX compile is needed)."""
+
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from aircraftsim.app.live import FAILSAFE_TIMEOUT, HOLD_TIMEOUT, LiveSession
+from aircraftsim.frames import (
+    C_NED_TO_THREE,
+    ned_to_three,
+    quat_ned_to_three,
+    quat_to_dcm_np,
+    quat_xyzw_to_dcm,
+    three_to_ned,
+)
+from aircraftsim.viz.protocol import ControlFrame, VehicleInfo
+from aircraftsim.viz.recorder import Recorder, list_logs, load_log, write_batch
+from aircraftsim.viz.server import create_app
+
+
+def quat_from_euler(phi, theta, psi):
+    cr, sr = np.cos(phi / 2), np.sin(phi / 2)
+    cp, sp = np.cos(theta / 2), np.sin(theta / 2)
+    cy, sy = np.cos(psi / 2), np.sin(psi / 2)
+    return np.array(
+        [
+            cr * cp * cy + sr * sp * sy,
+            sr * cp * cy - cr * sp * sy,
+            cr * sp * cy + sr * cp * sy,
+            cr * cp * sy - sr * sp * cy,
+        ]
+    )
+
+
+# ------------------------------------------------------------------ frames
+def test_ned_to_three_axes():
+    np.testing.assert_allclose(ned_to_three([1, 0, 0]), [0, 0, -1])  # north -> -z
+    np.testing.assert_allclose(ned_to_three([0, 1, 0]), [1, 0, 0])  # east -> +x
+    np.testing.assert_allclose(ned_to_three([0, 0, 1]), [0, -1, 0])  # down -> -y
+    p = np.random.default_rng(0).normal(size=(5, 3))
+    np.testing.assert_allclose(three_to_ned(ned_to_three(p)), p)
+    assert np.isclose(np.linalg.det(C_NED_TO_THREE), 1.0)  # proper rotation (right-handed)
+
+
+@pytest.mark.parametrize(
+    "euler, nose_three",
+    [
+        ((0, 0, 0), [0, 0, -1]),  # heading north
+        ((0, 0, np.pi / 2), [1, 0, 0]),  # heading east
+        ((0, np.pi / 6, 0), [0, 0.5, -np.sqrt(3) / 2]),  # 30 deg nose up
+    ],
+)
+def test_known_attitudes(euler, nose_three):
+    q3 = quat_ned_to_three(quat_from_euler(*euler))
+    # The mesh is built in FRD and mapped by C into its model frame; the nose is FRD +x.
+    nose = quat_xyzw_to_dcm(q3) @ C_NED_TO_THREE @ np.array([1.0, 0, 0])
+    np.testing.assert_allclose(nose, nose_three, atol=1e-12)
+
+
+def test_quaternion_mapping_is_conjugation():
+    rng = np.random.default_rng(1)
+    for _ in range(20):
+        q = rng.normal(size=4)
+        q /= np.linalg.norm(q)
+        r3 = quat_xyzw_to_dcm(quat_ned_to_three(q))
+        np.testing.assert_allclose(
+            r3, C_NED_TO_THREE @ quat_to_dcm_np(q) @ C_NED_TO_THREE.T, atol=1e-12
+        )
+
+
+# ---------------------------------------------------------------- recorder
+def _frame(t, n=0.0):
+    return {
+        "t": t,
+        "pos": [n, 0.0, -10.0],
+        "quat": [1.0, 0, 0, 0],
+        "airspeed": 20.0,
+        "altitude": 10.0,
+    }
+
+
+def test_recorder_roundtrip_and_decimation(tmp_path):
+    rec = Recorder(tmp_path, {"vehicle": "test"}, rate_hz=10.0)
+    for k in range(100):  # 100 frames at 100 Hz -> 10 Hz in the log
+        rec.add(_frame(k * 0.01, n=k * 0.2))
+    rec.close()
+    assert rec.n_frames == 10
+    log = load_log(rec.path)
+    assert log["meta"]["vehicle"] == "test"
+    ep = log["episodes"][0]
+    assert len(ep["t"]) == 10
+    np.testing.assert_allclose(ep["t"][:3], [0.0, 0.1, 0.2])
+    np.testing.assert_allclose(ep["pos"][1], [2.0, 0.0, -10.0])
+
+
+def test_recorder_tolerates_truncated_line(tmp_path):
+    rec = Recorder(tmp_path, {"vehicle": "test"})
+    for k in range(5):
+        rec.add(_frame(k / 30), force=True)
+    rec.close()
+    with rec.path.open("a") as fh:
+        fh.write('{"t": 0.2, "pos": [1, 2')  # session killed mid-write
+    assert len(load_log(rec.path)["episodes"][0]["t"]) == 5
+
+
+def test_batch_npz_roundtrip(tmp_path):
+    t = np.linspace(0, 1, 50)
+    pos = np.random.default_rng(2).normal(size=(3, 50, 3))
+    path = tmp_path / "eval.npz"
+    write_batch(path, t, pos, meta={"policy": "pid"})
+    log = load_log(path, max_points=25)
+    assert log["meta"]["policy"] == "pid"
+    assert len(log["episodes"]) == 3
+    assert len(log["episodes"][0]["t"]) == 25
+    assert [e["name"] for e in list_logs(tmp_path)] == ["eval.npz"]
+
+
+# ------------------------------------------------------------ live session
+class FakeSource:
+    """Point mass that moves north at a speed proportional to the throttle."""
+
+    info = VehicleInfo(name="fake", kind="fixed_wing", title="Fake", visual={"type": "fixed_wing"})
+
+    def __init__(self, *_):
+        self.t, self.n, self.last_control = 0.0, 0.0, None
+
+    def warmup(self):
+        pass
+
+    def reset(self, spawn="air"):
+        self.spawn = spawn
+        self.t, self.n = 0.0, 0.0
+        return self._frame({})
+
+    def step(self, control: ControlFrame, dt):
+        self.last_control = control
+        self.t += dt
+        self.n += 20.0 * control.sticks[3] * dt
+        return self._frame(control.model_dump())
+
+    def _frame(self, controls):
+        return {**_frame(self.t, self.n), "controls": controls}
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+def _session(tmp_path, clock=None):
+    s = LiveSession(
+        "fake",
+        "air",
+        frame_hz=50,
+        log_dir=tmp_path,
+        source_factory=FakeSource,
+        clock=clock or Clock(),
+    )
+    s.select("fake")
+    return s
+
+
+def _frames(msgs):
+    return [m for m in msgs if m["type"] == "frame"]
+
+
+def test_session_holds_until_controls_then_failsafe(tmp_path):
+    clock = Clock()
+    s = _session(tmp_path, clock)
+    src = s.source
+    # No controller yet: frozen in place, nothing recorded.
+    for _ in range(5):
+        (f,) = _frames(s.tick())
+    assert f["hold"] and f["t"] == 0.0 and s.recorder.n_frames == 0
+
+    s.handle({"type": "controls", "sticks": [0.3, -0.2, 0.1, 0.8], "mode": 0, "aux": [0, 0, 1, 0]})
+    (f,) = _frames(s.tick())
+    assert not f["hold"] and not f["failsafe"] and f["t"] > 0
+    assert src.last_control.sticks == [0.3, -0.2, 0.1, 0.8]
+
+    # Short dropout: RC failsafe -> neutral sticks, wings-level mode, throttle cut, still flying.
+    clock.now += 0.5 * (FAILSAFE_TIMEOUT + HOLD_TIMEOUT)
+    t_before = f["t"]
+    (f,) = _frames(s.tick())
+    assert f["failsafe"] and not f["hold"] and f["t"] > t_before
+    assert src.last_control.sticks == [0.0, 0.0, 0.0, 0.0] and src.last_control.mode == 1
+    assert src.last_control.aux[2] == 1  # arm state kept
+
+    # Long silence: frozen again.
+    clock.now += HOLD_TIMEOUT
+    t_frozen = _frames(s.tick())[0]["t"]
+    assert _frames(s.tick())[0]["t"] == t_frozen and _frames(s.tick())[0]["hold"]
+
+    # Controls come back: resumes.
+    s.handle({"type": "controls", "sticks": [0, 0, 0, 0.5]})
+    assert _frames(s.tick())[0]["t"] > t_frozen
+
+
+def test_session_reset_pause_and_recording(tmp_path):
+    clock = Clock()
+    s = _session(tmp_path, clock)
+    s.handle({"type": "controls", "sticks": [0, 0, 0, 1.0]})
+    for _ in range(20):
+        s.tick()
+    first_log = s.recorder.path
+    s.handle({"type": "reset", "spawn": "runway"})
+    msgs = s.tick()
+    events = [m["msg"] for m in msgs if m["type"] == "event"]
+    assert any(e.startswith("saved") for e in events) and "reset fake (runway)" in events
+    assert _frames(msgs)[0]["t"] < 0.05 and s.spawn == "runway"
+    assert first_log.exists() and load_log(first_log)["episodes"][0]["t"]
+
+    s.handle({"type": "pause", "value": True})
+    t0 = _frames(s.tick())[0]["t"]
+    assert _frames(s.tick())[0]["t"] == t0 and _frames(s.tick())[0]["paused"]
+    s.handle({"type": "pause", "value": False})
+    assert _frames(s.tick())[0]["t"] > t0
+
+    # Turning recording off closes the log; near-empty logs are discarded.
+    s.handle({"type": "record", "value": False})
+    assert s.recorder is None
+    s.close()
+
+
+# ----------------------------------------------------------------- server
+def test_websocket_and_log_api(tmp_path):
+    session = LiveSession("fake", "air", frame_hz=60, log_dir=tmp_path, source_factory=FakeSource)
+    session.select("fake")
+    app = create_app(session, log_dir=tmp_path)
+    with TestClient(app) as client:
+        assert client.get("/").status_code == 200
+        assert client.get("/static/js/app.js").status_code == 200
+        assert client.get("/static/vendor/three/three.module.js").status_code == 200
+        assert client.get("/api/status").json()["live"] is True
+
+        with client.websocket_connect("/ws/live") as ws:
+            hello = ws.receive_json()
+            assert hello["type"] == "hello" and hello["current"] == "fake"
+            frame = next(m for m in iter(ws.receive_json, None) if m["type"] == "frame")
+            assert frame["hold"]
+
+            for k in range(30):  # ~0.5 s of stick input at 60 Hz
+                ws.send_text(json.dumps({"type": "controls", "sticks": [0, 0, 0, 1.0], "seq": k}))
+                m = ws.receive_json()
+            for _ in range(10):
+                ws.send_text(json.dumps({"type": "controls", "sticks": [0, 0, 0, 1.0]}))
+                m = ws.receive_json()
+                if m["type"] == "frame" and not m["hold"]:
+                    break
+            assert m["type"] == "frame" and not m["hold"] and m["pos"][0] > 0
+            ws.send_text("not json")  # ignored, connection stays up
+            ws.send_text(json.dumps({"type": "reset", "spawn": "runway"}))
+            for _ in range(200):
+                m = ws.receive_json()
+                if m["type"] == "event" and m["msg"].startswith("saved"):
+                    break
+            saved = m["log_name"]
+
+        logs = client.get("/api/logs").json()
+        assert saved in [e["name"] for e in logs]
+        data = client.get(f"/api/logs/{saved}").json()
+        assert data["meta"]["vehicle"] == "fake" and data["episodes"][0]["t"]
+        assert client.get("/api/logs/..%2F..%2Fpyproject.toml").status_code == 404
+        assert client.get("/api/logs/missing.jsonl").status_code == 404
+
+
+def test_view_only_server(tmp_path):
+    with TestClient(create_app(None, log_dir=tmp_path)) as client:
+        assert client.get("/api/status").json()["live"] is False
+        with client.websocket_connect("/ws/live") as ws:
+            assert ws.receive_json()["info"] is None

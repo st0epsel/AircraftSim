@@ -1,0 +1,428 @@
+"""Fixed-wing aircraft: aerodynamic models, propulsion and the vehicle.
+
+Aerodynamics (pluggable, all smooth):
+
+* ``LinearAero``: Beard & McLain coefficient build-up with the sigmoid
+  linear -> flat-plate lift blend (``M``, ``alpha0``) extended to drag; the
+  pitching-moment alpha term uses ``sin(alpha)`` so it stays bounded post-stall.
+* ``TableAero``: alpha-scheduled coefficient tables (``aircraft/rc_trainer``).
+* ``JSBSimAero``: imported JSBSim function trees (``aircraft/c172p``).
+
+Propulsion: ``ElectricPropulsion`` (DC motor + propeller with quadratic
+C_T(J), C_Q(J) written without dividing by the prop speed, so it is smooth at
+standstill) and ``PistonPropulsion`` (power-limited engine).
+
+Actuator vector ``act`` = [aileron, elevator, rudder, flaps] in rad;
+``ext`` = [propeller speed rad/s]; ``ctrl`` = [pitch-hold integrator].
+Sign conventions (Beard & McLain): +aileron rolls right, +elevator pitches
+nose-down, +rudder yaws nose-left.
+"""
+
+from __future__ import annotations
+
+import equinox as eqx
+import jax
+import jax.numpy as jnp
+
+from ..actuators import first_order_rate_limited, limit_command
+from ..ground import ContactParams, contact_wrench
+from ..rigid_body import rigid_body_derivative
+from ..rotations import euler_from_quat
+from ..smooth import smooth_abs, smooth_sign, soft_clip, wrap_angle
+from ..vehicle import AirData, Vehicle, air_data, standard_outputs
+
+Array = jax.Array
+
+
+def wind_to_body(alpha: Array, beta: Array, f_w: Array) -> Array:
+    """Rotate a wind-axis vector (x along the relative wind) into body axes."""
+    ca, sa, cb, sb = jnp.cos(alpha), jnp.sin(alpha), jnp.cos(beta), jnp.sin(beta)
+    x, y, z = f_w[0], f_w[1], f_w[2]
+    return jnp.stack(
+        [ca * cb * x - ca * sb * y - sa * z, sb * x + cb * y, sa * cb * x - sa * sb * y + ca * z]
+    )
+
+
+def stall_blend(alpha: Array, m: Array, alpha0: Array) -> Array:
+    """Beard & McLain sigma(alpha): ~0 in attached flow, ~1 beyond +-alpha0.
+
+    sigma = (1 + A + B) / ((1 + A)(1 + B)), A = e^{-M(a-a0)}, B = e^{M(a+a0)}
+          = 1 - sigmoid(-M(a-a0)) * sigmoid(M(a+a0))   (overflow-free form)
+    """
+    return 1.0 - jax.nn.sigmoid(-m * (alpha - alpha0)) * jax.nn.sigmoid(m * (alpha + alpha0))
+
+
+# --------------------------------------------------------------------------- aero
+
+
+class LinearAero(eqx.Module):
+    S: Array
+    b: Array
+    c: Array
+    e: Array
+    CL0: Array
+    CLa: Array
+    CLq: Array
+    CLde: Array
+    CLdf: Array
+    CD0: Array
+    CDq: Array
+    CDde: Array
+    CDdf: Array
+    Cm0: Array
+    Cma: Array
+    Cmq: Array
+    Cmde: Array
+    Cmdf: Array
+    CY0: Array
+    CYb: Array
+    CYp: Array
+    CYr: Array
+    CYda: Array
+    CYdr: Array
+    Cl0: Array
+    Clb: Array
+    Clp: Array
+    Clr: Array
+    Clda: Array
+    Cldr: Array
+    Cn0: Array
+    Cnb: Array
+    Cnp: Array
+    Cnr: Array
+    Cnda: Array
+    Cndr: Array
+    M: Array
+    alpha0: Array
+
+    def coefficients(self, ad: AirData, omega: Array, act: Array):
+        da, de, dr, df = act[0], act[1], act[2], act[3]
+        a, bt = ad.alpha, ad.beta
+        vs = ad.airspeed_safe
+        ph = omega[0] * self.b / (2 * vs)
+        qh = omega[1] * self.c / (2 * vs)
+        rh = omega[2] * self.b / (2 * vs)
+        sig = stall_blend(a, self.M, self.alpha0)
+        sa, ca = jnp.sin(a), jnp.cos(a)
+        ar = self.b * self.b / self.S
+        cl_lin = self.CL0 + self.CLa * a
+        cl_fp = 2.0 * sa * jnp.sqrt(sa * sa + 1e-6) * ca
+        cl = (1 - sig) * cl_lin + sig * cl_fp + self.CLq * qh + self.CLde * de + self.CLdf * df
+        cd_lin = self.CD0 + cl_lin * cl_lin / (jnp.pi * self.e * ar)
+        cd_fp = self.CD0 + 2.0 * sa * sa
+        cd = (
+            (1 - sig) * cd_lin
+            + sig * cd_fp
+            + self.CDq * qh
+            + self.CDde * smooth_abs(de)
+            + self.CDdf * df
+        )
+        cm = self.Cm0 + self.Cma * sa + self.Cmq * qh + self.Cmde * de + self.Cmdf * df
+        cy = (
+            self.CY0
+            + self.CYb * bt
+            + self.CYp * ph
+            + self.CYr * rh
+            + self.CYda * da
+            + self.CYdr * dr
+        )
+        cll = (
+            self.Cl0
+            + self.Clb * bt
+            + self.Clp * ph
+            + self.Clr * rh
+            + self.Clda * da
+            + self.Cldr * dr
+        )
+        cn = (
+            self.Cn0
+            + self.Cnb * bt
+            + self.Cnp * ph
+            + self.Cnr * rh
+            + self.Cnda * da
+            + self.Cndr * dr
+        )
+        return cd, cy, cl, cll, cm, cn
+
+    def forces_moments(self, ad: AirData, omega: Array, act: Array, height_agl: Array, **_):
+        cd, cy, cl, cll, cm, cn = self.coefficients(ad, omega, act)
+        qs = ad.qbar * self.S
+        sa, ca = jnp.sin(ad.alpha), jnp.cos(ad.alpha)
+        # Beard & McLain: lift/drag in stability axes, side force in body y.
+        fx = qs * (-cd * ca + cl * sa)
+        fz = qs * (-cd * sa - cl * ca)
+        fy = qs * cy
+        m = jnp.stack([qs * self.b * cll, qs * self.c * cm, qs * self.b * cn])
+        return jnp.stack([fx, fy, fz]), m, {"CL": cl, "CD": cd}
+
+
+class TableAero(eqx.Module):
+    """Alpha-scheduled coefficient build-up (tables over alpha for every term).
+
+    coefficient k (one of CD, CY, CL, Cl, Cm, Cn) =
+        T0_k(a) + Tb_k(a) beta + Tp_k(a) p_hat + Tq_k(a) q_hat + Tr_k(a) r_hat
+        + Tda_k(a) da + Tde_k(a) de + Tdr_k(a) dr + Tdf_k(a) df
+    tables: (n_alpha, 9, 6) = [term, coefficient]. Forces in wind axes (like JSBSim).
+    """
+
+    S: Array
+    b: Array
+    c: Array
+    alpha_grid: Array  # (n,) rad, strictly increasing, should span [-pi, pi]
+    tables: Array  # (n, 9, 6)
+    cubic: bool = eqx.field(static=True, default=True)
+
+    def coefficients(self, ad: AirData, omega: Array, act: Array):
+        from ..interp import interp1d, interp1d_cubic
+
+        f = interp1d_cubic if self.cubic else interp1d
+        t = f(ad.alpha, self.alpha_grid, self.tables)  # (9, 6)
+        vs = ad.airspeed_safe
+        x = jnp.stack(
+            [
+                jnp.ones_like(ad.beta),
+                ad.beta,
+                omega[0] * self.b / (2 * vs),
+                omega[1] * self.c / (2 * vs),
+                omega[2] * self.b / (2 * vs),
+                act[0],
+                act[1],
+                act[2],
+                act[3],
+            ]
+        )
+        return x @ t  # (6,)
+
+    def forces_moments(self, ad: AirData, omega: Array, act: Array, height_agl: Array, **_):
+        cd, cy, cl, cll, cm, cn = self.coefficients(ad, omega, act)
+        qs = ad.qbar * self.S
+        f_b = wind_to_body(ad.alpha, ad.beta, jnp.stack([-qs * cd, qs * cy, -qs * cl]))
+        m = jnp.stack([qs * self.b * cll, qs * self.c * cm, qs * self.b * cn])
+        return f_b, m, {"CL": cl, "CD": cd}
+
+
+# --------------------------------------------------------------------- propulsion
+
+
+class ElectricPropulsion(eqx.Module):
+    D: Array
+    CT: Array  # (3,) C_T = CT0 + CT1 J + CT2 J^2
+    CQ: Array  # (3,)
+    KV: Array  # back-emf constant [V s/rad]
+    KQ: Array  # torque constant [N m/A]
+    R: Array  # winding resistance [ohm]
+    i0: Array  # no-load current [A]
+    V_max: Array  # battery voltage [V]
+    J_rotor: Array  # rotor + prop inertia [kg m^2]
+
+    def thrust_torque(self, omega_p: Array, va: Array, rho: Array):
+        d = self.D
+        tp = (
+            rho * d**4 / (4 * jnp.pi**2) * self.CT[0] * omega_p * omega_p
+            + rho * d**3 / (2 * jnp.pi) * self.CT[1] * va * omega_p
+            + rho * d**2 * self.CT[2] * va * va
+        )
+        qp = (
+            rho * d**5 / (4 * jnp.pi**2) * self.CQ[0] * omega_p * omega_p
+            + rho * d**4 / (2 * jnp.pi) * self.CQ[1] * va * omega_p
+            + rho * d**3 * self.CQ[2] * va * va
+        )
+        return tp, qp
+
+    def dynamics(self, omega_p: Array, va: Array, throttle: Array, rho: Array):
+        tp, qp = self.thrust_torque(omega_p, va, rho)
+        v_in = throttle * self.V_max
+        q_motor = self.KQ * (
+            (v_in - self.KV * omega_p) / self.R - self.i0 * smooth_sign(omega_p, 5.0)
+        )
+        return (q_motor - qp) / self.J_rotor, tp, qp
+
+
+class PistonPropulsion(eqx.Module):
+    """Piston engine driving a fixed-pitch prop with tabulated C_T(J), C_P(J).
+
+    A normally aspirated piston engine at fixed throttle delivers roughly constant
+    torque over RPM, capped by its rated power:
+    ``Q_eng = (idle + (1 - idle) throttle) sigma^k min(Q_max, P_max / omega)``
+    (smooth min), minus viscous friction; ``sigma = rho / rho0``. A smooth rev limiter
+    keeps an unloaded engine from overspeeding.
+    """
+
+    D: Array
+    J_grid: Array
+    CT_table: Array
+    CP_table: Array
+    P_max: Array  # rated power [W]
+    omega_rated: Array  # [rad/s] where P_max is reached at full torque
+    idle_frac: Array
+    density_exp: Array
+    J_rotor: Array
+    omega_floor: Array
+    friction: Array  # viscous engine friction [N m s/rad]
+    omega_max: Array
+
+    def thrust_torque(self, omega_p: Array, va: Array, rho: Array):
+        from ..interp import interp1d
+
+        n = omega_p / (2 * jnp.pi)
+        n_safe = jnp.sqrt(n * n + 1.0)
+        j = jnp.maximum(va, 0.0) / (n_safe * self.D)
+        ct = interp1d(j, self.J_grid, self.CT_table)
+        cp = interp1d(j, self.J_grid, self.CP_table)
+        tp = ct * rho * n * n * self.D**4
+        power = cp * rho * n * n * n_safe * self.D**5
+        qp = power / (2 * jnp.pi * n_safe)
+        return tp, qp
+
+    def engine_torque(self, omega_p: Array, throttle: Array, rho: Array):
+        from ..smooth import smooth_min
+
+        sigma = rho / 1.225
+        w = jnp.sqrt(omega_p * omega_p + self.omega_floor**2)
+        q_max = self.P_max / self.omega_rated
+        q_cap = smooth_min(q_max, self.P_max / w, 1.0 / (0.02 * q_max))
+        q = (self.idle_frac + (1 - self.idle_frac) * throttle) * sigma**self.density_exp * q_cap
+        return q * jax.nn.sigmoid((self.omega_max - omega_p) / 5.0)
+
+    def dynamics(self, omega_p: Array, va: Array, throttle: Array, rho: Array):
+        tp, qp = self.thrust_torque(omega_p, va, rho)
+        q_eng = self.engine_torque(omega_p, throttle, rho)
+        return (q_eng - qp - self.friction * omega_p) / self.J_rotor, tp, qp
+
+
+# ---------------------------------------------------------------------- vehicle
+
+
+class FixedWingGains(eqx.Module):
+    da_max: Array
+    de_max: Array
+    dr_max: Array
+    flap_max: Array
+    phi_max: Array
+    theta_max: Array
+    theta_offset: Array
+    kp_phi: Array
+    kd_p: Array
+    kp_theta: Array
+    ki_theta: Array
+    kd_q: Array
+    k_yaw_damp: Array
+    steer_max_frac: Array  # nose-wheel steering = yaw stick * this (via contact steer gain)
+
+
+class FixedWing(Vehicle):
+    mass: Array
+    inertia: Array
+    aero: eqx.Module
+    prop: eqx.Module
+    act_tau: Array  # (4,)
+    act_rate: Array  # (4,)
+    act_min: Array  # (4,)
+    act_max: Array  # (4,)
+    contacts: ContactParams
+    gains: FixedWingGains
+    prop_axis_offset: Array  # (3,) prop thrust point relative to CG (body)
+    prop_spin: Array  # +1: reaction torque -Q about body x (right-hand prop seen from behind)
+    name: str = eqx.field(static=True, default="fixed_wing")
+    kind: str = eqx.field(static=True, default="fixed_wing")
+
+    n_act = 4
+    n_ctrl = 1
+
+    @property
+    def n_aero_states(self) -> int:
+        return getattr(self.aero, "n_states", 0)
+
+    @property
+    def n_ext(self) -> int:
+        return 1 + self.n_aero_states
+
+    def make_state(self, rb, act=None, ext=None, ctrl=None):
+        """``ext`` may be given as just ``[prop_speed]``; aero states are then initialised
+        consistently with the current alpha (no spurious alphadot at t = 0)."""
+        ext = jnp.zeros((1,), rb.pos.dtype) if ext is None else jnp.atleast_1d(jnp.asarray(ext))
+        if self.n_aero_states and ext.shape[0] == 1:
+            from ..smooth import safe_atan2
+
+            alpha = safe_atan2(rb.vel[2], rb.vel[0])  # no wind assumed at initialisation
+            ext = jnp.concatenate([ext, self.aero.initial_states(alpha)])
+        return super().make_state(rb, act=act, ext=ext, ctrl=ctrl)
+
+    # --- onboard controller / command mapping (ZOH over one physics step)
+    def controller(self, s, cmd, dt):
+        g = self.gains
+        roll, pitch, yaw, thr = cmd.sticks[0], cmd.sticks[1], cmd.sticks[2], cmd.sticks[3]
+        ta, te, tr = cmd.trim[0], cmd.trim[1], cmd.trim[2]
+        mode = jnp.clip(cmd.mode, 0.0, 1.0)
+
+        da_m = (roll + ta) * g.da_max
+        de_m = -(pitch + te) * g.de_max
+        dr_m = -(yaw + tr) * g.dr_max
+
+        eul = euler_from_quat(s.rb.quat)
+        phi, theta = eul[0], eul[1]
+        p, q, r = s.rb.omega[0], s.rb.omega[1], s.rb.omega[2]
+        phi_des = roll * g.phi_max
+        theta_des = pitch * g.theta_max + g.theta_offset
+        e_th = wrap_angle(theta_des - theta)
+        i_th = soft_clip(s.ctrl[0] + e_th * dt, -0.5, 0.5, 20.0)
+        da_s = g.kp_phi * wrap_angle(phi_des - phi) - g.kd_p * p
+        de_s = -(g.kp_theta * e_th + g.ki_theta * i_th - g.kd_q * q) - te * g.de_max
+        dr_s = dr_m + g.k_yaw_damp * r
+
+        da = (1 - mode) * da_m + mode * da_s
+        de = (1 - mode) * de_m + mode * de_s
+        dr = (1 - mode) * dr_m + mode * dr_s
+        df = cmd.aux[1] * g.flap_max
+        surf = limit_command(jnp.stack([da, de, dr, df]), self.act_min, self.act_max)
+        throttle = soft_clip(thr, 0.0, 1.0, 200.0) * jnp.clip(cmd.aux[2], 0.0, 1.0)
+        act_cmd = jnp.concatenate([surf, throttle[None]])
+        ctrl_next = jnp.stack([mode * i_th])
+        return act_cmd, ctrl_next, {"theta_des": theta_des, "phi_des": phi_des}
+
+    # --- continuous dynamics
+    def dynamics(self, rb, act, ext, act_cmd, cmd, env, gust):
+        ad = air_data(rb, env, gust)
+        omega_p = ext[0]
+        w_dot, tp, qp = self.prop.dynamics(omega_p, ad.v_rel_b[0], act_cmd[4], ad.rho)
+        f_a, m_a, ainfo = self.aero.forces_moments(
+            ad,
+            rb.omega,
+            act,
+            ad.height_agl,
+            x=ext[1:],
+            thrust=tp,
+            prop_area=jnp.pi * self.prop.D**2 / 4,
+        )
+        f_p = jnp.stack([tp, 0.0 * tp, 0.0 * tp])
+        h_p = jnp.stack([self.prop_spin * self.prop.J_rotor * omega_p, 0.0 * tp, 0.0 * tp])
+        m_p = (
+            jnp.cross(self.prop_axis_offset, f_p)
+            + jnp.stack([-self.prop_spin * qp, 0.0 * qp, 0.0 * qp])
+            - jnp.cross(rb.omega, h_p)  # gyroscopic moment of the spinning prop
+        )
+        steer = jnp.clip(cmd.sticks[2], -1.0, 1.0) * self.gains.steer_max_frac
+        f_c, m_c, normal = contact_wrench(
+            self.contacts, rb.pos, rb.vel, rb.quat, rb.omega, steer, cmd.aux[0], env.ground_z
+        )
+        force = f_a + f_p + f_c + env.ext_force_b
+        moment = m_a + m_p + m_c + env.ext_moment_b
+        rb_dot = rigid_body_derivative(rb, self.mass, self.inertia, force, moment, env.g)
+        act_dot = first_order_rate_limited(act, act_cmd[:4], self.act_tau, self.act_rate)
+        ext_dot = jnp.concatenate([w_dot[None], ainfo.get("x_dot", jnp.zeros((0,), w_dot.dtype))])
+        out = standard_outputs(rb, ad)
+        out.update(
+            {
+                "thrust": tp,
+                "prop_speed": omega_p,
+                "throttle": act_cmd[4],
+                "surfaces": act,
+                "gear_load": jnp.sum(normal),
+                "contact_normal": normal,
+                "force_b": force,
+                "moment_b": moment,
+                "CL": ainfo["CL"],
+                "CD": ainfo["CD"],
+            }
+        )
+        return (rb_dot, act_dot, ext_dot), out

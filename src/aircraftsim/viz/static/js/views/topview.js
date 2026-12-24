@@ -1,0 +1,128 @@
+// 2D top view (north up, east right): tracks, grid with metric labels, scale bar,
+// start/end markers and the scrubbed position. Wheel = zoom, drag = pan, dbl-click = fit.
+import { indexAt } from "../store.js";
+
+function niceStep(span) {
+  const raw = span / 8;
+  const p = Math.pow(10, Math.floor(Math.log10(raw)));
+  for (const m of [1, 2, 5, 10]) if (raw <= m * p) return m * p;
+  return 10 * p;
+}
+
+export class TopView {
+  constructor(canvas, store, info) {
+    this.canvas = canvas;
+    this.store = store;
+    this.info = info;
+    this.view = null; // {cx (east), cy (north), scale px/m}
+    this.drawnVersion = -1;
+    this.drawnScrub = -1;
+    this.dirty = true;
+    this.heading = [];
+    canvas.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      if (!this.view) return;
+      const f = Math.exp(-e.deltaY * 0.0015);
+      const [wx, wy] = this.toWorld(e.offsetX, e.offsetY);
+      this.view.scale *= f;
+      this.view.cx = wx - (e.offsetX - this.w / 2) / this.view.scale;
+      this.view.cy = wy + (e.offsetY - this.h / 2) / this.view.scale;
+      this.dirty = true;
+    }, { passive: false });
+    let drag = null;
+    canvas.addEventListener("mousedown", (e) => { drag = [e.offsetX, e.offsetY]; });
+    addEventListener("mouseup", () => { drag = null; });
+    canvas.addEventListener("mousemove", (e) => {
+      if (!drag || !this.view) return;
+      this.view.cx -= (e.offsetX - drag[0]) / this.view.scale;
+      this.view.cy += (e.offsetY - drag[1]) / this.view.scale;
+      drag = [e.offsetX, e.offsetY];
+      this.dirty = true;
+    });
+    canvas.addEventListener("dblclick", () => { this.view = null; this.dirty = true; });
+    new ResizeObserver(() => { this.dirty = true; }).observe(canvas);
+  }
+
+  toScreen(e, n) { return [this.w / 2 + (e - this.view.cx) * this.view.scale, this.h / 2 - (n - this.view.cy) * this.view.scale]; }
+  toWorld(x, y) { return [this.view.cx + (x - this.w / 2) / this.view.scale, this.view.cy - (y - this.h / 2) / this.view.scale]; }
+
+  fit(eps) {
+    let e0 = Infinity, e1 = -Infinity, n0 = Infinity, n1 = -Infinity;
+    for (const ep of eps) for (const p of ep.pos) {
+      e0 = Math.min(e0, p[1]); e1 = Math.max(e1, p[1]); n0 = Math.min(n0, p[0]); n1 = Math.max(n1, p[0]);
+    }
+    if (!Number.isFinite(e0)) { e0 = -100; e1 = 100; n0 = -100; n1 = 100; }
+    const span = Math.max(e1 - e0, n1 - n0, 20) * 1.15;
+    this.view = { cx: (e0 + e1) / 2, cy: (n0 + n1) / 2, scale: Math.min(this.w, this.h) / span };
+  }
+
+  render() {
+    const c = this.canvas;
+    const dpr = Math.min(devicePixelRatio, 2);
+    const w = c.clientWidth, h = c.clientHeight;
+    if (!w || !h) return;
+    const scrub = this.store.scrub;
+    if (!this.dirty && this.drawnVersion === this.store.version && this.drawnScrub === scrub) return;
+    if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = w * dpr; c.height = h * dpr; }
+    this.w = w; this.h = h;
+    const g = c.getContext("2d");
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const eps = this.store.episodes();
+    if (!this.view) this.fit(eps);
+    g.fillStyle = "#11151c"; g.fillRect(0, 0, w, h);
+
+    // Grid
+    const span = w / this.view.scale;
+    const step = niceStep(span);
+    const [we0, wn1] = this.toWorld(0, 0), [we1, wn0] = this.toWorld(w, h);
+    g.strokeStyle = "#232b38"; g.lineWidth = 1; g.fillStyle = "#5c6a80"; g.font = "11px sans-serif";
+    for (let e = Math.ceil(we0 / step) * step; e <= we1; e += step) {
+      const [x] = this.toScreen(e, 0); g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke();
+      g.fillText(`${e.toFixed(0)}`, x + 3, h - 6);
+    }
+    for (let n = Math.ceil(wn0 / step) * step; n <= wn1; n += step) {
+      const [, y] = this.toScreen(0, n); g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke();
+      g.fillText(`${n.toFixed(0)}`, 4, y - 3);
+    }
+    // Runway outline at the origin (800 m x 30 m, heading north)
+    const [rx0, ry0] = this.toScreen(-15, -60), [rx1, ry1] = this.toScreen(15, 740);
+    g.fillStyle = "#2a2f36"; g.fillRect(rx0, ry1, rx1 - rx0, ry0 - ry1);
+
+    // Tracks
+    const time = this.store.scrubTime(eps);
+    for (const ep of eps) {
+      if (ep.pos.length < 2) continue;
+      g.strokeStyle = ep.color; g.lineWidth = ep.live ? 2.5 : 1.5;
+      g.beginPath();
+      ep.pos.forEach((p, i) => { const [x, y] = this.toScreen(p[1], p[0]); if (i) g.lineTo(x, y); else g.moveTo(x, y); });
+      g.stroke();
+      const [sx, sy] = this.toScreen(ep.pos[0][1], ep.pos[0][0]);
+      g.fillStyle = ep.color; g.beginPath(); g.arc(sx, sy, 4, 0, Math.PI * 2); g.fill();
+      const last = ep.pos[ep.pos.length - 1];
+      const [ex, ey] = this.toScreen(last[1], last[0]);
+      g.fillRect(ex - 3, ey - 3, 6, 6);
+      // Scrubbed position: triangle pointing along the heading
+      const i = indexAt(ep.t, time);
+      if (i >= 0) {
+        const p = ep.pos[i];
+        let psi = 0;
+        if (ep.quat) { const [qw, qx, qy, qz] = ep.quat[i]; psi = Math.atan2(2 * (qw * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz)); }
+        else if (i > 0) { psi = Math.atan2(p[1] - ep.pos[i - 1][1], p[0] - ep.pos[i - 1][0]); }
+        const [x, y] = this.toScreen(p[1], p[0]);
+        g.save(); g.translate(x, y); g.rotate(psi);
+        g.fillStyle = "#fff"; g.beginPath(); g.moveTo(0, -9); g.lineTo(6, 7); g.lineTo(-6, 7); g.closePath(); g.fill();
+        g.restore();
+      }
+    }
+    // Scale bar + north arrow
+    const barM = niceStep(span / 2), barPx = barM * this.view.scale;
+    g.strokeStyle = "#e6e9ef"; g.lineWidth = 2; g.beginPath();
+    g.moveTo(w - 20 - barPx, h - 20); g.lineTo(w - 20, h - 20); g.stroke();
+    g.fillStyle = "#e6e9ef"; g.textAlign = "right"; g.fillText(`${barM} m`, w - 20, h - 26); g.textAlign = "left";
+    g.beginPath(); g.moveTo(w - 30, 20); g.lineTo(w - 24, 36); g.lineTo(w - 36, 36); g.closePath(); g.fill();
+    g.fillText("N", w - 34, 50);
+    this.info.textContent = eps.length ? `${eps.length} trajectory(ies) · grid ${step} m · wheel zoom, drag pan, dbl-click fit`
+                                       : "No trajectories: fly, or tick a log on the right.";
+    this.drawnVersion = this.store.version; this.drawnScrub = scrub; this.dirty = false;
+  }
+}

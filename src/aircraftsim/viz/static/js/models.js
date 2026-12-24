@@ -1,0 +1,74 @@
+// Procedural vehicle meshes from the "visual" spec sent by the server.
+// Geometry is authored in FRD body coordinates (x fwd, y right, z down) and
+// mapped into three.js with FRD_TO_THREE once.
+import * as THREE from "three";
+import { FRD_TO_THREE } from "./frames.js";
+
+function box(sx, sy, sz, mat, x = 0, y = 0, z = 0) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
+  m.position.set(x, y, z);
+  m.castShadow = true;
+  return m;
+}
+
+function fixedWing(v) {
+  const g = new THREE.Group();
+  const span = v.span || 2, len = v.length || 1.5, chord = v.chord || span / 8;
+  const fd = v.fuselage_diameter || len / 10, arm = v.tail_arm || len * 0.6;
+  const body = new THREE.MeshStandardMaterial({ color: v.color || "#d9534f", roughness: 0.6 });
+  const dark = new THREE.MeshStandardMaterial({ color: "#2b2f36", roughness: 0.8 });
+  const wingZ = v.high_wing ? -fd * 0.55 : 0;
+  // Fuselage (along x)
+  const fus = new THREE.Mesh(new THREE.CylinderGeometry(fd * 0.5, fd * 0.25, len, 12), body);
+  fus.rotation.z = -Math.PI / 2; // cylinder axis +y -> +x (wide end forward)
+  fus.position.x = (len - 2.1 * arm) / 2; // nose at len - 1.05 arm, tail at -1.05 arm
+  g.add(fus);
+  g.add(box(chord, span, chord * 0.12, body, 0, 0, wingZ));                     // wing
+  g.add(box(chord * 0.7, span * 0.35, chord * 0.08, body, -arm, 0, 0));        // h-tail
+  g.add(box(chord * 0.8, chord * 0.06, span * 0.13, body, -arm, 0, -span * 0.065)); // fin (up = -z)
+  // Wing-tip markers (red left / green right) help reading attitude.
+  g.add(box(chord * 0.3, chord * 0.2, chord * 0.2, new THREE.MeshBasicMaterial({ color: "#ff3030" }), 0, -span / 2, wingZ));
+  g.add(box(chord * 0.3, chord * 0.2, chord * 0.2, new THREE.MeshBasicMaterial({ color: "#30ff60" }), 0, span / 2, wingZ));
+  // Prop disc
+  const pd = v.prop_diameter || fd * 2;
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(pd / 2, 24),
+    new THREE.MeshBasicMaterial({ color: "#222", transparent: true, opacity: 0.25, side: THREE.DoubleSide }));
+  disc.rotation.y = Math.PI / 2;
+  disc.position.x = fus.position.x + len / 2 + 0.01;
+  g.add(disc);
+  // Gear legs
+  const h = v.gear_height || fd * 1.6;
+  g.add(box(fd * 0.1, fd * 0.1, h, dark, len * 0.3, 0, h / 2));
+  g.add(box(fd * 0.1, span * 0.3, fd * 0.1, dark, -chord * 0.4, 0, h));
+  return g;
+}
+
+function multirotor(v) {
+  const g = new THREE.Group();
+  const arm = v.arm || 0.12, rd = v.rotor_diameter || 0.13;
+  const body = new THREE.MeshStandardMaterial({ color: v.color || "#3a7bd5", roughness: 0.5 });
+  g.add(box(arm * 0.7, arm * 0.45, arm * 0.25, body));
+  const front = new THREE.MeshBasicMaterial({ color: "#ff4040", transparent: true, opacity: 0.45, side: THREE.DoubleSide });
+  const back = new THREE.MeshBasicMaterial({ color: "#d0d0d0", transparent: true, opacity: 0.35, side: THREE.DoubleSide });
+  for (const [sx, sy] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+    const x = sx * arm * Math.SQRT1_2, y = sy * arm * Math.SQRT1_2;
+    const a = box(arm, arm * 0.08, arm * 0.06, body, x / 2, y / 2, 0);
+    a.rotation.z = Math.atan2(y, x);
+    g.add(a);
+    const d = new THREE.Mesh(new THREE.CircleGeometry(rd / 2, 24), sx > 0 ? front : back);
+    d.position.set(x, y, -arm * 0.15);
+    g.add(d); // CircleGeometry lies in x-y plane: already horizontal in FRD
+  }
+  g.add(box(arm * 0.35, arm * 0.05, arm * 0.05, new THREE.MeshBasicMaterial({ color: "#ffcc00" }), arm * 0.45, 0, 0));
+  return g;
+}
+
+export function buildVehicle(visual = {}) {
+  const inner = visual.type === "multirotor" ? multirotor(visual) : fixedWing(visual);
+  inner.matrixAutoUpdate = false;
+  inner.matrix.copy(FRD_TO_THREE);
+  const outer = new THREE.Group();
+  outer.add(inner);
+  outer.userData.size = visual.type === "multirotor" ? (visual.arm || 0.12) * 3 : Math.max(visual.span || 2, visual.length || 1.5);
+  return outer;
+}
