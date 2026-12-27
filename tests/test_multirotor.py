@@ -173,3 +173,20 @@ def test_vmap_many_quads():
     assert bool(jnp.all(jnp.isfinite(s.rb.pos)))
     phi = np.asarray(out["euler"][:, 0])
     assert phi[0] < 0 < phi[-1]  # left stick rolls left, right stick rolls right
+
+
+@pytest.mark.parametrize("lock, sent", [(0.0, 1.0), (1.0, 0.0)])
+def test_mode_lock_overrides_the_switch(lock, sent):
+    v = quad_x250.build(mode_lock=lock)
+    env = Environment.make()
+    s = v.hover_state(10.0)
+    cmd = Command.make(roll=0.5, throttle=float(v.hover_throttle()), mode=sent)
+    _, out = step(v, env, s, cmd, KEY, DT)
+    assert float(out["mode"]) == lock
+    s, _ = _trace(v, env, s, cmd, 1.5)
+    phi = float(np.arctan2(2 * (s.rb.quat[0] * s.rb.quat[1] + s.rb.quat[2] * s.rb.quat[3]),
+                           1 - 2 * (s.rb.quat[1] ** 2 + s.rb.quat[2] ** 2)))  # fmt: skip
+    if lock == 1.0:  # Angle: holds roll * tilt_max = 22.5 deg
+        assert abs(phi - 0.5 * float(v.gains.tilt_max)) < 3 * DEG
+    else:  # Acro: keeps rolling at the commanded rate (flips past the tilt limit)
+        assert abs(float(s.rb.omega[0])) > 1.0

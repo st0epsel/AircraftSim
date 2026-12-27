@@ -89,6 +89,10 @@ class Multirotor(Vehicle):
     gains: MultirotorGains
     name: str = eqx.field(static=True, default="multirotor")
     kind: str = eqx.field(static=True, default="multirotor")
+    #: ``None``: the command's ``mode`` selects Acro (0) / Angle (1); a number locks the
+    #: flight controller to that mode (like a flight controller configured without a mode
+    #: switch), whatever the transmitter sends.
+    mode_lock: float | None = eqx.field(static=True, default=None)
 
     n_ext = 0
     n_ctrl = 3
@@ -123,7 +127,10 @@ class Multirotor(Vehicle):
     def controller(self, s, cmd, dt):
         g = self.gains
         roll, pitch, yaw, thr = cmd.sticks[0], cmd.sticks[1], cmd.sticks[2], cmd.sticks[3]
-        mode = jnp.clip(cmd.mode, 0.0, 1.0)
+        if self.mode_lock is None:
+            mode = jnp.clip(cmd.mode, 0.0, 1.0)
+        else:
+            mode = jnp.full_like(cmd.mode, self.mode_lock)
         armed = jnp.clip(cmd.aux[2], 0.0, 1.0)
         thr = soft_clip(thr, 0.0, 1.0, 200.0)
         omega = s.rb.omega
@@ -165,7 +172,12 @@ class Multirotor(Vehicle):
         per_rotor = per_rotor - softplus(smooth_max_all(per_rotor, sh) - t_rotor_max, sh)
         per_rotor = soft_clip(per_rotor, t_idle, t_rotor_max, sh)
         w_cmd = safe_sqrt(per_rotor / self.k_thrust) * armed
-        out = {"rates_des": rates_des, "throttle": thr * armed, "rotor_thrust_cmd": per_rotor}
+        out = {
+            "rates_des": rates_des,
+            "throttle": thr * armed,
+            "rotor_thrust_cmd": per_rotor,
+            "mode": mode,
+        }
         return w_cmd, i_next, out
 
     # ---------------------------------------------------------------- dynamics
@@ -187,7 +199,7 @@ class Multirotor(Vehicle):
         f_rotor_drag = -self.k_rotor_drag * w_sum * jnp.stack([v[0], v[1], 0.0 * v[2]])
         f_body_drag = -0.5 * ad.rho * self.cd_area * safe_norm(v) * v
 
-        f_c, m_c, normal = contact_wrench(
+        f_c, m_c, normal, cinfo = contact_wrench(
             self.contacts, rb.pos, rb.vel, rb.quat, rb.omega, 0.0, 0.0, env.ground_z
         )
         force = jnp.sum(f_rotors, axis=0) + f_rotor_drag + f_body_drag + f_c + env.ext_force_b
@@ -207,6 +219,8 @@ class Multirotor(Vehicle):
                 "motor_speed": w,
                 "gear_load": jnp.sum(normal),
                 "contact_normal": normal,
+                "contact_depth": cinfo["depth"],
+                "contact_vn": cinfo["vn"],
                 "force_b": force,
                 "moment_b": moment,
             }

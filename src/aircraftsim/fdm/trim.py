@@ -28,7 +28,7 @@ _R_SCALE = np.array([1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1e-2])
 
 class TrimResult(eqx.Module):
     state: SimState
-    act_cmd: Array  # [da, de, dr, df, throttle]
+    act_cmd: Array  # [da, de, dr, df, throttle], virtual surfaces (before any mixer)
     alpha: Array
     beta: Array
     residual_norm: Array
@@ -55,14 +55,15 @@ def _fw_state(vehicle, z, airspeed, altitude, env: Environment, heading):
     quat = quat_from_euler(0.0 * alpha, alpha, heading + 0.0 * alpha)
     pos = jnp.stack([0.0 * alpha, 0.0 * alpha, -(altitude - env.origin_alt) + 0.0 * alpha])
     rb = RigidBodyState(pos, vel, quat, jnp.zeros(3))
-    act = jnp.stack([da, de, dr, 0.0 * da])
+    surf_v = jnp.stack([da, de, dr, 0.0 * da])  # virtual surfaces [da, de, dr, df]
+    act = vehicle.mix_surfaces(surf_v)  # physical actuators (identity unless mixed)
     s = vehicle.make_state(rb, act=act, ext=jnp.stack([wp]))
-    act_cmd = jnp.stack([da, de, dr, 0.0 * da, thr])
-    return s, act_cmd
+    act_cmd = jnp.concatenate([act, thr[None]])
+    return s, act_cmd, jnp.concatenate([surf_v, thr[None]])
 
 
 def _fw_residual(vehicle, z, airspeed, altitude, env, heading):
-    s, act_cmd = _fw_state(vehicle, z, airspeed, altitude, env, heading)
+    s, act_cmd, _ = _fw_state(vehicle, z, airspeed, altitude, env, heading)
     cmd = Command.make()
     (rb_dot, _act_dot, ext_dot), _ = vehicle.dynamics(s.rb, s.act, s.ext, act_cmd, cmd, env, s.gust)
     # ext = [prop speed, aero states...]; aero states start in equilibrium (make_state).
@@ -110,8 +111,8 @@ def trim_fixed_wing(
         if cost < 1e-14:
             break
     z = zs * scale
-    s, act_cmd = _fw_state(vehicle, z, airspeed, altitude, env, heading)
-    return TrimResult(s, act_cmd, z[0], z[1], jnp.sqrt(cost), it + 1)
+    s, _, act_virtual = _fw_state(vehicle, z, airspeed, altitude, env, heading)
+    return TrimResult(s, act_virtual, z[0], z[1], jnp.sqrt(cost), it + 1)
 
 
 def linearize(vehicle, env: Environment, state: SimState, cmd: Command, dt: float = 1e-3):

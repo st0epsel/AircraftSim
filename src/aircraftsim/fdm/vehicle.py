@@ -118,19 +118,27 @@ def step(
     return SimState(rb, act, ext, ctrl_next, gust_next, state.t + dt), out
 
 
-def substeps(vehicle, env, state, cmd, key, dt, n: int, integrator: str = "rk4"):
+def substeps(vehicle, env, state, cmd, key, dt, n: int, integrator: str = "rk4", peaks=None):
     """``n`` physics steps under a constant command (zero-order hold) via ``lax.scan``.
 
-    Returns the final state and the outputs of the *last* substep.
+    Returns the final state and the outputs of the *last* substep. ``peaks(outputs) ->
+    pytree`` (optional) is evaluated at every substep and its element-wise maximum over the
+    ``n`` substeps is returned as ``outputs["peaks"]``, so short events (a touchdown spike)
+    are not missed when only one output per frame is kept.
     """
     keys = jax.random.split(key, n)
 
     def body(s, k):
         s2, out = step(vehicle, env, s, cmd, k, dt, integrator)
-        return s2, out
+        return s2, (out if peaks is None else (out, peaks(out)))
 
     state, outs = jax.lax.scan(body, state, keys)
+    if peaks is not None:
+        outs, pk = outs
     last = jax.tree.map(lambda x: x[-1], outs)
+    if peaks is not None:
+        last = dict(last)
+        last["peaks"] = jax.tree.map(lambda x: jnp.max(x, axis=0), pk)
     return state, last
 
 

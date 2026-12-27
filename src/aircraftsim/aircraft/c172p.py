@@ -30,6 +30,7 @@ import numpy as np
 from ..fdm.ground import ContactParams
 from ..fdm.models.fixed_wing import FixedWing, FixedWingGains, PistonPropulsion
 from ..fdm.models.jsbsim_aero import JSBSimAero
+from ..sim.crash import CrashLimits
 
 DEG = np.pi / 180.0
 SPEC_PATH = Path(__file__).parent / "data" / "c172p.json"
@@ -147,3 +148,23 @@ def build(spec: dict | None = None) -> FixedWing:
         prop_spin=f(p["sense"]),
         name="c172p",
     )
+
+
+def crash_limits(gear: list[dict]) -> CrashLimits:
+    """Crash limits for the imported contact units (game logic, not part of the model).
+
+    Gear (JSBSim ``BOGEY``) units may touch down at up to 3 m/s (10 ft/s). For reference,
+    14 CFR 23.473 designs light-aircraft gear for a limit descent velocity of
+    4.4 (W/S)^(1/4) ft/s, clamped to 7..10 ft/s: 8.5 ft/s = 2.6 m/s for the C172
+    (2400 lb, 174 ft^2). Structure units (skids, wing tips) at up to 1 m/s.
+    """
+    return CrashLimits(
+        names=tuple(g["name"].lower().replace("_", " ") for g in gear),
+        gear=tuple(g["type"] == "BOGEY" for g in gear),
+        vn_gear=3.0,
+        vn_structure=1.0,
+        load_factor=21.0,  # backstop: ~1.5x a 3 m/s drop (14 g: JSBSim's stiff gear damping)
+    )
+
+
+CRASH = crash_limits(load_spec()["gear"])

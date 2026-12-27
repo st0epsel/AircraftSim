@@ -16,8 +16,10 @@ import jax.numpy as jnp
 from ..fdm.ground import make_contacts
 from ..fdm.models.multirotor import Multirotor, MultirotorGains
 from ..fdm.rigid_body import inertia_matrix
+from ..sim.crash import CrashLimits
 
 DEG = jnp.pi / 180.0
+LOAD_LIMIT = 36.0  # backstop: ~1.5x the peak contact load of a drop at vn_gear (24 g)
 ARM = 0.125  # motor axis to centre [m]
 ROTOR_D = 0.127  # 5 inch
 
@@ -33,7 +35,8 @@ def f(x):
     return jnp.asarray(x, dtype=jnp.result_type(float))
 
 
-def build() -> Multirotor:
+def build(mode_lock: float | None = None, name: str = "quad_x250") -> Multirotor:
+    """``mode_lock``: None = Acro/Angle from the mode switch, 0.0 = Acro only, 1.0 = Angle only."""
     mass = 0.6
     g0 = 9.80665
     tw = 3.5  # thrust-to-weight
@@ -87,5 +90,26 @@ def build() -> Multirotor:
         rot_damping=f([2e-4, 2e-4, 2e-4]),
         contacts=contacts,
         gains=gains,
-        name="quad_x250",
+        name=name,
+        mode_lock=mode_lock,
     )
+
+
+# Contact order: 4 landing pads (FR, RR, RL, FL), then 4 points on the top of the frame.
+# Pads: a racing quad shrugs off ~3 m/s; anything landing on its back counts as a crash.
+CRASH = CrashLimits(
+    names=(
+        "front-right pad",
+        "rear-right pad",
+        "rear-left pad",
+        "front-left pad",
+        "frame top (front)",
+        "frame top (rear)",
+        "frame top (right)",
+        "frame top (left)",
+    ),
+    gear=(True,) * 4 + (False,) * 4,
+    vn_gear=3.0,
+    vn_structure=1.5,
+    load_factor=LOAD_LIMIT,
+)

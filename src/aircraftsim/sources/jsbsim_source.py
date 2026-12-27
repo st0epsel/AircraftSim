@@ -73,6 +73,22 @@ class JSBSimSource:
         self.altitude_m = altitude_m
         self.lat0, self.lon0 = lat0, lon0
         self.info = JSBSIM_INFO
+        self.crash_limits = None
+        self.gates = ()
+        self._units: list[str] = []
+        if model == "c172p":  # contact units = the imported spec's, in the same order
+            from ..aircraft.c172p import crash_limits, load_spec
+
+            gear = load_spec()["gear"]
+            self.crash_limits = crash_limits(gear)
+            from ..aircraft import REGISTRY
+
+            if "c172p" in REGISTRY:  # same course as our c172p (same spawn: north, 300 m)
+                self.gates = REGISTRY["c172p"].gates
+            self._units = [
+                f"{'gear' if g['type'] == 'BOGEY' else 'contact'}/unit[{i}]"
+                for i, g in enumerate(gear)
+            ]
         self.fdm = None
         self.spawn = "air"
         self.t = 0.0
@@ -107,7 +123,10 @@ class JSBSimSource:
         self.spawn = spawn if spawn in ("air", "runway") else "air"
         self.fdm = self._new(self.spawn)
         self.t = 0.0
-        return self._frame(ControlFrame())
+        frame = self._frame(ControlFrame())
+        if self._units:
+            frame["contact"] = self._contact(np.zeros(len(self._units)), 0.0, False)
+        return frame
 
     def step(self, control: ControlFrame, frame_dt: float) -> dict:
         f = self.fdm
@@ -120,10 +139,30 @@ class JSBSimSource:
         f["fcs/left-brake-cmd-norm"] = brake
         f["fcs/right-brake-cmd-norm"] = brake
         f["fcs/flap-cmd-norm"] = float(np.clip(control.aux[1], 0, 1))
+        impact = np.zeros(len(self._units))
+        load, touched = 0.0, False
         for _ in range(self.n_sub):
             f.run()
+            # Contact peaks per JSBSim step (crash detection is done by the live session).
+            for i, u in enumerate(self._units):
+                if f[f"{u}/WOW"] > 0.5:
+                    touched = True
+                    impact[i] = max(impact[i], f[f"{u}/compression-velocity-fps"] * FT)
+            load = max(load, -f["forces/fbz-gear-lbs"])
         self.t += self.n_sub * self.dt
-        return self._frame(control)
+        frame = self._frame(control)
+        if self._units:
+            frame["contact"] = self._contact(impact, load, touched)
+        return frame
+
+    def _contact(self, impact, load_lbs: float, touched: bool) -> dict:
+        f = self.fdm
+        return {
+            "impact_vn": [float(v) for v in impact],
+            "load_factor": float(load_lbs / f["inertia/weight-lbs"]),
+            "touched": touched,
+            "on_ground": bool(f["gear/wow"] > 0.5) or any(f[f"{u}/WOW"] > 0.5 for u in self._units),
+        }
 
     def _frame(self, control: ControlFrame) -> dict:
         f = self.fdm

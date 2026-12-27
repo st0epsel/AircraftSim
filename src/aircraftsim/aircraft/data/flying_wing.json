@@ -1,0 +1,226 @@
+{
+ "source": "tools/gen_flying_wing_aero.py",
+ "aerosandbox_version": "4.2.12",
+ "reference": {
+  "S": 0.25730100000000006,
+  "b": 1.243,
+  "c": 0.21011755233494364,
+  "V": 14.0,
+  "Re": 196109.71551261406,
+  "vlm_alpha_deg": 1.9697509548320964,
+  "vlm_flap_alpha_deg": 1.0
+ },
+ "geometry": {
+  "span": 1.243,
+  "root_chord": 0.251,
+  "tip_chord": 0.163,
+  "sweep_c4_deg": 24.0,
+  "sweep_le_deg": 25.67019212187676,
+  "dihedral_deg": 4.0,
+  "incidence_root_deg": 4.0,
+  "incidence_tip_deg": -0.5,
+  "airfoil": "sd7037",
+  "elevon_y0": 0.13,
+  "elevon_hinge": 0.75,
+  "winglet": {
+   "height": 0.15,
+   "root_chord": 0.163,
+   "tip_chord": 0.1,
+   "x_offset": 0.0,
+   "sweep_x": 0.08
+  },
+  "pod": [
+   [
+    -0.08,
+    0.0
+   ],
+   [
+    -0.04,
+    0.03
+   ],
+   [
+    0.05,
+    0.035
+   ],
+   [
+    0.2,
+    0.03
+   ],
+   [
+    0.28,
+    0.012
+   ]
+  ]
+ },
+ "x_np_from_root_le": 0.18490930831200403,
+ "x_np_vlm_from_root_le": 0.19019029947196214,
+ "x_cg_from_root_le": 0.16389755307850967,
+ "static_margin": 0.1,
+ "elevon_reflex_deg": -6.5122679995494135,
+ "cruise_trim": {
+  "V": 14.0,
+  "CL": 0.2698584134929353,
+  "alpha_deg": 2.971065962223845
+ },
+ "section": {
+  "tau": 0.4527039598994532,
+  "tau_thin_airfoil": 0.6089977810442292,
+  "dcm_dflap": -0.4353318694751088,
+  "cl_alpha": 5.653369597474613
+ },
+ "vlm_longitudinal": {
+  "CLa": 4.265521844777219,
+  "Cma": -0.5337597114289605
+ },
+ "cfd_fit": {
+  "rms": {
+   "CL": 0.011946872356298674,
+   "CD": 0.0017671361972897094,
+   "Cm": 0.0028974070828436853
+  },
+  "points": {
+   "V": [
+    8.5,
+    8.5,
+    8.5,
+    8.5,
+    8.5,
+    8.5,
+    8.5,
+    14.0,
+    14.0,
+    14.0,
+    14.0,
+    14.0,
+    14.0,
+    14.0
+   ],
+   "alpha": [
+    0.0,
+    0.03490658503988659,
+    0.06981317007977318,
+    0.10471975511965978,
+    0.13962634015954636,
+    0.17453292519943295,
+    0.20943951023931956,
+    0.0,
+    0.03490658503988659,
+    0.06981317007977318,
+    0.10471975511965978,
+    0.13962634015954636,
+    0.17453292519943295,
+    0.20943951023931956
+   ],
+   "CL": [
+    0.24643492025239094,
+    0.3607821284379265,
+    0.4807500903284348,
+    0.5626023161570978,
+    0.6725583105106236,
+    0.7159435031708805,
+    0.7563426704253708,
+    0.24623664350538438,
+    0.3628477912711475,
+    0.48690495902195385,
+    0.5727608068494952,
+    0.6812137066316458,
+    0.7303574385329308,
+    0.7758105344416291
+   ],
+   "CD": [
+    0.03284627946343343,
+    0.04162870712745306,
+    0.056558834156286444,
+    0.07254285250480218,
+    0.09941708115670225,
+    0.12558871559548077,
+    0.158786292165475,
+    0.03159702393653105,
+    0.040791239918062626,
+    0.05548903588853916,
+    0.0718055318557642,
+    0.099323431800489,
+    0.12502838774885544,
+    0.15785562368291536
+   ],
+   "Cm_cg": [
+    -0.04602070200700331,
+    -0.060359099269732985,
+    -0.07341657983135108,
+    -0.08178674210639869,
+    -0.08746846647875295,
+    -0.09592856234228797,
+    -0.10940495287903029,
+    -0.04643766521219647,
+    -0.061468194757425876,
+    -0.07386224413248516,
+    -0.08600665432678944,
+    -0.0901109990251715,
+    -0.09533130496836506,
+    -0.10939861311876053
+   ]
+  }
+ },
+ "coefficients": {
+  "CL0": 0.11135693849175957,
+  "CLa": 3.0566354566454033,
+  "CLq": 11.796086671414296,
+  "CLde": 1.2542509910182573,
+  "CD0": 0.019928793271026455,
+  "CDq": 0.0,
+  "CDde": 0.0307610572689383,
+  "Cm0": 0.016113664046696854,
+  "Cma": -0.3107453533870298,
+  "Cmq": -2.7773110453578127,
+  "Cmde": -0.5732624015407614,
+  "CY0": 0.0,
+  "CYb": -0.31153705198279324,
+  "CYp": -0.21600207173760583,
+  "CYr": 0.22953956577327939,
+  "CYda": 0.15320367823863082,
+  "Cl0": 0.0,
+  "Clb": -0.15027101596134018,
+  "Clp": -0.479636676070377,
+  "Clr": 0.10283343973213223,
+  "Clda": 0.30552613012406205,
+  "Cn0": 0.0,
+  "Cnb": 0.039422254652626665,
+  "Cnp": -0.005628685473545896,
+  "Cnr": -0.03169042651601071,
+  "Cnda": -0.02917160318807646,
+  "e": 0.3174206388174572,
+  "alpha0": 0.2697404517902713,
+  "M": 27.236873304266943
+ },
+ "methods": {
+  "CL0": "CFD (data/flying_wing_cfd.json): linear fit 0..8 deg, + CLde x elevon reflex",
+  "CLa": "CFD (data/flying_wing_cfd.json): linear fit 0..8 deg",
+  "alpha0": "CFD (data/flying_wing_cfd.json): stall-blend fit 0..12 deg",
+  "M": "CFD (data/flying_wing_cfd.json): stall-blend fit 0..12 deg",
+  "CD0": "CFD (data/flying_wing_cfd.json): CD = CD0 + CL^2/(pi e AR), 0..8 deg",
+  "e": "CFD (data/flying_wing_cfd.json): CD = CD0 + CL^2/(pi e AR), 0..8 deg",
+  "Cm0": "CFD (data/flying_wing_cfd.json): Cm moved from the root LE to the CG, fit Cm0 + Cma sin(alpha), + Cmde x elevon reflex",
+  "Cma": "CFD (data/flying_wing_cfd.json): Cm moved from the root LE to the CG, fit Cm0 + Cma sin(alpha)",
+  "CLq": "VLM",
+  "Cmq": "VLM",
+  "CYb": "VLM",
+  "CYp": "VLM",
+  "CYr": "VLM",
+  "Clb": "VLM",
+  "Clp": "VLM",
+  "Clr": "VLM",
+  "Cnb": "VLM",
+  "Cnp": "VLM",
+  "Cnr": "VLM",
+  "CLde": "VLM flap x NeuralFoil tau / thin-airfoil tau",
+  "Cmde": "VLM flap x NeuralFoil tau / thin-airfoil tau",
+  "CYda": "VLM flap x NeuralFoil tau / thin-airfoil tau",
+  "Clda": "VLM flap x NeuralFoil tau / thin-airfoil tau",
+  "Cnda": "VLM flap x NeuralFoil tau / thin-airfoil tau",
+  "CDde": "AeroBuildup (NeuralFoil), even part of CD at +-5 deg",
+  "CDq": "0 (symmetric airframe / neglected)",
+  "CY0": "0 (symmetric airframe / neglected)",
+  "Cl0": "0 (symmetric airframe / neglected)",
+  "Cn0": "0 (symmetric airframe / neglected)"
+ }
+}

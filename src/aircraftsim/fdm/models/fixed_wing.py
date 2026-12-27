@@ -12,10 +12,13 @@ Propulsion: ``ElectricPropulsion`` (DC motor + propeller with quadratic
 C_T(J), C_Q(J) written without dividing by the prop speed, so it is smooth at
 standstill) and ``PistonPropulsion`` (power-limited engine).
 
-Actuator vector ``act`` = [aileron, elevator, rudder, flaps] in rad;
-``ext`` = [propeller speed rad/s]; ``ctrl`` = [pitch-hold integrator].
+The controller works with four *virtual* surfaces [aileron, elevator, rudder, flaps]
+(rad). By default each one is a physical actuator, so ``act`` = [da, de, dr, df]; an
+optional surface mixer maps them onto other layouts (elevons: ``act`` = [left, right]),
+see ``FixedWing.surface_mix``. ``ext`` = [propeller speed rad/s, aero states...];
+``ctrl`` = [pitch-hold integrator].
 Sign conventions (Beard & McLain): +aileron rolls right, +elevator pitches
-nose-down, +rudder yaws nose-left.
+nose-down, +rudder yaws nose-left; a single elevon is positive trailing-edge down.
 """
 
 from __future__ import annotations
@@ -28,7 +31,7 @@ from ..actuators import first_order_rate_limited, limit_command
 from ..ground import ContactParams, contact_wrench
 from ..rigid_body import rigid_body_derivative
 from ..rotations import euler_from_quat
-from ..smooth import smooth_abs, smooth_sign, soft_clip, wrap_angle
+from ..smooth import smooth_abs, smooth_sign, soft_clip, softplus, wrap_angle
 from ..vehicle import AirData, Vehicle, air_data, standard_outputs
 
 Array = jax.Array
@@ -94,8 +97,35 @@ class LinearAero(eqx.Module):
     Cndr: Array
     M: Array
     alpha0: Array
+    # Ground effect (see ``ground_effect``); k_ge = 0 switches it off.
+    k_ge: Array = eqx.field(default_factory=lambda: jnp.asarray(1.0))
+    z_wing: Array = eqx.field(default_factory=lambda: jnp.asarray(0.0))  # body z of wing [m]
+    sweep_c2: Array = eqx.field(default_factory=lambda: jnp.asarray(0.0))  # half-chord sweep
 
-    def coefficients(self, ad: AirData, omega: Array, act: Array):
+    def ground_effect(self, height_agl: Array):
+        """Lift factor and induced-drag factor at a CG height ``height_agl`` [m].
+
+        * induced drag x phi, phi = (16 h/b)^2 / (1 + (16 h/b)^2)   (Wieselsberger, as given
+          by McCormick, *Aerodynamics, Aeronautics and Flight Mechanics*);
+        * lift slope x a(AR/phi) / a(AR), with the finite-wing lift slope
+          a(A) = 2 pi A / (2 + sqrt(A^2 (1 + tan^2 sweep) + 4))  (Helmbold / DATCOM): the
+          ground acts like a larger effective aspect ratio.
+
+        h is the wing's height above ground (CG height minus ``z_wing``, attitude ignored),
+        kept >= 0 smoothly. Both factors -> 1 for h >> b.
+        """
+        ar = self.b * self.b / self.S
+        h = softplus(height_agl - self.z_wing, 1.0 / (0.005 * self.b))
+        x = (16.0 * h / self.b) ** 2
+        phi = x / (1.0 + x)
+        k = 1.0 + jnp.tan(self.sweep_c2) ** 2
+        a_oge = ar / (2.0 + jnp.sqrt(ar * ar * k + 4.0))
+        a_ige = ar / (2.0 * phi + jnp.sqrt(ar * ar * k + 4.0 * phi * phi))
+        lift = 1.0 + self.k_ge * (a_ige / a_oge - 1.0)
+        drag = 1.0 - self.k_ge * (1.0 - phi)
+        return lift, drag
+
+    def coefficients(self, ad: AirData, omega: Array, act: Array, height_agl=None):
         da, de, dr, df = act[0], act[1], act[2], act[3]
         a, bt = ad.alpha, ad.beta
         vs = ad.airspeed_safe
@@ -105,10 +135,11 @@ class LinearAero(eqx.Module):
         sig = stall_blend(a, self.M, self.alpha0)
         sa, ca = jnp.sin(a), jnp.cos(a)
         ar = self.b * self.b / self.S
-        cl_lin = self.CL0 + self.CLa * a
+        k_lift, k_drag = (1.0, 1.0) if height_agl is None else self.ground_effect(height_agl)
+        cl_lin = k_lift * (self.CL0 + self.CLa * a)
         cl_fp = 2.0 * sa * jnp.sqrt(sa * sa + 1e-6) * ca
         cl = (1 - sig) * cl_lin + sig * cl_fp + self.CLq * qh + self.CLde * de + self.CLdf * df
-        cd_lin = self.CD0 + cl_lin * cl_lin / (jnp.pi * self.e * ar)
+        cd_lin = self.CD0 + k_drag * cl_lin * cl_lin / (jnp.pi * self.e * ar)
         cd_fp = self.CD0 + 2.0 * sa * sa
         cd = (
             (1 - sig) * cd_lin
@@ -145,7 +176,7 @@ class LinearAero(eqx.Module):
         return cd, cy, cl, cll, cm, cn
 
     def forces_moments(self, ad: AirData, omega: Array, act: Array, height_agl: Array, **_):
-        cd, cy, cl, cll, cm, cn = self.coefficients(ad, omega, act)
+        cd, cy, cl, cll, cm, cn = self.coefficients(ad, omega, act, height_agl)
         qs = ad.qbar * self.S
         sa, ca = jnp.sin(ad.alpha), jnp.cos(ad.alpha)
         # Beard & McLain: lift/drag in stability axes, side force in body y.
@@ -325,9 +356,27 @@ class FixedWing(Vehicle):
     prop_spin: Array  # +1: reaction torque -Q about body x (right-hand prop seen from behind)
     name: str = eqx.field(static=True, default="fixed_wing")
     kind: str = eqx.field(static=True, default="fixed_wing")
+    #: Optional surface mixer. Physical surface commands = ``surface_mix @ [da, de, dr, df]``
+    #: (n_act x 4) and the aero model sees ``surface_unmix @ act`` (4 x n_act). ``None``
+    #: means one actuator per virtual surface. Elevons: rows [left, right] =
+    #: [[1, 1, 0, 0], [-1, 1, 0, 0]] (left = de + da, right = de - da), unmix
+    #: [[.5, -.5], [.5, .5], [0, 0], [0, 0]]. Limits, lag and rate apply per physical surface.
+    surface_mix: Array | None = None
+    surface_unmix: Array | None = None
 
-    n_act = 4
     n_ctrl = 1
+
+    @property
+    def n_act(self) -> int:
+        return 4 if self.surface_mix is None else self.surface_mix.shape[0]
+
+    def mix_surfaces(self, virtual: Array) -> Array:
+        """Virtual [da, de, dr, df] -> physical actuator commands."""
+        return virtual if self.surface_mix is None else self.surface_mix @ virtual
+
+    def unmix_surfaces(self, act: Array) -> Array:
+        """Physical actuator positions -> virtual [da, de, dr, df] seen by the aero model."""
+        return act if self.surface_unmix is None else self.surface_unmix @ act
 
     @property
     def n_aero_states(self) -> int:
@@ -374,21 +423,22 @@ class FixedWing(Vehicle):
         de = (1 - mode) * de_m + mode * de_s
         dr = (1 - mode) * dr_m + mode * dr_s
         df = cmd.aux[1] * g.flap_max
-        surf = limit_command(jnp.stack([da, de, dr, df]), self.act_min, self.act_max)
+        surf = self.mix_surfaces(jnp.stack([da, de, dr, df]))
+        surf = limit_command(surf, self.act_min, self.act_max)
         throttle = soft_clip(thr, 0.0, 1.0, 200.0) * jnp.clip(cmd.aux[2], 0.0, 1.0)
-        act_cmd = jnp.concatenate([surf, throttle[None]])
+        act_cmd = jnp.concatenate([surf, throttle[None]])  # [physical surfaces..., throttle]
         ctrl_next = jnp.stack([mode * i_th])
-        return act_cmd, ctrl_next, {"theta_des": theta_des, "phi_des": phi_des}
+        return act_cmd, ctrl_next, {"theta_des": theta_des, "phi_des": phi_des, "mode": mode}
 
     # --- continuous dynamics
     def dynamics(self, rb, act, ext, act_cmd, cmd, env, gust):
         ad = air_data(rb, env, gust)
         omega_p = ext[0]
-        w_dot, tp, qp = self.prop.dynamics(omega_p, ad.v_rel_b[0], act_cmd[4], ad.rho)
+        w_dot, tp, qp = self.prop.dynamics(omega_p, ad.v_rel_b[0], act_cmd[-1], ad.rho)
         f_a, m_a, ainfo = self.aero.forces_moments(
             ad,
             rb.omega,
-            act,
+            self.unmix_surfaces(act),
             ad.height_agl,
             x=ext[1:],
             thrust=tp,
@@ -402,23 +452,25 @@ class FixedWing(Vehicle):
             - jnp.cross(rb.omega, h_p)  # gyroscopic moment of the spinning prop
         )
         steer = jnp.clip(cmd.sticks[2], -1.0, 1.0) * self.gains.steer_max_frac
-        f_c, m_c, normal = contact_wrench(
+        f_c, m_c, normal, cinfo = contact_wrench(
             self.contacts, rb.pos, rb.vel, rb.quat, rb.omega, steer, cmd.aux[0], env.ground_z
         )
         force = f_a + f_p + f_c + env.ext_force_b
         moment = m_a + m_p + m_c + env.ext_moment_b
         rb_dot = rigid_body_derivative(rb, self.mass, self.inertia, force, moment, env.g)
-        act_dot = first_order_rate_limited(act, act_cmd[:4], self.act_tau, self.act_rate)
+        act_dot = first_order_rate_limited(act, act_cmd[:-1], self.act_tau, self.act_rate)
         ext_dot = jnp.concatenate([w_dot[None], ainfo.get("x_dot", jnp.zeros((0,), w_dot.dtype))])
         out = standard_outputs(rb, ad)
         out.update(
             {
                 "thrust": tp,
                 "prop_speed": omega_p,
-                "throttle": act_cmd[4],
+                "throttle": act_cmd[-1],
                 "surfaces": act,
                 "gear_load": jnp.sum(normal),
                 "contact_normal": normal,
+                "contact_depth": cinfo["depth"],
+                "contact_vn": cinfo["vn"],
                 "force_b": force,
                 "moment_b": moment,
                 "CL": ainfo["CL"],

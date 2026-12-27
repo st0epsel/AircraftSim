@@ -94,7 +94,12 @@ def contact_wrench(
     brake: Array,
     ground_z: Array | float = 0.0,
 ):
-    """Total contact force and moment (body axes, about CG) plus per-point normal loads."""
+    """Total contact force and moment (body axes, about CG), per-point normal loads and
+    per-point kinematics ``{"depth": (n,) penetration [m] (> 0 below ground),
+    "vn": (n,) velocity into the ground [m/s] (> 0 moving down)}``.
+
+    The kinematics are diagnostics (crash / touchdown detection in ``sim/crash.py``); they
+    do not feed back into the dynamics."""
     r = quat_to_dcm(quat)
     p_ned = pos[None, :] + c.points @ r.T  # (n, 3)
     v_b_pts = vel_b[None, :] + jnp.cross(omega[None, :], c.points)
@@ -124,4 +129,4 @@ def contact_wrench(
     f_b = f_ned @ r  # rows: R^T f
     force = jnp.sum(f_b, 0)
     moment = jnp.sum(jnp.cross(c.points, f_b), 0)
-    return force, moment, normal
+    return force, moment, normal, {"depth": d, "vn": v_ned[:, 2]}

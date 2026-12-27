@@ -1,0 +1,93 @@
+"""Fly-through gates (game layer, outside the differentiable core).
+
+A gate is a vertical rectangle in the world: centre (NED), the heading it is meant to be
+flown through, width and height. ``GateDetector`` checks, frame by frame, whether the
+straight segment between the previous and the current vehicle position crosses the gate's
+plane inside the rectangle. That is exact for any speed (no tunnelling at 60 Hz) and
+needs nothing from the physics. A passage raises a flag and an event; for now gates have
+no other function (no collision with the frame, no score).
+
+See docs/concepts/gates.md.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import asdict, dataclass
+
+import numpy as np
+
+
+@dataclass(frozen=True)
+class Gate:
+    name: str
+    center: tuple[float, float, float]  # NED [m]; z < 0 above the ground
+    heading: float  # direction of passage [rad], 0 = north, pi/2 = east
+    width: float  # inner opening [m]
+    height: float  # inner opening [m]
+    bar: float = 0.0  # visual frame thickness [m] (0 = 8 % of the smaller side)
+
+    def as_dict(self) -> dict:
+        d = asdict(self)
+        d["bar"] = self.bar or 0.08 * min(self.width, self.height)
+        return d
+
+    def crossing(self, p0, p1) -> tuple[float, int] | None:
+        """Fraction f in [0, 1] along p0 -> p1 where the segment passes through the opening,
+        and the direction (+1 along ``heading``, -1 against it); None if it misses."""
+        c = np.asarray(self.center, float)
+        n = np.array([math.cos(self.heading), math.sin(self.heading), 0.0])
+        u = np.array([-math.sin(self.heading), math.cos(self.heading), 0.0])
+        p0, p1 = np.asarray(p0, float), np.asarray(p1, float)
+        s0, s1 = float(n @ (p0 - c)), float(n @ (p1 - c))
+        if s0 == s1 or (s0 < 0) == (s1 < 0):  # parallel or on the same side
+            return None
+        f = s0 / (s0 - s1)
+        p = p0 + f * (p1 - p0) - c
+        if abs(float(u @ p)) <= self.width / 2 and abs(p[2]) <= self.height / 2:
+            return f, (1 if s1 > s0 else -1)
+        return None
+
+
+def gate_ahead(distance: float, altitude: float, width: float, height: float, name="gate 1"):
+    """A gate on the runway axis (north of the origin), flown through heading north."""
+    return Gate(name, (distance, 0.0, -altitude), 0.0, width, height)
+
+
+class GateDetector:
+    """Detects gate passages between consecutive frame positions."""
+
+    def __init__(self, gates=()):
+        self.gates = tuple(gates)
+        self.reset()
+
+    def reset(self, pos=None):
+        self._prev = None if pos is None else np.asarray(pos, float)
+        self.passed: list[dict] = []  # every passage since the reset, in order
+
+    def update(self, t: float, pos) -> list[dict]:
+        """New passages for this frame as events ``{"kind": "gate", "msg", ...}``."""
+        p = np.asarray(pos, float)
+        events = []
+        if self._prev is not None:
+            hits = []
+            for i, g in enumerate(self.gates):
+                c = g.crossing(self._prev, p)
+                if c is not None:
+                    hits.append((c[0], i, c[1]))
+            for _, i, d in sorted(hits):
+                g = self.gates[i]
+                n = sum(1 for x in self.passed if x["gate"] == g.name and x["direction"] > 0)
+                ok = d > 0
+                msg = f"{g.name} passed" + ("" if ok else " (wrong way)")
+                ev = {"kind": "gate", "t": t, "gate": g.name, "index": i, "direction": d,
+                      "count": n + ok, "msg": msg}  # fmt: skip
+                self.passed.append(ev)
+                events.append(ev)
+        self._prev = p
+        return events
+
+    def flag(self) -> dict:
+        """Per-frame summary: number of correct passages and the last one."""
+        ok = [x for x in self.passed if x["direction"] > 0]
+        return {"passed": len(ok), "last": self.passed[-1] if self.passed else None}

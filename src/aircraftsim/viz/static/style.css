@@ -15,9 +15,13 @@ nav button.active { background: var(--accent); border-color: var(--accent); colo
 button:hover { border-color: var(--accent); }
 select, input[type=number] { background: var(--bg); color: var(--fg); border: 1px solid var(--line);
   border-radius: 6px; padding: 3px 6px; }
-.controls { display: flex; gap: 6px; align-items: center; }
+nav { display: flex; gap: 4px; flex-shrink: 0; }
+nav button, .controls button { white-space: nowrap; }
+.controls { display: flex; gap: 6px; align-items: center; min-width: 0; }
+.controls select { min-width: 0; max-width: 22vw; text-overflow: ellipsis; }
 .status { margin-left: auto; display: flex; gap: 6px; }
-.pill { padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); color: var(--muted); }
+.pill { padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); color: var(--muted);
+  white-space: nowrap; }
 .pill.good { color: var(--good); border-color: var(--good); }
 .pill.bad { color: var(--bad); border-color: var(--bad); }
 .hidden { display: none !important; }
@@ -64,3 +68,12 @@ body.with-logs #tab-cube, body.with-logs #tab-top { right: 280px; }
 .hint { color: var(--muted); }
 .keys { padding-left: 18px; margin: 4px 0; }
 .btnrow { display: flex; gap: 6px; align-items: center; margin: 8px 0; }
+
+/* Crash banner (display only) */
+#crash-banner { position: absolute; left: 50%; top: 22%; transform: translateX(-50%); pointer-events: none;
+  display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 22px;
+  background: rgba(120, 10, 10, .78); border: 2px solid var(--bad); border-radius: 8px; color: #fff;
+  text-shadow: 0 1px 2px #000; }
+#crash-banner b { font-size: 30px; letter-spacing: 4px; }
+#crash-banner small { color: #f3c2bf; }
+.pill.warn { color: var(--warn); border-color: var(--warn); }

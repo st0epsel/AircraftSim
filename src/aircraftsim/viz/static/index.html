@@ -33,6 +33,9 @@
     <span id="st-input" class="pill">no input</span>
     <span id="st-failsafe" class="pill hidden bad">FAILSAFE</span>
     <span id="st-hold" class="pill hidden bad" title="The sim is frozen because no controls arrived for over 1 s">HOLD · no controls</span>
+    <span id="st-ground" class="pill hidden" title="At least one contact point touches the ground">on ground</span>
+    <span id="st-gates" class="pill hidden" title="Gates flown through in the right direction since the last reset">gates 0</span>
+    <span id="st-crash" class="pill hidden bad" title="Crash detected (display only: the simulation continues). Reset clears it.">CRASH</span>
   </div>
 </header>
 
@@ -57,6 +60,7 @@
       </div>
     </div>
     <div id="live-msg" class="toast hidden"></div>
+    <div id="crash-banner" class="hidden"><b>CRASH</b><span id="crash-msg"></span><small>display only · R = reset</small></div>
   </section>
 
   <section id="tab-cube" class="tab">

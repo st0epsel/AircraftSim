@@ -12,6 +12,7 @@ from ..fdm.rigid_body import RigidBodyState
 from ..fdm.types import Command, Environment
 from ..fdm.vehicle import step as fdm_step
 from ..fdm.vehicle import substeps
+from ..sim.crash import contact_peaks, contact_report
 from ..viz.protocol import ControlFrame, VehicleInfo, frame_from_outputs
 
 
@@ -32,13 +33,18 @@ class FDMSource:
             visual=entry.visual,
             spawns=list(entry.spawns),
         )
+        self.crash_limits = entry.crash
+        self.gates = entry.gates
+        self.weight = float(self.vehicle.mass) * float(self.env.g)
         v, env_, dt, n = self.vehicle, self.env, self.dt, self.n_sub
-        self._step = jax.jit(lambda s, c, k: substeps(v, env_, s, c, k, dt, n))
+        # Contact peaks over the substeps of a frame feed the crash detector (game logic).
+        self._step = jax.jit(lambda s, c, k: substeps(v, env_, s, c, k, dt, n, peaks=contact_peaks))
         # Outputs at the current state (RK4 stage-1 outputs of one step), for reset frames.
         self._peek = jax.jit(lambda s, c, k: fdm_step(v, env_, s, c, k, dt))
         self._key = jax.random.PRNGKey(0)
         self.base_trim = np.zeros(3)
         self._trim_state = None
+        self._launch_cache = None
         self._ground_cache = None
         self.state = None
         self.spawn = "air"
@@ -58,6 +64,16 @@ class FDMSource:
             return self._trim_state
         # multirotor: hover
         return self.vehicle.hover_state(self.entry.spawn_altitude)
+
+    def _launch_state(self):
+        """Hand launch: wings level, trimmed at ``launch_speed`` and ``launch_height``."""
+        if self._launch_cache is None:
+            from ..fdm.trim import trim_fixed_wing
+
+            e = self.entry
+            tr = trim_fixed_wing(self.vehicle, e.launch_speed, e.launch_height, self.env)
+            self._launch_cache = tr.state
+        return self._launch_cache
 
     def _ground_state(self):
         if self._ground_cache is None:
@@ -90,7 +106,12 @@ class FDMSource:
 
     def reset(self, spawn: str = "air") -> dict:
         self.spawn = spawn if spawn in self.entry.spawns else self.entry.spawns[0]
-        self.state = self._air_state() if self.spawn == "air" else self._ground_state()
+        if self.spawn == "air":
+            self.state = self._air_state()
+        elif self.spawn == "launch":
+            self.state = self._launch_state()
+        else:
+            self.state = self._ground_state()
         self.state = eqx.tree_at(lambda s: s.t, self.state, jnp.zeros(()))
         return self.step(ControlFrame(sticks=[0, 0, 0, 0]), 0.0, advance=False)
 
@@ -112,9 +133,11 @@ class FDMSource:
         else:
             _, out = self._peek(self.state, cmd, k)
         rb, out = jax.device_get((self.state.rb, out))
+        peaks = out.pop("peaks", None) or contact_peaks(out)
         controls = {
             "sticks": [float(x) for x in control.sticks],
-            "mode": float(control.mode),
+            # the flight controller's effective mode (a vehicle may lock it)
+            "mode": float(np.asarray(out.get("mode", control.mode))),
             "throttle": float(np.asarray(out.get("throttle", control.sticks[3]))),
         }
         if "surfaces" in out:
@@ -126,4 +149,6 @@ class FDMSource:
             if k_ in out:
                 extra[k_] = float(np.asarray(out[k_]))
         t = float(np.asarray(self.state.t))
-        return frame_from_outputs(t, rb, out, controls=controls, vid=self.entry.name, extra=extra)
+        frame = frame_from_outputs(t, rb, out, controls=controls, vid=self.entry.name, extra=extra)
+        frame["contact"] = contact_report(peaks, out, self.weight)
+        return frame

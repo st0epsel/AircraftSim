@@ -63,8 +63,68 @@ function multirotor(v) {
   return g;
 }
 
+// Swept flying wing: planform from span / chords / sweep, elevons, winglets, centre pod and
+// a pusher prop. Positions relative to the CG (x_cg is measured aft of the root LE).
+function flyingWing(v) {
+  const g = new THREE.Group();
+  const b = v.span || 1.4, cr = v.root_chord || 0.28, ct = v.tip_chord || 0.14;
+  const tl = Math.tan(((v.sweep_le_deg ?? 28) * Math.PI) / 180), xcg = v.x_cg ?? cr * 0.75;
+  const body = new THREE.MeshStandardMaterial({ color: v.color || "#e8a33d", roughness: 0.6, side: THREE.DoubleSide });
+  const elev = new THREE.MeshStandardMaterial({ color: "#5a4a3a", roughness: 0.7, side: THREE.DoubleSide });
+  const dark = new THREE.MeshStandardMaterial({ color: "#2b2f36", roughness: 0.8 });
+  const t = cr * 0.08; // thickness
+  // FRD: x forward = -(geometry x - xcg); planform quad per side, extruded along z.
+  const X = (gx) => -(gx - xcg);
+  const ef = v.elevon_chord_frac ?? 0.25, y0 = v.elevon_y0 ?? 0.15;
+  const quad = (pts, mat, zc, th) => {
+    const s = new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y)));
+    const geo = new THREE.ExtrudeGeometry(s, { depth: th, bevelEnabled: false });
+    const m = new THREE.Mesh(geo, mat);
+    m.position.z = zc - th / 2;
+    m.castShadow = true;
+    return m;
+  };
+  const dih = ((v.dihedral_deg ?? 0) * Math.PI) / 180;
+  for (const sy of [-1, 1]) {
+    // each half wing in its own group, rolled about the body x axis by the dihedral
+    // (FRD, z down: the tips go up)
+    const side = new THREE.Group();
+    side.rotation.x = -sy * dih;
+    g.add(side);
+    const yt = (sy * b) / 2, xtLE = (b / 2) * tl;
+    const c0 = (y) => cr + ((ct - cr) * Math.abs(y)) / (b / 2);
+    // main wing (without elevons) + elevon strip
+    const le = (y) => Math.abs(y) * tl;
+    const hinge = (y) => le(y) + c0(y) * (1 - ef);
+    side.add(quad([[X(0), 0], [X(xtLE), yt], [X(hinge(yt)), yt], [X(hinge(sy * y0)), sy * y0], [X(cr), 0]], body, 0, t));
+    side.add(quad([[X(hinge(sy * y0)), sy * y0], [X(hinge(yt)), yt], [X(le(yt) + ct), yt], [X(le(sy * y0) + c0(y0)), sy * y0]], elev, 0, t * 0.6));
+    // winglet (up = -z)
+    const wh = v.winglet_height || 0.1;
+    const fin = box(ct * 0.8, t * 0.4, wh, body, X(xtLE + ct * 0.5), yt, -wh / 2);
+    side.add(fin);
+    // tip markers
+    side.add(box(0.03, 0.03, 0.03, new THREE.MeshBasicMaterial({ color: sy < 0 ? "#ff3030" : "#30ff60" }), X(xtLE + ct * 0.3), yt, 0));
+  }
+  // pod
+  const pod = v.pod || [[-0.08, 0], [0.05, 0.035], [0.3, 0.012]];
+  const x0 = pod[0][0], x1 = pod[pod.length - 1][0], rmax = Math.max(...pod.map((p) => p[1]));
+  const cyl = new THREE.Mesh(new THREE.CylinderGeometry(rmax * 0.8, rmax * 0.4, x1 - x0, 12), dark);
+  cyl.rotation.z = Math.PI / 2; // axis +y -> -x (wide end forward)
+  cyl.position.set(X((x0 + x1) / 2), 0, 0);
+  g.add(cyl);
+  // pusher prop disc
+  const pd = v.prop_diameter || 0.18;
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(pd / 2, 24),
+    new THREE.MeshBasicMaterial({ color: "#222", transparent: true, opacity: 0.25, side: THREE.DoubleSide }));
+  disc.rotation.y = Math.PI / 2;
+  disc.position.set(X(v.prop_x ?? x1 + 0.03), 0, -0.02);
+  g.add(disc);
+  return g;
+}
+
 export function buildVehicle(visual = {}) {
-  const inner = visual.type === "multirotor" ? multirotor(visual) : fixedWing(visual);
+  const make = { multirotor, flying_wing: flyingWing }[visual.type] || fixedWing;
+  const inner = make(visual);
   inner.matrixAutoUpdate = false;
   inner.matrix.copy(FRD_TO_THREE);
   const outer = new THREE.Group();

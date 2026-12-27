@@ -1,5 +1,6 @@
 """Real-time live session: steps a source at a fixed frame rate, applies the
-control failsafe, records flights and broadcasts StateFrames to viewers."""
+control failsafe, detects crashes and gate passages (display only), records flights and
+broadcasts StateFrames to viewers."""
 
 from __future__ import annotations
 
@@ -13,6 +14,8 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from ..aircraft import REGISTRY
+from ..sim.crash import CrashDetector
+from ..sim.gates import GateDetector
 from ..viz.protocol import ControlFrame
 from ..viz.recorder import Recorder
 
@@ -47,6 +50,8 @@ class LiveSession:
         self.source = None
         self.recorder: Recorder | None = None
         self.last_frame: dict | None = None
+        self.detector = CrashDetector(None)
+        self.gate_detector = GateDetector()
         self._pending: deque[dict] = deque()  # thread-safe: handle() may run in a worker
         self.vehicle_name = vehicle
         self.spawn = spawn
@@ -106,6 +111,12 @@ class LiveSession:
         spawn = spawn or self.spawn
         frame = self.source.reset(spawn)
         self.spawn = getattr(self.source, "spawn", spawn)
+        self.detector = CrashDetector(getattr(self.source, "crash_limits", None))
+        self.detector.reset(on_ground=bool(frame.get("contact", {}).get("on_ground", False)))
+        frame["crash"] = None
+        self.gate_detector = GateDetector(getattr(self.source, "gates", ()))
+        self.gate_detector.reset(frame["pos"])
+        frame["gates"] = self.gate_detector.flag()
         self._new_recorder()
         self.last_frame = frame
         self._event(f"reset {self.vehicle_name} ({self.spawn})")
@@ -124,6 +135,7 @@ class LiveSession:
                 "vehicle": self.vehicle_name,
                 "spawn": self.spawn,
                 "info": self.source.info.model_dump(),
+                "gates": self.gates(),
             }
             self.recorder = Recorder(self.log_dir, meta)
 
@@ -137,6 +149,9 @@ class LiveSession:
     def _event(self, msg: str, **kw):
         self._pending.append({"type": "event", "msg": msg, **kw})
 
+    def gates(self) -> list[dict]:
+        return [g.as_dict() for g in getattr(self.source, "gates", ())]
+
     # --------------------------------------------------------------- messages
     def hello(self) -> dict:
         return {
@@ -145,6 +160,7 @@ class LiveSession:
             "current": self.vehicle_name,
             "spawn": self.spawn,
             "info": self.source.info.model_dump() if self.source else None,
+            "gates": self.gates() if self.source else [],
             "recording": self.recording,
             "frame_hz": self.frame_hz,
         }
@@ -193,6 +209,14 @@ class LiveSession:
         if not (self.paused or self.hold):
             with self._lock:
                 frame = self.source.step(control, 1.0 / self.frame_hz)
+                # Crash / touchdown detection: reported only, the simulation carries on.
+                for ev in self.detector.update(frame["t"], frame.get("contact")):
+                    self._event(ev["msg"], kind=ev["kind"])
+                frame["crash"] = self.detector.crash
+                # Gate passages: a flag in the frame and an event, nothing else (for now).
+                for ev in self.gate_detector.update(frame["t"], frame["pos"]):
+                    self._event(ev["msg"], kind="gate", gate=ev["gate"], direction=ev["direction"])
+                frame["gates"] = self.gate_detector.flag()
                 self.last_frame = frame
                 if self.recorder is not None:
                     self.recorder.add(frame)

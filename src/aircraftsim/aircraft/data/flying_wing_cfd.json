@@ -1,0 +1,40 @@
+{
+ "source": "User CFD parametric study (SolidWorks Flow Simulation, 'GG' = global goals), flying wing design 2026-12, b = 1.243 m, S = 0.258 m2, MAC = 0.210 m, SD7037",
+ "raw_columns": "alpha_deg, GG Force (Y) 1 [N], GG Force (Z) 2 [N], GG Torque (X) 3 [N m], exactly as delivered",
+ "interpretation": {
+  "half_model": true,
+  "half_model_evidence": "Forces only match the design sheet when doubled: 2 * 4.306 N / (q S) = 0.75 at 8.5 m/s, alpha 12 deg (sheet: CL,3D 0.733 at stall); lift slope 3.3 /rad doubled (sheet: 3.6 /rad), 1.7 /rad as delivered.",
+  "lift": "-Force Y (negative Y = up)",
+  "drag": "-Force Z",
+  "pitching_moment": "Torque X as delivered: negative = nose-down, i.e. already the aerospace sign of Cm",
+  "moment_reference": "root leading edge (symmetry plane): dCm/dCL = -0.90 puts the neutral point 0.19 m aft of the reference, which is the MAC quarter-chord of the planform measured from the root leading edge",
+  "alpha_reference": "aircraft angle of attack of the body x axis; the root chord is at +4 deg, the tip at -0.5 deg to it",
+  "excluded": "alpha = -4 and -2 deg give results identical to alpha = 0 (the AoA dimension was probably clamped at 0): not used",
+  "note": "The C_L / C_D / Cm rows of the original table are not normalised by the dynamic pressure of each speed (the 14 m/s values are (14/8.5)^2 = 2.71 times the 8.5 m/s ones); coefficients are recomputed here from the raw forces."
+ },
+ "rho": 1.225,
+ "runs": {
+  "8.5": [
+   [-4.0, -1.403, -0.187, -0.285],
+   [-2.0, -1.402, -0.187, -0.285],
+   [0.0, -1.403, -0.187, -0.285],
+   [2.0, -2.054, -0.237, -0.410],
+   [4.0, -2.737, -0.322, -0.539],
+   [6.0, -3.203, -0.413, -0.627],
+   [8.0, -3.829, -0.566, -0.739],
+   [10.0, -4.076, -0.715, -0.793],
+   [12.0, -4.306, -0.904, -0.852]
+  ],
+  "14.0": [
+   [-4.0, -3.804, -0.488, -0.774],
+   [-2.0, -3.803, -0.488, -0.774],
+   [0.0, -3.803, -0.488, -0.774],
+   [2.0, -5.604, -0.630, -1.121],
+   [4.0, -7.520, -0.857, -1.479],
+   [6.0, -8.846, -1.109, -1.740],
+   [8.0, -10.521, -1.534, -2.035],
+   [10.0, -11.280, -1.931, -2.185],
+   [12.0, -11.982, -2.438, -2.359]
+  ]
+ }
+}

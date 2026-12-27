@@ -19,6 +19,7 @@ export class TopView {
     this.drawnScrub = -1;
     this.dirty = true;
     this.heading = [];
+    this.gates = [];
     canvas.addEventListener("wheel", (e) => {
       e.preventDefault();
       if (!this.view) return;
@@ -42,6 +43,8 @@ export class TopView {
     canvas.addEventListener("dblclick", () => { this.view = null; this.dirty = true; });
     new ResizeObserver(() => { this.dirty = true; }).observe(canvas);
   }
+
+  setGates(gates) { this.gates = gates || []; this.dirty = true; }
 
   toScreen(e, n) { return [this.w / 2 + (e - this.view.cx) * this.view.scale, this.h / 2 - (n - this.view.cy) * this.view.scale]; }
   toWorld(x, y) { return [this.view.cx + (x - this.w / 2) / this.view.scale, this.view.cy - (y - this.h / 2) / this.view.scale]; }
@@ -87,6 +90,16 @@ export class TopView {
     // Runway outline at the origin (800 m x 30 m, heading north)
     const [rx0, ry0] = this.toScreen(-15, -60), [rx1, ry1] = this.toScreen(15, 740);
     g.fillStyle = "#2a2f36"; g.fillRect(rx0, ry1, rx1 - rx0, ry0 - ry1);
+
+    // Gates: a red bar across the opening, a tick showing the direction of passage
+    for (const gd of this.gates) {
+      const [n, e] = gd.center, c = Math.cos(gd.heading), s = Math.sin(gd.heading), hw = gd.width / 2;
+      const [x0, y0] = this.toScreen(e - c * hw, n + s * hw), [x1, y1] = this.toScreen(e + c * hw, n - s * hw);
+      g.strokeStyle = "#e23b3b"; g.lineWidth = 4; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+      const [xm, ym] = this.toScreen(e, n), [xa, ya] = this.toScreen(e + s * gd.width * 0.4, n + c * gd.width * 0.4);
+      g.strokeStyle = "#f4f4f4"; g.lineWidth = 1.5; g.beginPath(); g.moveTo(xm, ym); g.lineTo(xa, ya); g.stroke();
+      g.fillStyle = "#e6e9ef"; g.fillText(gd.name, x1 + 4, y1);
+    }
 
     // Tracks
     const time = this.store.scrubTime(eps);

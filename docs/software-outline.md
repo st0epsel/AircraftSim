@@ -1,0 +1,411 @@
+# AircraftSim software outline
+
+This document describes how AircraftSim is put together: which parts exist, what each one is responsible for, how data moves between them, and which conventions hold everywhere. It covers the code as of step 1 (hand-flying sample models). Other documents cover:
+- **what the models compute and why**: the [model concepts](concepts/README.md) — [vehicle dynamics](concepts/vehicle-dynamics.md), [aerodynamics](concepts/aerodynamics.md), [atmosphere and turbulence](concepts/atmosphere-and-turbulence.md), [ground contact and crashes](concepts/ground-contact-and-crashes.md), [integration](concepts/integration.md), [rotors and propellers](concepts/rotors-and-propellers.md), [JSBSim](concepts/jsbsim.md). These pages are the specification: when a concept changes, the page changes first and the code follows;
+- the literature behind them: [research/flight-simulation-research.md](../research/flight-simulation-research.md);
+- installing and flying: the [README](../README.md).
+
+## 1. The system at a glance
+
+AircraftSim has three layers:
+
+1. **A differentiable flight-dynamics core** (`fdm/`), written in JAX. It is one pure step function plus the vehicle models. It knows nothing about networking, rendering or wall-clock time.
+2. **A live application** (`app/`, `sources/`). It steps the core in real time, applies the control failsafe and records flights.
+3. **A browser viewer** (`viz/`). It renders the flight, reads the RC transmitter through the Gamepad API and sends the sticks back.
+
+```
+ Windows browser (Chrome / Edge)                       WSL2 / Linux (Python)
+┌────────────────────────────────┐                   ┌────────────────────────────────────────────────┐
+│ gamepad.js  Pocket/keyboard    │  ControlFrame     │ viz/server.py   FastAPI + WebSocket /ws/live   │
+│   └─> app.js main loop ────────┼──── ~60 Hz ──────>│   └─> app/live.py  LiveSession                 │
+│                                │                   │         pacing 60 Hz, failsafe/HOLD, recorder  │
+│ views/live.js    3D feed + HUD │  StateFrame       │                                                │
+│ views/cube.js    3D cube       │<──── 60 Hz ───────┤         └─> sources/  FDMSource | JSBSimSource │
+│ views/topview.js 2D top view   │                   │               └─> fdm/  step(), vehicle models │
+│ store.js  trajectories         │  GET /api/logs    │                                                │
+│                                │<──────────────────┤ viz/recorder.py  logs/*.jsonl, *.npz           │
+└────────────────────────────────┘                   └────────────────────────────────────────────────┘
+
+ Offline:  JSBSim XML ──importers/jsbsim.py──> aircraft/data/c172p.json ──aircraft/c172p.py──> Vehicle pytree
+```
+
+The core is used the same way everywhere. The live app calls it for one vehicle at 60 frames per second. A training script would call it under `jax.vmap` for thousands of vehicles, or under `jax.grad` through a whole rollout. That second use is planned and not built yet.
+
+## 2. Repository layout
+
+```
+pyproject.toml              dependencies (jax CPU by default; extras: cuda, tools), ruff, pytest
+README.md                   install, fly, Pocket setup
+docs/software-outline.md    this document
+docs/concepts/              model concepts (normative; each page ends with a Status table)
+media/                      figures for docs/concepts (generated) + figures.json (quoted numbers)
+research/                   research summary; thesis PDF (reference for the later RL/BPTT API)
+tools/jsbsim_import.py      CLI: JSBSim aircraft -> aircraft/data/<model>.json
+tools/gen_flying_wing_aero.py   CFD fit + AeroSandbox (VLM + NeuralFoil) -> aircraft/data/flying_wing.json
+tools/make_figures.py       regenerates media/*.png from the current models
+tests/                      pytest suite (runs CPU-only by default)
+src/aircraftsim/
+  frames.py                 NED/FRD <-> three.js conversion (the only Python definition)
+  fdm/                      differentiable core (JAX only; no NumPy inside the step)
+    types.py                SimState, Command, Environment pytrees
+    vehicle.py              Vehicle base class, air_data(), step(), substeps()
+    rigid_body.py           RigidBodyState, 6-DOF equations of motion, inertia_matrix()
+    integrators.py          RK4 and explicit Euler on pytrees
+    rotations.py            quaternion / DCM / Euler helpers
+    smooth.py               NaN-safe and smooth primitives (safe_norm, softplus, soft_clip, ...)
+    interp.py               differentiable 1-D (linear, cubic Hermite) and N-D interpolation
+    atmosphere.py           ISA, Dryden-like keyed turbulence
+    ground.py               soft spring-damper contact points with smooth friction and brakes;
+                            reports per-point depth and vertical speed (diagnostics only)
+    actuators.py            first-order servo lag with a rate limit, smooth command limits
+    trim.py                 differentiable trim (Levenberg-Marquardt + jacfwd), linearize()
+    models/
+      fixed_wing.py         FixedWing vehicle (optional surface mixer, e.g. elevons);
+                            LinearAero (incl. ground effect), TableAero; Electric/PistonPropulsion
+      jsbsim_aero.py        JSBSimAero: imported JSBSim function trees evaluated in JAX
+      multirotor.py         Multirotor vehicle with onboard Acro/Angle controller and mixer
+    control/                (empty: planned home for stand-alone classical controllers)
+  aircraft/                 sample vehicles: aerosonde, quad_x250 (+ Acro/Angle presets),
+                            flying_wing (+ data/flying_wing.json, data/flying_wing_cfd.json),
+                            c172p (+ data/c172p.json)
+    __init__.py             REGISTRY of AircraftEntry (builder, visual, spawns, crash limits,
+                            gates)
+  importers/jsbsim.py       JSBSim XML parser -> JSON spec
+  sources/                  things that produce StateFrames for the live app
+    base.py                 SimSource protocol
+    fdm_source.py           the JAX core, jit-compiled, one vehicle
+    jsbsim_source.py        JSBSim itself (non-differentiable reference)
+  app/
+    cli.py                  `aircraftsim fly | view | list`
+    live.py                 LiveSession: real-time loop, failsafe, HOLD, recording
+  viz/
+    protocol.py             StateFrame, ControlFrame, VehicleInfo (pydantic)
+    server.py               FastAPI app: static files, log API, WebSocket
+    recorder.py             .jsonl flight logs and .npz batch logs
+    static/                 browser viewer (no build step; three.js vendored)
+  sim/crash.py              crash / touchdown detection (game layer, outside the core)
+  sim/gates.py              fly-through gates: passage detection (game layer)
+  sim/, envs/               (otherwise empty: planned rollout, distributions, costs, Gym envs)
+```
+
+## 3. The differentiable core (`fdm/`)
+
+### 3.1 One pure function
+
+Everything builds on this function in [fdm/vehicle.py](../src/aircraftsim/fdm/vehicle.py):
+
+```python
+state_next, outputs = step(vehicle, env, state, cmd, key, dt, integrator="rk4")
+```
+
+`substeps(vehicle, env, state, cmd, key, dt, n, peaks=None)` runs `n` steps under a constant command (zero-order hold) with `lax.scan` and returns the final state and the outputs of the last substep. If `peaks(outputs)` is given, its element-wise maximum over the `n` substeps is returned as `outputs["peaks"]`, so short events such as a touchdown spike are not lost between frames.
+
+All arguments are pytrees (`equinox.Module`) or arrays. `step` has no side effects and no hidden state, and it contains no Python branching on traced values. So it can be wrapped in `jax.jit`, `jax.vmap` and `jax.grad` in any combination.
+
+| Argument | Type | Contents |
+|---|---|---|
+| `vehicle` | `Vehicle` subclass | Every physical parameter and controller gain is an array leaf, so it is differentiable. Configuration that changes array shapes or code paths is a static field, e.g. `name`, `kind`, the JSBSim function-tree structure. |
+| `env` | `Environment` | Gravity, steady wind (NED), turbulence intensity and length scales, ground height, origin altitude, ISA temperature offset, and an external force and moment perturbation (zero by default). |
+| `state` | `SimState` | See 3.2. |
+| `cmd` | `Command` | Normalised like an RC transmitter; see 3.4. |
+| `key` | PRNG key | Drives the turbulence. Randomness only ever comes from explicit keys. |
+| `dt` | float | Fixed physics step. |
+
+### 3.2 State
+
+```
+SimState
+  rb    RigidBodyState   pos (3) NED [m], vel (3) body-axis [m/s],
+                         quat (4) body->NED scalar-first, omega (3) body rates [rad/s]
+  act   (n_act,)         actuator states: surface deflections [rad] or rotor speeds [rad/s]
+  ext   (n_ext,)         other continuous states (propeller speed, aero filter states)
+  ctrl  (n_ctrl,)        discrete onboard-controller states (integrators)
+  gust  (3,)             turbulence velocity, NED [m/s]
+  t     ()               simulation time [s]
+```
+
+RK4 integrates `rb`, `act` and `ext`. The vehicle's controller updates `ctrl` once per step. The keyed turbulence filter updates `gust`.
+
+### 3.3 What happens in one step
+
+1. **Controller (zero-order hold).** `vehicle.controller(state, cmd, dt)` returns the actuator command `act_cmd`, the next controller state `ctrl_next`, and diagnostic outputs. It runs once per physics step, not inside the RK4 stages.
+2. **Turbulence.** The air data at the start of the step and `key` advance the gust state by one step. The gust is held constant during the step.
+3. **Integration.** RK4 integrates `vehicle.dynamics(rb, act, ext, act_cmd, cmd, env, gust)`, which returns the time derivatives of `(rb, act, ext)` plus outputs. The derivatives combine:
+   - air data (`air_data()`: relative wind, α, β, q̄, Mach, ISA density, height above ground)
+   - aerodynamic, propulsive and ground-contact forces and moments, plus the `Environment` perturbation
+   - the rigid-body equations (`rigid_body_derivative`, gravity included)
+   - the actuator dynamics
+4. **Clean-up.** The quaternion is renormalised and time advances by `dt`.
+5. **Outputs.** The dict holds the dynamics outputs from the first RK4 stage (i.e. the state at the *start* of the step), the controller's outputs, and `act_cmd`.
+
+Every vehicle's outputs include: `airspeed, alpha, beta, altitude, height_agl, qbar, mach, euler, vel_ned`. Models add their own entries, e.g. `thrust, surfaces, prop_speed, motor_speed, gear_load, contact_normal, contact_depth, contact_vn, force_b, moment_b, CL, CD, mode`. `contact_depth` and `contact_vn` (per contact point) are diagnostics for crash detection and never feed back into the dynamics. `mode` is the mode the controller actually used (it differs from `cmd.mode` for a mode-locked vehicle).
+
+### 3.4 Conventions (hold everywhere)
+
+- **Frames.** World is NED (north, east, down) on a flat earth with the ground at `env.ground_z` (0 by default). Body axes are FRD (forward, right, down). The quaternion `[w, x, y, z]` rotates body to NED.
+- **Units.** SI at every interface. The JSBSim function trees are evaluated internally in English units and converted at the boundary.
+- **Command** (the same for every vehicle, so the transmitter mapping is universal):
+  - `sticks = [roll, pitch, yaw, throttle]`. Roll right, pull back (nose up) and nose right are positive, in [-1, 1]. Throttle is in [0, 1].
+  - `mode`: 0 = manual (fixed-wing) or Acro (multirotor); 1 = stabilised (fixed-wing) or Angle (multirotor). The fixed-wing controller blends linearly between the two, so `mode` is differentiable too.
+  - `trim = [aileron, elevator, rudder]` offsets, in stick units.
+  - `aux = [brake, flaps, arm, spare]`, each in [0, 1]. `arm = 0` cuts the motor command.
+- **Surface signs** (Beard & McLain, same as JSBSim): +aileron rolls right, +elevator pitches nose-down, +rudder yaws nose-left. The controller maps sticks to these signs.
+
+### 3.5 Differentiability rules
+
+The core follows these rules, and the tests enforce them:
+
+1. The step is a pure function of pytrees.
+2. Parameters are differentiable leaves. Static configuration is kept separate.
+3. No Python control flow on traced values (use `jnp.where`, `lax.scan`, `lax.switch`).
+4. Physics is smooth: sigmoid stall blends, `softplus` contact, `soft_clip` saturation, tanh-like friction.
+5. Gradients are NaN-safe (`safe_norm`, `safe_atan2`, `safe_sqrt`, no Euler singularities in the core).
+6. Table lookup is differentiable (multilinear, or C¹ cubic Hermite).
+7. Fixed-step integration.
+8. Randomness comes only from explicit PRNG keys.
+9. Episode logic (resets, termination) stays outside the core.
+10. float32 by default; float64 for validation (the `x64` test fixture).
+11. Enforced by tests: `check_grads` against finite differences, NaN-free gradients at edge states (on the ground, zero airspeed, inverted, deep stall), `jit` and `vmap`.
+
+Hard clamps are allowed only where they are documented, e.g. the ISA altitude range and the table extrapolation limits.
+
+### 3.6 Supporting modules
+
+| Module | Provides |
+|---|---|
+| `rigid_body.py` | Newton-Euler in body axes: `p' = R v`, `v' = F/m + Rᵀg − ω×v`, `q' = ½ q⊗ω`, `ω' = J⁻¹(M − ω×Jω)`. `inertia_matrix()` uses the aerospace sign convention for products of inertia. |
+| `integrators.py` | `rk4`, `euler` on arbitrary pytrees: `f(x) -> (x_dot, aux)`. |
+| `atmosphere.py` | `isa(h, dT)` (US Std. Atmosphere 1976, −1 to 20 km); `turbulence_step`, a first-order Gauss-Markov approximation of the Dryden spectrum, one filter per axis. |
+| `ground.py` | `ContactParams` (points, stiffness, damping, rolling, lateral and brake friction, steering); `contact_wrench()` with a softplus normal force that never pulls and smooth friction. `make_contacts`, `concat_contacts` build contact sets. |
+| `actuators.py` | `first_order_rate_limited` (servo lag plus rate limit), `limit_command` (smooth deflection limits). |
+| `smooth.py` | `safe_*`, `smooth_abs/sign/min/max`, `softplus`, `soft_clip`, `tanh_saturate`, `wrap_angle`; `hard_clip` for documented exceptions. |
+| `interp.py` | `interp1d`, `interp1d_cubic`, `interpnd` (clamped). |
+| `trim.py` | `trim_fixed_wing(vehicle, airspeed, altitude, env)`: straight-and-level trim. Unknowns are α, β, the three surfaces, throttle and propeller speed; residuals are the six body accelerations and the propeller acceleration. Solved by Levenberg-Marquardt with exact `jacfwd` Jacobians. Returns a `TrimResult` whose `.command()` holds the trim with centred sticks. `linearize()` gives exact continuous-time A and B matrices for LQR or gain design. |
+
+## 4. Vehicle models (`fdm/models/`)
+
+A vehicle is an `equinox.Module` subclass of `Vehicle`. It implements `controller()` and `dynamics()` and declares its state sizes `n_act`, `n_ext` and `n_ctrl`. `make_state(rb, ...)` builds a `SimState` with correctly sized zero vectors.
+
+### 4.1 State layout per model
+
+| | `FixedWing` | `Multirotor` |
+|---|---|---|
+| `act` | physical surface deflections [rad], first-order lag + rate limit: `[δa, δe, δr, δf]`, or `[left, right]` elevons with a surface mixer | rotor speeds ωᵢ [rad/s], first-order motor lag |
+| `ext` | `[Ω_prop]`, plus the aero model's states (JSBSim: α-lag filter, stall-hysteresis flag) | empty |
+| `ctrl` | pitch-hold integrator | 3 rate-loop integrators |
+| `act_cmd` | `[physical surfaces..., throttle]` | rotor speed commands |
+| modes | 0 manual, 1 stabilised (attitude hold: bank and pitch from the sticks) | 0 Acro (rate curve), 1 Angle (self-levelling, tilt limit) |
+
+### 4.2 `FixedWing` ([fixed_wing.py](../src/aircraftsim/fdm/models/fixed_wing.py))
+
+`FixedWing` is assembled from interchangeable parts:
+
+- **Aerodynamics** (`aero` field). Every aero model implements `forces_moments(ad, omega, act, height_agl, **kw) -> (force_b, moment_b, info)`; `info` contains at least `CL` and `CD`. A model with internal states also defines `n_states` and `initial_states(alpha)`, and returns `info["x_dot"]`.
+  - `LinearAero`: Beard & McLain coefficient build-up, with a sigmoid blend to flat-plate lift and drag past the stall, and ground effect on lift and induced drag (`k_ge`, `z_wing`, `sweep_c2`; see [aerodynamics](concepts/aerodynamics.md#4-ground-effect--is-it-respected)). Used by `aerosonde` and `flying_wing`.
+  - `TableAero`: α-scheduled coefficient tables with cubic interpolation (intended for the RC trainer).
+  - `JSBSimAero` ([jsbsim_aero.py](../src/aircraftsim/fdm/models/jsbsim_aero.py)): evaluates an imported JSBSim function tree. The tree structure is static, and every constant and table is a differentiable leaf. Supported ops are `product sum difference quotient abs sin cos pow max min value property table` (1–3-D tables). It adds two smooth states: an α washout filter that provides α̇, and a bistable relaxation that reproduces JSBSim's stall-hysteresis switch differentiably.
+- **Propulsion** (`prop` field): `dynamics(Ω, u, throttle, ρ) -> (Ω_dot, thrust, torque)`.
+  - `ElectricPropulsion`: DC motor plus a propeller with C_T(J) and C_Q(J), smooth at standstill.
+  - `PistonPropulsion`: torque- and power-limited engine with density lapse, viscous friction and a smooth rev limiter, plus tabulated C_T(J) and C_P(J).
+
+  The propeller's gyroscopic moment `−ω × H_prop` and its reaction torque are applied in `FixedWing.dynamics`.
+- **Surface mixer** (`surface_mix`, `surface_unmix`, optional). Controllers and aero models work with the four virtual surfaces `[δa, δe, δr, δf]`. The mixer maps them onto the physical actuators, e.g. elevons `left = δe + δa`, `right = δe − δa`. Limits, lag and rate apply per physical surface. See [vehicle dynamics](concepts/vehicle-dynamics.md#surface-mixer-elevons).
+- **Ground contact** (`contacts`): gear points (tricycle wheels with nose-wheel steering from the yaw stick and brakes from `aux[0]`, or belly skids) plus structure points (wing tips, nose, tail, ...) that only matter for crashes.
+- **Gains** (`FixedWingGains`): surface limits and stabilised-mode gains.
+
+### 4.3 `Multirotor` ([multirotor.py](../src/aircraftsim/fdm/models/multirotor.py))
+
+The physics covers:
+- per-rotor thrust `k_T ω²` and drag torque `k_Q ω²`, with a first-order motor lag
+- rotor inertia: the yaw kick when a rotor speeds up, and the gyroscopic moment
+- rotor drag ∝ Σω · v_xy, quadratic body drag and rotational damping
+- skid contact points: landing pads, plus top points for crashes
+
+The onboard flight controller, written in JAX inside the step, does the following:
+- **Acro** maps the sticks through an RC-style rate curve. **Angle** turns a tilt-error vector into rate setpoints, with no Euler singularity, so it recovers from inverted.
+- A PI rate loop is scaled by the controller's *own* inertia estimate (`gains.inertia_est`). Randomising the plant therefore doesn't silently retune the controller.
+- The mixer works in physical units: an allocation solve over 4 rotors. Smooth airmode gives torques priority over collective thrust near saturation. It is active above about 3 % throttle, so an armed quad doesn't hop on the ground.
+- `mode_lock` (static field): `None` takes the mode from `cmd.mode`; `0.0` or `1.0` locks the controller to Acro or Angle whatever the transmitter sends.
+
+The physics and the non-linear curves are in [rotors and propellers](concepts/rotors-and-propellers.md).
+
+## 5. Sample aircraft (`aircraft/`)
+
+Each sample is a module with a `build()` function that returns a vehicle pytree, and a `VISUAL` dict of shape parameters for the viewer's procedural mesh. [aircraft/\_\_init\_\_.py](../src/aircraftsim/aircraft/__init__.py) collects them in `REGISTRY`, a dict of `AircraftEntry` items with these fields:
+- `name`, `title`, `kind` (`"fixed_wing"` or `"multirotor"`)
+- `build`, `visual`
+- `cruise_speed` and `spawn_altitude` for the air spawn
+- `physics_hz`
+- `spawns`: any of `air`, `runway` / `ground`, `launch`
+- `launch_speed`, `launch_height` for the `launch` spawn (a hand launch: trimmed at that speed and height)
+- `crash`: the `CrashLimits` (point names, which points are gear, sink and load limits)
+- `gates`: fly-through `Gate`s; each vehicle has one ahead of its air spawn ([gates](concepts/gates.md))
+
+| Name | Model | Source of the numbers | Physics rate | Spawns |
+|---|---|---|---|---|
+| `aerosonde` | `FixedWing` + `LinearAero` + `ElectricPropulsion` | Beard & McLain; tricycle gear added | 240 Hz | air (25 m/s, 150 m), runway |
+| `quad_x250` | `Multirotor`, quad-X, 0.6 kg; Acro/Angle from the mode switch | Typical 5-inch racer values | 480 Hz | air (hover at 10 m), ground |
+| `quad_x250_acro`, `quad_x250_angle` | the same quad with `mode_lock` = Acro or Angle | — | 480 Hz | air, ground |
+| `flying_wing` | `FixedWing` + `LinearAero` + `ElectricPropulsion`, 1.24 m span, 0.85 kg, SD7037, 24° sweep, 4° dihedral, two reflex-rigged elevons (surface mixer), winglets, rear-mounted pusher, belly skids | Lift, drag, moment fitted to the design's CFD; rates, lateral and elevons from AeroSandbox VLM + NeuralFoil (`tools/gen_flying_wing_aero.py`); mass from a component build-up | 240 Hz | air (14 m/s, 60 m), launch (11 m/s at 1.8 m), ground |
+| `c172p` | `FixedWing` + `JSBSimAero` + `PistonPropulsion` | Imported from JSBSim's c172p (aero, mass, inertia, gear, prop, surface limits); engine fit to JSBSim | 240 Hz | air (50 m/s, 300 m), runway |
+| `jsbsim_c172p` | JSBSim itself, not in `REGISTRY` | `sources/jsbsim_source.py` | — | air, runway |
+
+The registry has an optional slot for `rc_trainer`, which is planned. Modules that fail to import are skipped, so a half-finished sample doesn't break the app.
+
+**Adding a vehicle:**
+1. Write `aircraft/<name>.py` with `build()` and `VISUAL`. Reuse an existing aero or propulsion model, or add one that follows the interfaces in 4.2.
+2. Add an `AircraftEntry` in `_registry()`.
+3. Give it `CrashLimits` (gear and structure points, `vn_gear`, `vn_structure`, `load_factor`), consistent with a drop test as described in [ground contact and crashes](concepts/ground-contact-and-crashes.md#3-why-sink-rate-first-load-factor-second).
+4. Copy the test pattern from `tests/test_fixed_wing.py`, `tests/test_flying_wing.py` or `tests/test_multirotor.py`: trim or hover, response signs, `check_grads`, edge-state NaN checks, `vmap`. Add it to `test_sink_rate_governs_gear_touchdowns` in `tests/test_crash.py`.
+
+## 6. JSBSim import pipeline
+
+```
+JSBSim pip package (aircraft/c172p/*.xml, engine/*.xml)
+   │  importers/jsbsim.py   parse <aerodynamics> function trees and tables, <metrics>,
+   │                        <ground_reactions>, <propulsion> (prop C_T/C_P, inertia),
+   │                        <flight_control> limits; mass/CG/inertia from a JSBSim instance
+   ▼
+aircraft/data/c172p.json    SI units and FRD body axes relative to the CG (aero trees stay English)
+   │  aircraft/c172p.py     build(): JSBSimAero.from_spec + PistonPropulsion + contacts + gains
+   ▼
+FixedWing pytree
+```
+
+Regenerate with `uv run python tools/jsbsim_import.py c172p`. The output is reproducible, and a test checks that the shipped JSON equals a fresh import. JSBSim's structural frame (x aft, z up, inches) is converted to body axes (x forward, z down, metres). This flips the signs of two products of inertia. The details are documented in the importer's docstring.
+
+JSBSim stays a **reference oracle only**. It is never part of the differentiable graph. What JSBSim computes per time step, its units, and how our c172p differs from it are described in [concepts/jsbsim.md](concepts/jsbsim.md).
+
+## 7. Live application
+
+### 7.1 Command line ([app/cli.py](../src/aircraftsim/app/cli.py))
+
+| Command | Does |
+|---|---|
+| `aircraftsim fly [--vehicle NAME] [--spawn air\|runway\|ground] [--port 8000] [--host 127.0.0.1] [--log-dir logs] [--no-record] [--frame-hz 60]` | Compiles the vehicle, then serves the viewer with a live session. |
+| `aircraftsim view [LOG_DIR]` | Serves the viewer without a simulation, for browsing recorded logs. |
+| `aircraftsim list` | Lists the vehicles. |
+
+### 7.2 `LiveSession` ([app/live.py](../src/aircraftsim/app/live.py))
+
+The live session runs as an asyncio task inside the web server.
+- **Pacing.** `run()` calls `tick()` every 1/60 s. Each tick advances the current source by one frame and broadcasts the messages. If the loop falls more than 0.5 s behind (e.g. while compiling), it resynchronises instead of bursting.
+- **Input.** `handle(msg)` processes browser messages (see 8.1).
+- **Failsafe and HOLD.** These depend on the age of the last `controls` message:
+
+  | Control age | State | Effect |
+  |---|---|---|
+  | ≤ 0.25 s | normal | The pilot's `ControlFrame` is used as-is. |
+  | 0.25–1 s | **failsafe** | Neutral sticks, throttle 0, stabilised/Angle mode. Trim and arm are kept. |
+  | > 1 s, and at start-up | **HOLD** | The simulation freezes. The last frame is re-broadcast with `hold: true`. |
+
+  The idea: nothing flies open-loop while no one is at the controls, and a short USB or tab glitch doesn't crash the aircraft.
+- **Sources** are created on first use and then cached, with `warmup()` run once. Switching vehicles therefore compiles only the first time.
+- **Crash detection.** After each frame, a `CrashDetector` (from [sim/crash.py](../src/aircraftsim/sim/crash.py), built from the source's `crash_limits`) judges the frame's `contact` report. It emits `touchdown` and `crash` events and sets `frame["crash"]`, which stays latched until the next reset. It is display only: nothing in the simulation reacts to it.
+- **Gates.** A `GateDetector` (from [sim/gates.py](../src/aircraftsim/sim/gates.py), built from the source's `gates`) checks each frame's CG segment against the gates. A passage emits a `gate` event and updates `frame["gates"]` = `{passed, last}`, reset with the vehicle. Like the crash flag it only reports ([gates](concepts/gates.md)).
+- **Recording.** A new `Recorder` starts on every reset, vehicle change or recording toggle. Logs with fewer than 3 frames are deleted. Saved logs are announced with an `event` message.
+- **Threads.** `vehicle` and `reset` messages can take seconds (JIT compile, trim, ground settling). The server runs them in a worker thread via `asyncio.to_thread`. `LiveSession._lock` guards the source and the recorder. Outgoing messages from other threads go through a thread-safe deque.
+
+### 7.3 Sources (`sources/`)
+
+A source implements the `SimSource` protocol: `info: VehicleInfo`, `reset(spawn) -> frame`, `step(control, frame_dt) -> frame`, `warmup()`.
+
+**`FDMSource`** wraps the JAX core for one vehicle:
+- `n_sub = round(physics_hz / frame_hz)` physics steps per frame, at `dt = 1 / (frame_hz · n_sub)`. For example, 4 × 1/240 s for fixed-wing and 8 × 1/480 s for the quad. They run as one `jax.jit`-compiled `substeps` call per frame.
+- **Spawn states** are computed in `warmup()` and cached:
+  - *air*: trim at cruise for fixed-wing, hover for multirotors
+  - *runway/ground*: placed on the gear and settled for 2 s, brakes on and disarmed
+- The trim from the air spawn becomes a base trim, added to the pilot's trim, so the aircraft starts trimmed with centred sticks.
+- Reset frames use a single non-advancing step (`_peek`) to report outputs at the exact spawn state.
+  - *launch* (flying wing): trimmed at `launch_speed`, `launch_height`
+- A fresh PRNG key is split off for every frame.
+- Each frame carries a `contact` report: per-point peak impact speed over the frame's substeps, peak load factor, touched and on-ground flags.
+
+**`JSBSimSource`** flies JSBSim's own c172p through the same pipeline, in a local flat-earth NED frame. It is for side-by-side comparison with our `c172p`. It builds the same `contact` report from JSBSim's gear properties (`WOW`, `compression-velocity-fps`, `forces/fbz-gear-lbs`) and uses the same crash limits as our c172p.
+
+## 8. Viewer and wire protocol (`viz/`)
+
+### 8.1 Messages ([viz/protocol.py](../src/aircraftsim/viz/protocol.py))
+
+The browser and the server exchange JSON over one WebSocket, `/ws/live`.
+
+| Direction | `type` | Payload |
+|---|---|---|
+| server → browser | `hello` | Vehicle list (with visuals and spawns), current vehicle, spawn, the vehicle's `gates` (`name, center, heading, width, height, bar`), recording flag, frame rate. Sent on connect and after a vehicle change. |
+| server → browser | `frame` | A `StateFrame` (`t, vid, pos, quat, omega, vel_ned, airspeed, alpha, beta, altitude, height_agl, euler, controls, extra`) plus `failsafe`, `paused`, `hold`, `contact` (see 7.3), `crash` (`null` or `{t, reason, point, value, limit, msg}`) and `gates` (`{passed, last}`). |
+| server → browser | `event` | A status message (`reset ...`, `saved <log>` with `log_name`, `touchdown 1.2 m/s`, `CRASH: ...`, `gate 1 passed` with `gate` and `direction`) with a `kind`. |
+| browser → server | `controls` | `ControlFrame`: `sticks, mode, trim, aux, seq`. Sent on every animation frame (~60 Hz). |
+| browser → server | `reset` | `spawn` |
+| browser → server | `vehicle` | `name`, optional `spawn` |
+| browser → server | `pause`, `record` | `value` (bool) |
+
+HTTP routes:
+- `/` the viewer page; `/static/*` its assets
+- `/api/logs` list of logs; `/api/logs/{name}?max_points=3000` a decimated log
+- `/api/status`
+
+`create_app(session=None)` serves a view-only app (`aircraftsim view`).
+
+### 8.2 Frame conventions
+
+[frames.py](../src/aircraftsim/frames.py) and its JS mirror [static/js/frames.js](../src/aircraftsim/viz/static/js/frames.js) are the only places where NED is mapped to three.js's Y-up frame: `three = C · ned`, with C = [[0,1,0],[0,0,−1],[−1,0,0]] (x = east, y = up, z = south). The same C maps FRD body coordinates into the mesh frame, so a body→NED quaternion `(w, v)` becomes `(C·v, w)` in three.js `(x, y, z, w)` order. Tests check axes, known attitudes and the conjugation identity.
+
+### 8.3 Browser modules (`viz/static/js/`)
+
+There is no build step: ES modules with an import map, and three.js vendored under `static/vendor/three/` so the viewer works offline.
+
+| Module | Role |
+|---|---|
+| `app.js` | Entry point. Wires the link, input, store and views; runs the main loop (poll input, send `controls`, update the HUD with the *effective* flight mode, the *on ground*, *CRASH* and *gates n* pills, the crash banner and the gate toast); handles tabs and buttons. Exposes `window.aircraftsim` for debugging. |
+| `ws.js` | `Link`: WebSocket with auto-reconnect and pub/sub. |
+| `gamepad.js` | `Input`: polls the Gamepad API (EdgeTX VID:PID 1209:4F54). Handles channel mapping, invert, deadband, expo and calibration (min/centre/max, which also fixes EdgeTX's centre asymmetry). Keyboard fallback. Settings live in localStorage. |
+| `models.js` | `buildVehicle(visual)`: procedural meshes (fixed-wing, flying wing with dihedral, elevons, winglets and pusher prop, multirotor) authored in FRD and mapped once. |
+| `store.js` | `TrajStore`: the live flight plus loaded logs, shared by the Cube and Top views. |
+| `views/live.js` | `LiveView`: ground, runway, trail, shadow dot below the CG, gates (striped frame, translucent sheet, green flash on a passage), and cameras (chase, cockpit, RC pilot on the ground, orbit); `drawADI`, `drawSticks`. The ground and runway are drawn as non-depth-writing layers with a logarithmic depth buffer, which avoids z-fighting. |
+| `views/cube.js` | `CubeView`: all trajectories in their bounding box, OrbitControls, time scrubber. |
+| `views/topview.js` | `TopView`: 2D north-up tracks, metric grid, scale bar, start and end markers, gates. |
+
+The tabs are **Live**, **3D Cube**, **Top View** and **Gamepad** (axis bars, mapping, calibration).
+
+### 8.4 Logs ([viz/recorder.py](../src/aircraftsim/viz/recorder.py))
+
+| Format | Written by | Contents |
+|---|---|---|
+| `.jsonl` | `Recorder` (live flights) | First line `{"meta": {...}}`, then one `StateFrame` per line, decimated to 30 Hz. Appended while flying, so a crashed session still leaves a readable log. A truncated last line is tolerated. |
+| `.npz` | `write_batch()` (scripts, future RL evaluation) | `t (T,)`, `pos (E,T,3)`, optional `quat (E,T,4)`, a JSON `meta` string, extra arrays. |
+
+Neither format needs the server. A headless machine writes files, and `aircraftsim view <dir>` (or an SSH tunnel) shows them later.
+
+## 9. Tests (`tests/`)
+
+`uv run pytest` takes about 7 minutes on a laptop CPU (132 test cases). `conftest.py` sets `JAX_PLATFORMS=cpu` unless it is overridden. The `x64` fixture runs a test in float64.
+
+| File | Covers |
+|---|---|
+| `test_smooth_interp.py` | Finite gradients of the `safe_*` functions at 0, `soft_clip` shape, interpolation (knots, clamping, N-D), quaternion/Euler/DCM round trips. |
+| `test_rigid_body.py` | Free fall; torque-free rotation conserves energy and angular momentum. |
+| `test_fixed_wing.py` | Aerosonde: trim converges and holds altitude, control response signs, stabilised mode levels the wings, `check_grads` with respect to state, params and controls, NaN-free gradients at edge states, `vmap` over 4096 envs, BPTT gradient matches finite differences. |
+| `test_multirotor.py` | Quad: hover in both modes, Acro rate tracking and signs, Angle mode reaches the tilt without oscillation, recovers from inverted, airmode at full throttle, resting on the ground, arming and takeoff, `check_grads`, edge-state NaN checks, `vmap`. |
+| `test_c172p.py` | Against JSBSim: shipped spec equals a fresh import, inertia equals a point-mass build-up, aero forces and moments over 25 states, trim at 4 conditions, elevator and aileron doublet responses. Also `check_grads`, edge-state NaN checks, stall-hysteresis switching. |
+| `test_flying_wing.py` | Flying wing: spec signs, mass, inertia and battery position, the model reproduces the CFD lift, moment and drag polar, hands-off trim at 14 m/s (holds 20 s), elevon mixing signs and per-surface saturation, ground-effect factors (both `LinearAero` aircraft: limits, finite gradients at h ≤ 0, `k_ge = 0`), hand-launch climb-out, `check_grads`, edge-state NaN checks, `vmap`. |
+| `test_crash.py` | Crash detector logic (touchdown, latching, each criterion); drops from the JAX core (gentle → touchdown with sink = free-fall speed, hard → hard landing, inverted quad → structure strike); peaks don't change the dynamics; JSBSim reference reports a hard landing; sink limit governs before the load backstop for every aircraft, fuselage level and all gear together. |
+| `test_gates.py` | Gate crossing geometry (inside, beside, above, short, wrong way, very fast, rotated gate), detector counts, flight order and reset, every registry gate ahead of its spawn, LiveSession hello / frame / event, the trimmed Aerosonde flies through its gate. |
+| `test_docs.py` | Every relative link, image and `#anchor` in `README.md` and `docs/` resolves. |
+| `test_viewer.py` | Frame conventions, recorder round trips (including truncated lines and `.npz`), LiveSession HOLD and failsafe with a fake clock, reset, pause and recording, WebSocket and log API, view-only server. |
+
+## 10. Not built yet
+
+These are placeholders in the layout. The design leaves room for them, and nothing written so far needs to change to add them. Most of them follow from the lessons of the thesis.
+
+- **`aircraft/rc_trainer.py`**: `TableAero` tables generated offline by `tools/gen_rc_trainer_aero.py` (AeroSandbox, `tools` extra).
+- **`fdm/sensors.py`, `fdm/delays.py`, `fdm/perturbations.py`**:
+  - noisy, keyed measurements kept separate from the true state
+  - measurement and actuation delay ring buffers
+  - test-time wind, gusts, payload and actuator faults
+- **`sim/`**:
+  - `rollout.py`: separate control and physics rates (zero-order hold), truncated BPTT with a random cut phase, per-episode gradient norms
+  - `distributions.py`: parameter distributions for plant classes and domain randomisation
+  - `costs.py`
+- **`envs/`**: a functional (Gymnax-style) env, history windows for in-context policies, and a Gymnasium adapter.
+- **`fdm/control/`**: stand-alone classical controllers, e.g. LQR from `linearize()`.
+- **Verification and benchmarks**: the rigid body against MuJoCo (dev dependency already present), and a CPU vs GPU `vmap` throughput benchmark.

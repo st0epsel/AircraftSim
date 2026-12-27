@@ -5,6 +5,53 @@ import { nedToThree, nedToThreeArr, quatNedToThree } from "../frames.js";
 import { buildVehicle } from "../models.js";
 
 const CAMS = ["chase", "ground", "cockpit", "orbit"];
+const GATE_SHEET = "#4fb3ff"; // gate opening tint
+const GATE_FLASH = "#4cff7a"; // tint right after a passage
+
+function stripeTexture() {
+  const c = document.createElement("canvas");
+  c.width = 64; c.height = 8;
+  const g = c.getContext("2d");
+  g.fillStyle = "#d42020"; g.fillRect(0, 0, 64, 8);
+  g.fillStyle = "#f4f4f4"; g.fillRect(32, 0, 32, 8);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+// One gate: red/white striped frame (four bars) around a faint translucent sheet.
+// Authored in NED (centre, heading, width, height) and mapped with nedToThree.
+function buildGate(gd, stripes) {
+  const grp = new THREE.Group();
+  const w = gd.width, h = gd.height, t = gd.bar || 0.08 * Math.min(w, h);
+  const bar = (len, horizontal) => {
+    const tex = stripes.clone();
+    tex.needsUpdate = true;
+    tex.repeat.set(Math.max(1, Math.round(len / (4 * t))), 1);
+    const geo = new THREE.BoxGeometry(horizontal ? len : t, horizontal ? t : len, t);
+    if (!horizontal) { // stripes run along the bar: rotate the UVs of the vertical bars
+      const uv = geo.attributes.uv;
+      for (let i = 0; i < uv.count; i++) { const u = uv.getX(i); uv.setXY(i, uv.getY(i), u); }
+    }
+    return new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map: tex }));
+  };
+  // local frame: x = lateral (right of the passage direction), y = up, z = against passage
+  const top = bar(w + 2 * t, true); top.position.y = h / 2 + t / 2;
+  const bot = bar(w + 2 * t, true); bot.position.y = -h / 2 - t / 2;
+  const left = bar(h, false); left.position.x = -w / 2 - t / 2;
+  const right = bar(h, false); right.position.x = w / 2 + t / 2;
+  grp.add(top, bot, left, right);
+  const sheet = new THREE.Mesh(new THREE.PlaneGeometry(w, h),
+    new THREE.MeshBasicMaterial({ color: GATE_SHEET, transparent: true, opacity: 0.14,
+      side: THREE.DoubleSide, depthWrite: false }));
+  grp.add(sheet);
+  grp.userData = { name: gd.name, sheet, flash: 0 };
+  grp.position.copy(nedToThree(gd.center));
+  // three.js: north = -z, east = +x. Passage heading psi -> the group's -z axis points along it.
+  grp.rotation.y = -gd.heading;
+  return grp;
+}
 const TRAIL_N = 3000;
 
 function gridTexture() {
@@ -56,6 +103,18 @@ export class LiveView {
     this.vehicle = new THREE.Group();
     this.scene.add(this.vehicle);
     this.size = 2;
+
+    // Shadow dot: a dark disc straight below the vehicle (sun overhead) for judging height
+    // and the touchdown point on approach. Drawn over ground and runway, under the aircraft.
+    this.shadow = new THREE.Mesh(new THREE.CircleGeometry(1, 32),
+      new THREE.MeshBasicMaterial({ color: "#000000", transparent: true, opacity: 0.5, depthWrite: false }));
+    this.shadow.rotation.x = -Math.PI / 2;
+    this.shadow.renderOrder = 0;
+    this.scene.add(this.shadow);
+
+    this.stripes = stripeTexture();
+    this.gates = new THREE.Group();
+    this.scene.add(this.gates);
 
     const tg = new THREE.BufferGeometry();
     this.trailPos = new Float32Array(TRAIL_N * 3);
@@ -124,6 +183,31 @@ export class LiveView {
     this.smoothPos.set(0, 0, 0);
   }
 
+  setGates(gates) {
+    this.scene.remove(this.gates);
+    this.gates.traverse((o) => { // the stripe texture is shared and kept
+      if (o.geometry) o.geometry.dispose();
+      if (o.material && o.material.map !== this.stripes) o.material.dispose();
+    });
+    this.gates = new THREE.Group();
+    for (const gd of gates || []) this.gates.add(buildGate(gd, this.stripes));
+    this.scene.add(this.gates);
+  }
+
+  flashGate(name) {
+    for (const g of this.gates.children) if (g.userData.name === name) g.userData.flash = 1.0;
+  }
+
+  _updateGates(dt) {
+    for (const g of this.gates.children) {
+      const u = g.userData;
+      if (u.flash <= 0) continue;
+      u.flash = Math.max(0, u.flash - dt / 1.2);
+      u.sheet.material.color.set(u.flash > 0 ? GATE_FLASH : GATE_SHEET);
+      u.sheet.material.opacity = 0.14 + 0.4 * u.flash;
+    }
+  }
+
   clearTrail() { this.trailN = 0; this.trail.geometry.setDrawRange(0, 0); }
 
   update(frame) {
@@ -132,6 +216,12 @@ export class LiveView {
     const p = nedToThree(frame.pos);
     this.vehicle.position.copy(p);
     this.vehicle.quaternion.copy(quatNedToThree(frame.quat));
+    // Shadow dot: radius ~ a third of the span, fading with height (gone above ~40 spans).
+    const hgt = Math.max(0, frame.height_agl ?? -frame.pos[2]);
+    const r = Math.max(0.12, this.size * 0.3);
+    this.shadow.scale.set(r, r, 1);
+    this.shadow.position.set(p.x, p.y - hgt + 0.03, p.z);
+    this.shadow.material.opacity = 0.55 * Math.max(0.15, 1 - hgt / (40 * this.size + 20));
     if (this.trailN >= TRAIL_N) {
       this.trailPos.copyWithin(0, 3 * 500);
       this.trailN -= 500;
@@ -163,6 +253,7 @@ export class LiveView {
   }
 
   render(dt) {
+    this._updateGates(dt);
     const v = this.vehicle;
     const cam = this.camera;
     const a = 1 - Math.exp(-dt * 6);

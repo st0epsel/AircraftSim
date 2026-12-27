@@ -60,6 +60,8 @@ link.on("hello", (m) => {
   $("chk-record").checked = !!m.recording;
   if (m.info) { live.setVehicle(m.info.visual); cube.setVisual(m.info.visual); }
   else { toast("View-only mode: no live simulation (use the 3D Cube / Top View tabs)"); setTab("cube"); }
+  live.setGates(m.gates || []);
+  top.setGates(m.gates || []);
   store.clearLive();
 });
 function updateSpawns(info, current) {
@@ -77,11 +79,23 @@ link.on("frame", (f) => {
   $("btn-pause").textContent = paused ? "Resume" : "Pause";
   $("st-failsafe").classList.toggle("hidden", !f.failsafe || f.hold);
   $("st-hold").classList.toggle("hidden", !f.hold);
+  // Contact / crash flags: display only, the simulation carries on.
+  const onGround = !!(f.contact && f.contact.on_ground);
+  $("st-ground").classList.toggle("hidden", !onGround);
+  $("st-crash").classList.toggle("hidden", !f.crash);
+  $("crash-banner").classList.toggle("hidden", !f.crash);
+  if (f.crash) { $("crash-msg").textContent = f.crash.msg.replace(/^CRASH:\s*/, ""); $("st-crash").title = f.crash.msg; }
+  // Gate flag: correct passages since the last reset.
+  const nGates = hello && hello.gates ? hello.gates.length : 0;
+  const passed = f.gates ? f.gates.passed : 0;
+  $("st-gates").textContent = `gates ${passed}`;
+  $("st-gates").className = `pill${passed ? " good" : ""}${nGates ? "" : " hidden"}`;
   live.update(f);
   store.addLive(f);
 });
 link.on("event", (m) => {
-  toast(m.msg);
+  if (m.kind !== "crash") toast(m.kind === "gate" ? `✓ ${m.msg}` : m.msg); // crashes: banner
+  if (m.kind === "gate") live.flashGate(m.gate);
   if (m.log_name) refreshLogs();
 });
 
@@ -199,6 +213,8 @@ function updateGamepadTab(c) {
 // ---------------------------------------------------------------- HUD
 function updateHUD(f, c) {
   const deg = (r) => (r * 180 / Math.PI).toFixed(1);
+  // Mode the flight controller actually uses (a vehicle may lock it), else the switch.
+  const mode = f.controls && f.controls.mode !== undefined ? f.controls.mode : c.mode;
   $("hud-ias").textContent = f.airspeed.toFixed(1);
   $("hud-alt").textContent = f.height_agl.toFixed(1);
   $("hud-alpha").textContent = deg(f.alpha);
@@ -207,10 +223,10 @@ function updateHUD(f, c) {
   $("hud-vs").textContent = (-f.vel_ned[2]).toFixed(1);
   $("hud-t").textContent = f.t.toFixed(1);
   const kind = hello && hello.info ? hello.info.kind : "fixed_wing";
-  const modeName = kind === "multirotor" ? (c.mode ? "ANGLE" : "ACRO") : (c.mode ? "STABILISED" : "MANUAL");
+  const modeName = kind === "multirotor" ? (mode > 0.5 ? "ANGLE" : "ACRO") : (mode > 0.5 ? "STABILISED" : "MANUAL");
   $("hud-mode").textContent = (c.aux[2] < 0.5 ? "DISARMED · " : "") + modeName;
   drawADI($("hud-adi"), f.euler);
-  drawSticks($("hud-sticks"), c.sticks, kind === "multirotor" ? (c.mode ? "ANGLE" : "ACRO") : (c.mode ? "STAB" : "MAN"));
+  drawSticks($("hud-sticks"), c.sticks, kind === "multirotor" ? (mode > 0.5 ? "ANGLE" : "ACRO") : (mode > 0.5 ? "STAB" : "MAN"));
 }
 
 // ---------------------------------------------------------------- main loop

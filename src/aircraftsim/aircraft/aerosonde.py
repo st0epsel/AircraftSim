@@ -14,6 +14,7 @@ import jax.numpy as jnp
 from ..fdm.ground import concat_contacts, make_contacts
 from ..fdm.models.fixed_wing import ElectricPropulsion, FixedWing, FixedWingGains, LinearAero
 from ..fdm.rigid_body import inertia_matrix
+from ..sim.crash import CrashLimits
 
 DEG = jnp.pi / 180.0
 
@@ -62,7 +63,10 @@ def build() -> FixedWing:
         Cnda=f(-0.011),
         Cndr=f(-0.069),
         M=f(50.0),
-        alpha0=f(0.47),
+        # Stall: Beard & McLain's alpha0 = 0.47 rad (27 deg) lets the linear lift reach
+        # C_L 2.4. 0.25 rad gives C_L,max 1.26 at 11.6 deg (stall ~16 m/s), typical for this
+        # class; cruise and trim are unaffected (docs/concepts/aerodynamics.md).
+        alpha0=f(0.25),
     )
     kv = (1.0 / 145.0) * 60.0 / (2.0 * jnp.pi)
     prop = ElectricPropulsion(
@@ -145,3 +149,22 @@ VISUAL = {
     "prop_diameter": 0.508,
     "color": "#d9534f",
 }
+
+# Contact order: tricycle gear (nose, left main, right main), then the skid points:
+# wing tips, tail, nose top, canopy (the last two only touch when inverted).
+CRASH = CrashLimits(
+    names=(
+        "nose wheel",
+        "left main wheel",
+        "right main wheel",
+        "left wing tip",
+        "right wing tip",
+        "tail",
+        "nose (top)",
+        "canopy",
+    ),
+    gear=(True,) * 3 + (False,) * 5,
+    vn_gear=2.0,
+    vn_structure=1.0,
+    load_factor=9.0,  # backstop: ~1.5x the peak load of a drop at vn_gear (6 g)
+)
