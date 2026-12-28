@@ -1,5 +1,5 @@
 {
- "source": "User CFD parametric study (SolidWorks Flow Simulation, 'GG' = global goals), flying wing design 2026-12, b = 1.243 m, S = 0.258 m2, MAC = 0.210 m, SD7037",
+ "source": "User CFD parametric study (SolidWorks Flow Simulation virtual wind tunnel, 'GG' = global goals), flying wing design 2026-12, b = 1.243 m, S = 0.258 m2, MAC = 0.210 m, SD7037, 6 deg dihedral (as built)",
  "raw_columns": "alpha_deg, GG Force (Y) 1 [N], GG Force (Z) 2 [N], GG Torque (X) 3 [N m], exactly as delivered",
  "interpretation": {
   "half_model": true,

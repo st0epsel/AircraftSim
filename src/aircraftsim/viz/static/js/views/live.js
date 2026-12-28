@@ -1,76 +1,17 @@
-// Live flying feed: world, vehicle, trail, cameras (chase / cockpit / RC-pilot / orbit).
+// Live flying feed: world, vehicle, trail, cameras (chase / ground pilot / cockpit / orbit) and
+// the slow turn around the aircraft shown on the start screen (showcase).
 import * as THREE from "three";
 import { OrbitControls } from "three/OrbitControls";
 import { nedToThree, nedToThreeArr, quatNedToThree } from "../frames.js";
 import { buildVehicle } from "../models.js";
+import { WorldModel } from "../world.js";
+import { GhostLayer } from "../ghosts.js";
 
-const CAMS = ["chase", "ground", "cockpit", "orbit"];
-const GATE_SHEET = "#4fb3ff"; // gate opening tint
-const GATE_FLASH = "#4cff7a"; // tint right after a passage
-
-function stripeTexture() {
-  const c = document.createElement("canvas");
-  c.width = 64; c.height = 8;
-  const g = c.getContext("2d");
-  g.fillStyle = "#d42020"; g.fillRect(0, 0, 64, 8);
-  g.fillStyle = "#f4f4f4"; g.fillRect(32, 0, 32, 8);
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = THREE.RepeatWrapping;
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
-
-// One gate: red/white striped frame (four bars) around a faint translucent sheet.
-// Authored in NED (centre, heading, width, height) and mapped with nedToThree.
-function buildGate(gd, stripes) {
-  const grp = new THREE.Group();
-  const w = gd.width, h = gd.height, t = gd.bar || 0.08 * Math.min(w, h);
-  const bar = (len, horizontal) => {
-    const tex = stripes.clone();
-    tex.needsUpdate = true;
-    tex.repeat.set(Math.max(1, Math.round(len / (4 * t))), 1);
-    const geo = new THREE.BoxGeometry(horizontal ? len : t, horizontal ? t : len, t);
-    if (!horizontal) { // stripes run along the bar: rotate the UVs of the vertical bars
-      const uv = geo.attributes.uv;
-      for (let i = 0; i < uv.count; i++) { const u = uv.getX(i); uv.setXY(i, uv.getY(i), u); }
-    }
-    return new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map: tex }));
-  };
-  // local frame: x = lateral (right of the passage direction), y = up, z = against passage
-  const top = bar(w + 2 * t, true); top.position.y = h / 2 + t / 2;
-  const bot = bar(w + 2 * t, true); bot.position.y = -h / 2 - t / 2;
-  const left = bar(h, false); left.position.x = -w / 2 - t / 2;
-  const right = bar(h, false); right.position.x = w / 2 + t / 2;
-  grp.add(top, bot, left, right);
-  const sheet = new THREE.Mesh(new THREE.PlaneGeometry(w, h),
-    new THREE.MeshBasicMaterial({ color: GATE_SHEET, transparent: true, opacity: 0.14,
-      side: THREE.DoubleSide, depthWrite: false }));
-  grp.add(sheet);
-  grp.userData = { name: gd.name, sheet, flash: 0 };
-  grp.position.copy(nedToThree(gd.center));
-  // three.js: north = -z, east = +x. Passage heading psi -> the group's -z axis points along it.
-  grp.rotation.y = -gd.heading;
-  return grp;
-}
 const TRAIL_N = 3000;
 
-function gridTexture() {
-  const c = document.createElement("canvas");
-  c.width = c.height = 256;
-  const g = c.getContext("2d");
-  g.fillStyle = "#5f7d4a"; g.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 400; i++) { // speckle for motion cues
-    g.fillStyle = `rgba(${40 + Math.random() * 40},${70 + Math.random() * 40},${30 + Math.random() * 20},0.5)`;
-    g.fillRect(Math.random() * 256, Math.random() * 256, 3, 3);
-  }
-  g.strokeStyle = "rgba(255,255,255,0.18)"; g.lineWidth = 2;
-  g.strokeRect(0, 0, 256, 256);
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.anisotropy = 8;
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
+const FOV = 60; // vertical, degrees
+const MIN_WIDTH = 1 / 20; // ground pilot: zoom in when the aircraft is smaller than this share of the width...
+const MAX_ZOOM = 5; // ...up to this factor
 
 export class LiveView {
   constructor(canvas) {
@@ -79,30 +20,15 @@ export class LiveView {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color("#9ec9f0");
-    this.scene.fog = new THREE.Fog("#9ec9f0", 800, 9000);
-    this.camera = new THREE.PerspectiveCamera(60, 1, 0.05, 20000);
+    this.world = new WorldModel(this.scene);
+    this.camera = new THREE.PerspectiveCamera(FOV, 1, 0.05, 20000);
     this.camera.position.set(-10, 5, 10);
-    this.scene.add(new THREE.HemisphereLight("#ffffff", "#4a5a3a", 1.6));
-    const sun = new THREE.DirectionalLight("#ffffff", 1.6);
-    sun.position.set(300, 800, 200);
-    this.scene.add(sun);
-
-    const tex = gridTexture();
-    tex.repeat.set(20000 / 50, 20000 / 50);
-    // Ground and runway are flat layers drawn first without depth writes, so they never
-    // z-fight each other (or hide the aircraft) however coarse the depth buffer is.
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(20000, 20000),
-      new THREE.MeshLambertMaterial({ map: tex, depthWrite: false }));
-    ground.rotation.x = -Math.PI / 2;
-    ground.renderOrder = -3;
-    this.scene.add(ground);
-    this._buildRunway();
-    this._buildProps();
 
     this.vehicle = new THREE.Group();
     this.scene.add(this.vehicle);
     this.size = 2;
+    this.ghosts = new GhostLayer(this.scene);
+    this.ghostTime = null; // on the ghost's clock; null hides it
 
     // Shadow dot: a dark disc straight below the vehicle (sun overhead) for judging height
     // and the touchdown point on approach. Drawn over ground and runway, under the aircraft.
@@ -111,10 +37,6 @@ export class LiveView {
     this.shadow.rotation.x = -Math.PI / 2;
     this.shadow.renderOrder = 0;
     this.scene.add(this.shadow);
-
-    this.stripes = stripeTexture();
-    this.gates = new THREE.Group();
-    this.scene.add(this.gates);
 
     const tg = new THREE.BufferGeometry();
     this.trailPos = new Float32Array(TRAIL_N * 3);
@@ -126,6 +48,9 @@ export class LiveView {
     this.trailN = 0;
 
     this.camMode = "chase";
+    this.showcase = false;
+    this.zoom = 1;
+    this.turn = 0;
     this.orbit = new OrbitControls(this.camera, canvas);
     this.orbit.enabled = false;
     this.frame = null;
@@ -134,43 +59,6 @@ export class LiveView {
     this.pilotPos = nedToThree([60, -40, -1.7]); // RC pilot stands beside the runway
     new ResizeObserver(() => this.resize()).observe(canvas);
     this.resize();
-  }
-
-  _buildRunway() {
-    const len = 800, wid = 30;
-    const rw = new THREE.Mesh(new THREE.PlaneGeometry(wid, len),
-      new THREE.MeshLambertMaterial({ color: "#4a4d52", depthWrite: false }));
-    rw.rotation.x = -Math.PI / 2;
-    rw.renderOrder = -2;
-    rw.position.copy(nedToThree([len / 2 - 60, 0, -0.01]));
-    this.scene.add(rw);
-    const m = new THREE.MeshBasicMaterial({ color: "#f2f2f2", depthWrite: false });
-    const dash = new THREE.PlaneGeometry(0.6, 12);
-    for (let n = -40; n < len - 80; n += 30) {
-      const d = new THREE.Mesh(dash, m);
-      d.rotation.x = -Math.PI / 2;
-      d.renderOrder = -1; // markings over the asphalt
-      d.position.copy(nedToThree([n + 6, 0, -0.02]));
-      this.scene.add(d);
-    }
-  }
-
-  _buildProps() {
-    const geo = new THREE.ConeGeometry(3, 12, 6);
-    const mat = new THREE.MeshLambertMaterial({ color: "#2f5d34" });
-    const n = 600;
-    const inst = new THREE.InstancedMesh(geo, mat, n);
-    const m4 = new THREE.Matrix4();
-    let k = 0, seed = 7;
-    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-    while (k < n) {
-      const N = (rnd() - 0.5) * 6000, E = (rnd() - 0.5) * 6000;
-      if (Math.abs(E) < 80 && N > -150 && N < 900) continue; // keep the runway clear
-      const s = 0.6 + rnd() * 1.2;
-      m4.makeScale(s, s, s).setPosition(E, 6 * s, -N);
-      inst.setMatrixAt(k++, m4);
-    }
-    this.scene.add(inst);
   }
 
   setVehicle(visual) {
@@ -183,30 +71,13 @@ export class LiveView {
     this.smoothPos.set(0, 0, 0);
   }
 
-  setGates(gates) {
-    this.scene.remove(this.gates);
-    this.gates.traverse((o) => { // the stripe texture is shared and kept
-      if (o.geometry) o.geometry.dispose();
-      if (o.material && o.material.map !== this.stripes) o.material.dispose();
-    });
-    this.gates = new THREE.Group();
-    for (const gd of gates || []) this.gates.add(buildGate(gd, this.stripes));
-    this.scene.add(this.gates);
+  setWorld(world) {
+    this.world.set(world);
+    if (world && world.pilot_pos) this.pilotPos = nedToThree(world.pilot_pos);
   }
 
-  flashGate(name) {
-    for (const g of this.gates.children) if (g.userData.name === name) g.userData.flash = 1.0;
-  }
-
-  _updateGates(dt) {
-    for (const g of this.gates.children) {
-      const u = g.userData;
-      if (u.flash <= 0) continue;
-      u.flash = Math.max(0, u.flash - dt / 1.2);
-      u.sheet.material.color.set(u.flash > 0 ? GATE_FLASH : GATE_SHEET);
-      u.sheet.material.opacity = 0.14 + 0.4 * u.flash;
-    }
-  }
+  flashGate(name) { this.world.flashGate(name); }
+  setRace(race) { this.world.race = race; }
 
   clearTrail() { this.trailN = 0; this.trail.geometry.setDrawRange(0, 0); }
 
@@ -232,16 +103,35 @@ export class LiveView {
     this.trail.geometry.setDrawRange(0, this.trailN);
   }
 
-  cycleCamera() {
-    this.camMode = CAMS[(CAMS.indexOf(this.camMode) + 1) % CAMS.length];
-    this.orbit.enabled = this.camMode === "orbit";
-    if (this.camMode === "orbit") {
+  setCamera(mode) {
+    this.camMode = mode;
+    this._enterCamera();
+  }
+
+  // Start screen: turn slowly around the aircraft instead of using the chosen camera.
+  setShowcase(on) {
+    this.showcase = on;
+    this.trail.visible = !on;
+    this.ghosts.lines.visible = !on;
+    this.turn = 0;
+    this._enterCamera();
+  }
+
+  _enterCamera() {
+    this.orbit.enabled = this.camMode === "orbit" && !this.showcase;
+    if (this.orbit.enabled) {
       this.orbit.target.copy(this.vehicle.position);
       this.camera.position.copy(this.vehicle.position).add(new THREE.Vector3(this.size * 3, this.size, this.size * 3));
     }
-    this.camera.fov = 60;
+    this.smoothPos.set(0, 0, 0); // the chase camera starts in place, not from afar
+    this.zoom = 1;
+    this._setFov(FOV);
+  }
+
+  _setFov(fov) {
+    if (this.camera.fov === fov) return;
+    this.camera.fov = fov;
     this.camera.updateProjectionMatrix();
-    return this.camMode;
   }
 
   resize() {
@@ -253,11 +143,18 @@ export class LiveView {
   }
 
   render(dt) {
-    this._updateGates(dt);
+    this.world.update(dt, this.camera.position);
     const v = this.vehicle;
+    this.ghosts.update(this.showcase ? null : this.ghostTime, v.position, this.size);
     const cam = this.camera;
     const a = 1 - Math.exp(-dt * 6);
-    if (this.camMode === "chase") {
+    if (this.showcase) {
+      this.turn += dt * 0.25;
+      const d = this.size * 1.5 + 0.2, az = 0.75 + this.turn;
+      cam.position.copy(v.position).add(new THREE.Vector3(Math.sin(az) * d, d * 0.32, -Math.cos(az) * d));
+      cam.up.set(0, 1, 0);
+      cam.lookAt(v.position);
+    } else if (this.camMode === "chase") {
       // Aircraft: follow the flight path. Multirotors strafe and hover: follow the heading.
       const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(v.quaternion);
       if (this.isMultirotor) fwd.y = 0;
@@ -282,69 +179,15 @@ export class LiveView {
       cam.position.copy(this.pilotPos);
       cam.up.set(0, 1, 0);
       cam.lookAt(v.position);
-      const dist = cam.position.distanceTo(v.position);
-      const fov = THREE.MathUtils.clamp(2 * Math.atan((this.size * 5) / Math.max(dist, 1)) * 180 / Math.PI, 8, 65);
-      cam.fov += (fov - cam.fov) * a;
-      cam.updateProjectionMatrix();
+      // Zoom so that the aircraft never gets smaller than MIN_WIDTH of the screen width.
+      const wide = 2 * cam.position.distanceTo(v.position) * Math.tan((FOV / 2) * Math.PI / 180) * cam.aspect;
+      const want = THREE.MathUtils.clamp(MIN_WIDTH * wide / this.size, 1, MAX_ZOOM);
+      this.zoom += (want - this.zoom) * a;
+      this._setFov(2 * Math.atan(Math.tan((FOV / 2) * Math.PI / 180) / this.zoom) * 180 / Math.PI);
     } else {
       this.orbit.target.lerp(v.position, a * 2);
       this.orbit.update();
     }
     this.renderer.render(this.scene, cam);
   }
-}
-
-// ---- HUD helpers -----------------------------------------------------------
-export function drawADI(canvas, euler) {
-  const g = canvas.getContext("2d");
-  const w = canvas.width, h = canvas.height, r = w / 2 - 4;
-  const [phi, theta, psi] = euler;
-  const ppd = r / 35; // pixels per degree of pitch
-  g.clearRect(0, 0, w, h);
-  g.save();
-  g.beginPath(); g.arc(w / 2, h / 2, r, 0, Math.PI * 2); g.clip();
-  g.translate(w / 2, h / 2);
-  g.rotate(-phi);
-  const off = (theta * 180 / Math.PI) * ppd;
-  g.fillStyle = "#3d7fd1"; g.fillRect(-w, -2 * h + off, 2 * w, 2 * h);
-  g.fillStyle = "#8a5a2b"; g.fillRect(-w, off, 2 * w, 2 * h);
-  g.strokeStyle = "#fff"; g.lineWidth = 2;
-  g.beginPath(); g.moveTo(-w, off); g.lineTo(w, off); g.stroke();
-  g.lineWidth = 1; g.font = "10px sans-serif"; g.fillStyle = "#fff"; g.textAlign = "left";
-  for (let d = -60; d <= 60; d += 10) {
-    if (!d) continue;
-    const y = off - d * ppd, half = d % 20 ? 14 : 26;
-    g.beginPath(); g.moveTo(-half, y); g.lineTo(half, y); g.stroke();
-    g.fillText(String(d), half + 3, y + 3);
-  }
-  g.restore();
-  g.strokeStyle = "#ffcc00"; g.lineWidth = 3;
-  g.beginPath(); g.moveTo(w / 2 - 40, h / 2); g.lineTo(w / 2 - 12, h / 2); g.lineTo(w / 2, h / 2 + 8);
-  g.lineTo(w / 2 + 12, h / 2); g.lineTo(w / 2 + 40, h / 2); g.stroke();
-  g.strokeStyle = "rgba(255,255,255,.6)"; g.lineWidth = 2;
-  g.beginPath(); g.arc(w / 2, h / 2, r, 0, Math.PI * 2); g.stroke();
-  g.fillStyle = "#fff"; g.textAlign = "center"; g.font = "bold 13px sans-serif";
-  const hdg = Math.round(((psi * 180 / Math.PI) % 360 + 360) % 360) % 360;
-  g.fillText(`${hdg}°`, w / 2, 18);
-}
-
-export function drawSticks(canvas, sticks, modeLabel) {
-  const g = canvas.getContext("2d");
-  const w = canvas.width, h = canvas.height, s = h - 10;
-  g.clearRect(0, 0, w, h);
-  const boxes = [[5, 5], [w - s - 5, 5]];
-  // Mode 2: left = yaw (x) / throttle (y); right = roll (x) / pitch (y; pull back = down).
-  const [roll, pitch, yaw, thr] = sticks;
-  const pts = [[yaw, 1 - 2 * thr], [roll, pitch]];
-  boxes.forEach(([x, y], i) => {
-    g.strokeStyle = "rgba(255,255,255,.7)"; g.lineWidth = 1; g.strokeRect(x, y, s, s);
-    g.beginPath(); g.moveTo(x + s / 2, y); g.lineTo(x + s / 2, y + s); g.moveTo(x, y + s / 2); g.lineTo(x + s, y + s / 2);
-    g.strokeStyle = "rgba(255,255,255,.25)"; g.stroke();
-    const [px, py] = pts[i];
-    g.fillStyle = "#ffcc00";
-    g.beginPath(); g.arc(x + s / 2 + px * s / 2, y + s / 2 + py * s / 2, 5, 0, Math.PI * 2); g.fill();
-  });
-  g.fillStyle = "#fff"; g.font = "11px sans-serif"; g.textAlign = "center";
-  g.fillText(`thr ${(thr * 100).toFixed(0)}%`, w / 2, h / 2);
-  g.fillText(modeLabel, w / 2, h / 2 + 14);
 }

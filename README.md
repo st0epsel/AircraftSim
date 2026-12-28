@@ -13,13 +13,13 @@ What the models compute and why (dynamics, aerodynamics and ground effect, turbu
 | `aerosonde` | Aerosonde UAV, linear derivatives + sigmoid post-stall blend (Beard & McLain) | Electric prop; manual and stabilized modes; air or runway spawn |
 | `quad_x250` | 250-class quad-X, rotor drag, motor lag, rotor inertia | Onboard Acro (rates) and Angle (self-level) controller in JAX, selected by the mode switch; air or ground spawn |
 | `quad_x250_acro`, `quad_x250_angle` | The same quad, locked to Acro or Angle | The transmitter's mode switch is ignored |
-| `flying_wing` | 1.24 m, 0.85 kg flying wing (SD7037, 24° sweep, 4° dihedral); two reflex-rigged elevons, winglets, rear-mounted pusher, belly skids | Lift, drag and moment fitted to the design's CFD, damping and lateral derivatives from AeroSandbox (VLM + NeuralFoil, `tools/gen_flying_wing_aero.py`); air, hand-launch or ground spawn |
+| `flying_wing` | 1.24 m, 0.85 kg flying wing (SD7037, 24° sweep, 6° dihedral); two reflex-rigged elevons, winglets, rear-mounted pusher, belly skids | Lift, drag and moment fitted to the design's CFD, damping and lateral derivatives from AeroSandbox (VLM + NeuralFoil, `tools/gen_flying_wing_aero.py`); air, hand-launch or ground spawn |
 | `c172p` | Cessna 172P imported from JSBSim's XML (aero tables, mass, gear, prop) | Validated against JSBSim: aero forces within 1e-4 q̄S, trim within 0.03°, short-period / roll responses within a few % |
 | `jsbsim_c172p` | JSBSim itself (reference, not differentiable) | Side-by-side comparison in the viewer |
 
-All vehicles report touchdowns and show a **CRASH** banner on a hard landing or structure strike. It is display only for now: the simulation carries on (see [ground contact and crashes](docs/concepts/ground-contact-and-crashes.md)). Fixed-wing ground effect is modelled for all three aircraft.
+All vehicles report touchdowns and show a **CRASH** banner on a hard landing, a structure strike or when they touch an obstacle. It is display only for now: the simulation carries on (see [ground contact and crashes](docs/concepts/ground-contact-and-crashes.md)). Fixed-wing ground effect is modelled for all three aircraft.
 
-Each vehicle has a **gate** (a red-and-white frame) ahead of its air spawn. Flying through it raises a flag in the sim and a notification in the viewer; there is no scoring yet ([gates and approach aids](docs/concepts/gates.md)). A **shadow dot** below the aircraft helps judge height on approach.
+There are six **worlds** ([worlds and obstacles](docs/concepts/worlds.md)): a flat field with a small building and a flagpole for scale, the same field with a loop of gates, a canyon, a city, a warehouse for small quads and a wide air race for the Cessna. All but the first have a **race course** ([races, ghosts and lines](docs/concepts/races.md)): start in the start gate, follow the violet line through all gates in order without touching anything, and finish against the clock. Your best runs are saved, and you can race them as a half-transparent **ghost**. A **shadow dot** below the aircraft helps judge height on approach.
 
 Planned next: an RC trainer with AeroSandbox-generated tables, and the training groundwork (sensors and delays, domain-randomization distributions, TBPTT rollouts, Gymnasium adapter).
 
@@ -39,22 +39,43 @@ uv sync --extra tools      # + AeroSandbox and matplotlib: aero generation, docu
 uv run aircraftsim fly                         # Aerosonde, in the air
 uv run aircraftsim fly --vehicle quad_x250 --spawn ground
 uv run aircraftsim fly --vehicle flying_wing --spawn launch   # hand launch at 11 m/s
+uv run aircraftsim fly --world canyon --vehicle flying_wing   # race: flat, gates, canyon, city, hall, airrace
 uv run aircraftsim list                        # all vehicles
 ```
 
 Open **http://localhost:8000** in Chrome or Edge on Windows. WSL2 forwards localhost, so the browser on Windows talks to the simulator in WSL. The browser reads the transmitter and streams the sticks back to the sim, so no USB passthrough into WSL is needed.
 
-The sim freezes ("HOLD") until a browser is connected and sending controls. If controls stop for more than 0.25 s, the failsafe engages: neutral sticks, stabilized/angle mode, throttle cut. After 1 s without controls the sim freezes again. Every flight is recorded to `logs/` and appears in the 3D Cube and Top View tabs.
+The **start screen** has four cards: *Aircraft* and *Map* to choose what and where to fly, *Fly*, and *Analyze* to look at recorded flights. After a click on *Fly* the aircraft waits at its start. **Enter** starts the 3 s countdown, and so does raising the throttle above 50 % and dropping it back to zero. **Esc** pauses; the same two ways continue the flight, again with the countdown. The options on the command line only set what is selected at first.
+
+**Settings** (start screen or toolbar) has three telemetry displays, *Classic* (artificial horizon, compass, rolling numbers), *FPV* (green head-up display of a fighter) and *FPV light* (soft scales, radar with the course, throttle gauge), and the camera: follow, ground pilot with automatic zoom, cockpit or orbit. The FPV displays are available with the cameras that fly along (follow and cockpit).
+
+**Ghost and lines** (start screen) chooses the ghost to race and the trajectories to draw as lines; **Include ghost** in the top bar switches the ghost on and off. In a race, R (or the transmitter's reset switch) puts you back in the start gate.
+
+**Analyze** shows recorded flights of one map in the 3D cube and the top view, side by side or one at a time. Choose the map and one or more aircraft at the top of the panel; the list below is grouped by aircraft and shows when, how long and how each flight ended. The slider moves all of them through time.
+
+The sim freezes ("HOLD") until a browser is connected and sending controls. If controls stop for more than 0.25 s, the failsafe engages: neutral sticks, stabilized/angle mode, throttle cut. After 1 s without controls the sim freezes again. Every flight is recorded to `logs/` and appears on the Analyze page.
 
 **Headless server:** run `aircraftsim fly` on the server and tunnel the port with `ssh -L 8000:localhost:8000 <server>`. Alternatively, write logs there and view them later with `uv run aircraftsim view logs/`.
 
 ### Radiomaster Pocket (EdgeTX) setup
 
 1. Plug in USB and choose **USB Joystick (HID)** on the radio. In the model's USB Joystick settings, **Classic** mode is enough (replug after changing it).
-2. Default channel mapping (AETR): CH1 roll, CH2 pitch, CH3 throttle, CH4 yaw, CH5 arm, CH6 flight mode. The **Gamepad** tab shows the live axes and lets you remap, invert and set deadband or expo. Settings are saved in the browser.
-3. Click **Calibrate** once, move every stick and switch through its full range, centre the sticks, then click **Done**. This also corrects EdgeTX's slightly asymmetric centre.
+2. The four sticks are expected in AETR order: CH1 roll, CH2 pitch, CH3 throttle, CH4 yaw. Everything else (flight mode, arm, flaps, brake, and shortcuts for start, pause, reset and camera) is unused until you assign it. **Controls → Controller** shows the live channels; click **Detect** next to a function and move the stick or switch, or pick the channel by hand. Dead zone and expo are set there, too. Settings are saved in the browser.
+3. Click **Calibrate** once and follow the two steps. This also corrects EdgeTX's slightly asymmetric centre.
 
-Keyboard fallback: arrows = roll/pitch, A/D = yaw, W/S = throttle, B = brake, F = flaps, 1/2 = manual/acro vs stabilized/angle, X = arm, T/G = pitch trim, R = reset, Space = pause, C = camera (chase, RC pilot on the ground, cockpit, orbit).
+### Keyboard
+
+**Controls → Keyboard** shows all keys and changes them: click a key, then press the new one. The defaults:
+
+| Keys | Function |
+|---|---|
+| ↑ ↓ ← → | left stick: throttle up / down, yaw |
+| W S A D | right stick: nose down / up, roll |
+| Enter, Esc, R, C | start or continue, pause, reset, next camera |
+| 1, 2 | manual / acro, stabilised / angle |
+| T G, F, B, X | pitch trim, flaps, brake (hold), arm |
+
+With a transmitter its sticks fly the aircraft. The throttle keys still work: they take the throttle over from where the stick is, and the stick takes it back when you move it. The other keys work as long as no switch is assigned to the same function. A transmitter usually has no brake channel; the aircraft also stop without one.
 
 ## Use the core directly
 
@@ -75,7 +96,7 @@ Every model parameter (mass, inertia, aero tables, motor constants, controller g
 ## Tests
 
 ```bash
-uv run pytest              # ~7 min on a laptop CPU (132 tests)
+uv run pytest              # ~5 min on a laptop CPU (183 tests)
 ```
 
 The suite enforces the core's design rules on every model:
@@ -100,7 +121,7 @@ src/aircraftsim/
   sources/      live sources for the viewer (JAX FDM, JSBSim)
   app/          live session (pacing, failsafe, recording) and CLI
   viz/          FastAPI/WebSocket server, recorder, browser viewer (three.js, vendored)
-  sim/          crash / touchdown detection, fly-through gates (game layer)
+  sim/          worlds, obstacles, gates, races, crash / touchdown detection (game layer)
 docs/           software outline; concepts/ (model concepts, normative)
 media/          documentation figures (generated by tools/make_figures.py)
 tools/          jsbsim_import.py, gen_flying_wing_aero.py, make_figures.py

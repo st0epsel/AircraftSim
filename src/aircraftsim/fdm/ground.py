@@ -20,6 +20,10 @@ from .smooth import safe_normalize, softplus
 
 Array = jax.Array
 
+# Rolling friction of wheels on grass. RC transmitters rarely have a brake channel, so this
+# alone has to stop the aircraft (docs/concepts/ground-contact-and-crashes.md).
+MU_ROLL_GRASS = 0.10
+
 
 class ContactParams(eqx.Module):
     points: Array  # (n, 3) body-frame positions relative to CG [m]
@@ -41,7 +45,7 @@ def make_contacts(
     static_deflection: float = 0.02,
     zeta: float = 0.7,
     load_share=None,
-    mu_roll=0.03,
+    mu_roll=MU_ROLL_GRASS,
     mu_lat=0.8,
     mu_brake=0.0,
     steer_gain=0.0,

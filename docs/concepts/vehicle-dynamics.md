@@ -109,14 +109,14 @@ Linearising one step at trim (`trim.linearize`, exact `jacfwd`) and taking the e
 |---|---|---|---|---|---|
 | Aerosonde (25 m/s) | −4.65 ± 9.66j, ζ 0.43, 0.65 s | −0.14 ± 0.48j, ζ 0.28, 13.0 s | −1.11 ± 4.54j, ζ 0.24, 1.4 s | −21.3 (τ 0.05 s) | **+0.095** (doubles in 7.3 s) |
 | Cessna 172P (50 m/s) | −4.47 ± 5.35j, ζ 0.64, 1.2 s | −0.029 ± 0.26j, ζ 0.11, 24.3 s | −0.46 ± 2.30j, ζ 0.20, 2.7 s | −6.84 (τ 0.15 s) | −0.021 (τ 47 s) |
-| Flying wing (14 m/s) | −7.98 ± 9.65j, ζ 0.64, 0.65 s | −0.15 ± 0.95j, ζ 0.15, 6.6 s | −0.65 ± 5.06j, ζ 0.13, 1.2 s | −14.5 (τ 0.07 s) | +0.014 (doubles in 48 s) |
+| Flying wing (14 m/s) | −7.87 ± 9.54j, ζ 0.64, 0.66 s | −0.15 ± 0.95j, ζ 0.15, 6.6 s | −0.62 ± 5.06j, ζ 0.12, 1.2 s | −14.8 (τ 0.07 s) | +0.0013 (neutral: doubles in 9 min) |
 
 What the table says about flying the three aircraft:
 
 - **Phugoid periods** are within 15 % of the Lanchester estimate `T ≈ π√2 · V/g` (11.3 s, 22.6 s, 6.3 s). That is a good check on mass, trim and drag.
 - **Short period.** The flying wing is fast and well damped (ζ 0.64, 0.65 s period), because its small inertia (J_yy = 0.017 kg m²) meets a large pitch damping. It feels "twitchy" in pitch. The 30 ms elevon lag is already a noticeable part of that loop.
-- **Spiral.** The Aerosonde is spirally unstable, as is typical (Beard & McLain report the same). Hands off, the bank angle slowly grows. The C172 is spirally stable. The flying wing is nearly neutral at cruise: its doubling time of 48 s is well above the 12 s that MIL-F-8785C asks for (Level 1). It gets more divergent at low speed, where `C_lr` (∝ C_L) dominates: it doubles in about 11 s at 11 m/s and 6 s at 9 m/s. At 18 m/s it is stable.
-- **Dutch roll.** The flying wing has no fin: its winglets provide all of the weathercock stability and yaw damping. They are sized (15 cm) for ζ 0.13 and ζω_n = 0.65 rad/s, above the MIL-F-8785C Level-1 minimum (ζ ≥ 0.08, ζω_n ≥ 0.15 rad/s). 9 cm winglets gave only ζ 0.06. With the strong dihedral effect from 4° dihedral plus sweep, the residual wobble shows mostly as rocking in roll. `k_yaw_damp` is 0 because there is no rudder to damp it with.
+- **Spiral.** The Aerosonde is spirally unstable, as is typical (Beard & McLain report the same). Hands off, the bank angle slowly grows. The C172 is spirally stable. The flying wing's spiral is neutral at cruise: its doubling time of about 9 minutes is far above the 12 s that MIL-F-8785C asks for (Level 1). It gets more divergent at low speed, where `C_lr` (∝ C_L) dominates: it doubles in about 15 s at 11 m/s and 7 s at 9 m/s. At 18 m/s it is stable. The 6° dihedral is what makes it this benign; the same wing with 4° doubled in 48 s at cruise.
+- **Dutch roll.** The flying wing has no fin: its winglets provide all of the weathercock stability and yaw damping. They are sized (15 cm) for ζ 0.12 and ζω_n = 0.62 rad/s, above the MIL-F-8785C Level-1 minimum (ζ ≥ 0.08, ζω_n ≥ 0.15 rad/s). With 9 cm winglets ζ is 0.04, and 12 cm sits right at the limit (0.08). With the strong dihedral effect from 6° dihedral plus sweep, the residual wobble shows mostly as rocking in roll. `k_yaw_damp` is 0 because there is no rudder to damp it with.
 
 For the RL and BPTT work, these eigenvalues explain where gradients explode. Any unstable mode (spiral here, attitude for the quad) makes `∂x_T/∂x_0` grow like `e^{λT}`. See the thesis lessons in the [research summary](../../research/flight-simulation-research.md).
 

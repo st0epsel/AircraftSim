@@ -34,7 +34,9 @@ class FDMSource:
             spawns=list(entry.spawns),
         )
         self.crash_limits = entry.crash
-        self.gates = entry.gates
+        # Body points for the strike detection (game layer), named like the contacts.
+        self.body_points = np.asarray(self.vehicle.contacts.points)
+        self.point_names = entry.crash.names if entry.crash else ()
         self.weight = float(self.vehicle.mass) * float(self.env.g)
         v, env_, dt, n = self.vehicle, self.env, self.dt, self.n_sub
         # Contact peaks over the substeps of a frame feed the crash detector (game logic).
@@ -104,9 +106,25 @@ class FDMSource:
         self.reset(self.entry.spawns[0])
         self.step(ControlFrame(), 1.0 / self.frame_hz)
 
-    def reset(self, spawn: str = "air") -> dict:
-        self.spawn = spawn if spawn in self.entry.spawns else self.entry.spawns[0]
-        if self.spawn == "air":
+    def _gate_state(self, start):
+        """Trimmed flight (or hover) placed at a position and turned to a heading."""
+        pos, heading = start
+        s = self._air_state()
+        half = 0.5 * heading
+        w, x, y, z = s.rb.quat
+        c, d = jnp.cos(half), jnp.sin(half)  # q_heading * q: a turn about the vertical
+        quat = jnp.stack([c * w - d * z, c * x - d * y, c * y + d * x, c * z + d * w])
+        pos = jnp.asarray(pos, dtype=s.rb.pos.dtype)
+        return eqx.tree_at(lambda s_: (s_.rb.pos, s_.rb.quat), s, (pos, quat))
+
+    def reset(self, spawn: str = "air", start=None) -> dict:
+        if spawn == "gate" and start is not None:
+            self.spawn = "gate"
+        else:
+            self.spawn = spawn if spawn in self.entry.spawns else self.entry.spawns[0]
+        if self.spawn == "gate":
+            self.state = self._gate_state(start)
+        elif self.spawn == "air":
             self.state = self._air_state()
         elif self.spawn == "launch":
             self.state = self._launch_state()

@@ -7,7 +7,7 @@ Code: [fixed_wing.py](../../src/aircraftsim/fdm/models/fixed_wing.py) (`LinearAe
 | Aircraft | Aero model | Source of the numbers |
 |---|---|---|
 | `aerosonde` | `LinearAero` | Beard & McLain, *Small Unmanned Aircraft*, App. E (2012 parameter set) |
-| `flying_wing` | `LinearAero` | Lift, drag and pitching moment fitted to the design's CFD runs ([data/flying_wing_cfd.json](../../src/aircraftsim/aircraft/data/flying_wing_cfd.json)); damping, lateral and elevon derivatives from AeroSandbox 4.2 (vortex lattice + NeuralFoil). [data/flying_wing.json](../../src/aircraftsim/aircraft/data/flying_wing.json) records the method per coefficient |
+| `flying_wing` | `LinearAero` | Lift, drag and pitching moment fitted to the design's CFD runs (SolidWorks Flow Simulation virtual wind tunnel, [data/flying_wing_cfd.json](../../src/aircraftsim/aircraft/data/flying_wing_cfd.json)); damping, lateral and elevon derivatives from AeroSandbox 4.2 (vortex lattice + NeuralFoil). [data/flying_wing.json](../../src/aircraftsim/aircraft/data/flying_wing.json) records the method per coefficient |
 | `c172p` | `JSBSimAero` | JSBSim's c172p function trees, imported and evaluated in JAX |
 | `rc_trainer` (planned) | `TableAero` | α-scheduled tables, to be generated offline |
 
@@ -87,11 +87,11 @@ Minimum drag is at 12.4 m/s with L/D = 8.7 (figure). The CFD has no prop and no 
 
 **Pitching moment and CG of the flying wing.** The CFD moment is about the root leading edge. The model moves it to the CG with `C_m,cg = C_m,LE + (x_cg / c) · (C_L cos α + C_D sin α)`. The slope of `C_m,LE` against the normal-force coefficient puts the **neutral point 0.185 m aft of the root leading edge** (VLM: 0.190 m). The CG is set at a **static margin of 10 %** of the MAC (21 mm ahead of the neutral point, 0.164 m aft of the root LE). The battery's position in the pod closes the mass budget to put it there.
 
-The CFD wing has a slightly nose-down `C_m,ac` ≈ −0.02: the 4.5° washout alone does not trim this sweep at positive lift. As on real flying wings, the elevons are **rigged reflexed**, with the trailing edge 6.5° up, so that the wing trims hands-off at 14 m/s cruise. The model's `δe` is measured from that rigged neutral: `C_L0` and `C_m0` include `C_Lδe` and `C_mδe` times the reflex (`elevon_reflex_deg` in the JSON).
+The CFD wing has a slightly nose-down `C_m,ac` ≈ −0.02: the 4.5° washout alone does not trim this sweep at positive lift. As on real flying wings, the elevons are **rigged reflexed**, with the trailing edge 6.6° up, so that the wing trims hands-off at 14 m/s cruise. The model's `δe` is measured from that rigged neutral: `C_L0` and `C_m0` include `C_Lδe` and `C_mδe` times the reflex (`elevon_reflex_deg` in the JSON).
 
-**Elevon derivatives of the flying wing.** The vortex lattice models a flap as AVL does: the panel normals behind the hinge rotate with the deflection. The result is scaled by NeuralFoil's flap effectiveness τ = 0.45 over the thin-airfoil value of 0.61 for a 25 % chord flap. This is the viscous loss at Re ≈ 2·10⁵, applied to lift, moment and roll alike. Results: `C_Lδe` = 1.25, `C_mδe` = −0.57, `C_lδa` = 0.31, `C_nδa` = −0.03 (adverse yaw).
+**Elevon derivatives of the flying wing.** The vortex lattice models a flap as AVL does: the panel normals behind the hinge rotate with the deflection. The result is scaled by NeuralFoil's flap effectiveness τ = 0.45 over the thin-airfoil value of 0.61 for a 25 % chord flap. This is the viscous loss at Re ≈ 2·10⁵, applied to lift, moment and roll alike. Results: `C_Lδe` = 1.26, `C_mδe` = −0.57, `C_lδa` = 0.31, `C_nδa` = −0.03 (adverse yaw).
 
-**Rate and lateral derivatives** come from the same vortex lattice, linearised at the cruise condition. The elevons are reflexed, at the α where the inviscid lift equals the cruise C_L. This matters for `C_lr` and `C_np`, which scale with the lift distribution. The 4° dihedral and the sweep give a strong dihedral effect, `C_lβ` = −0.15. The winglets give the only weathercock stability, `C_nβ` = +0.039, and yaw damping. The design sheet does not specify winglets, so their size (15 cm tall, 10 cm tip chord) is our choice. It is the smallest that gives Level-1 Dutch-roll damping; see the [mode table](vehicle-dynamics.md#5-dynamic-modes).
+**Rate and lateral derivatives** come from the same vortex lattice, linearised at the cruise condition. The elevons are reflexed, at the α where the inviscid lift equals the cruise C_L. This matters for `C_lr` and `C_np`, which scale with the lift distribution. The 6° dihedral and the sweep give a strong dihedral effect, `C_lβ` = −0.18. The CFD runs were made on the same 6° geometry, so the fitted lift, drag and moment already include it. The winglets give the only weathercock stability, `C_nβ` = +0.039, and yaw damping. The design sheet does not specify winglets, so their size (15 cm tall, 10 cm tip chord) is our choice. It gives Level-1 Dutch-roll damping with some margin (12 cm would sit right at the limit); see the [mode table](vehicle-dynamics.md#5-dynamic-modes).
 
 `tools/gen_flying_wing_aero.py --check` re-runs the lattice at three mesh resolutions; the derivatives agree within about 5 %. In the lattice only, the winglets sit 15 mm outboard of the tip. A winglet root on the tip's trailing vortex makes the lattice singular, and the derivatives then diverge with mesh refinement.
 
@@ -126,7 +126,7 @@ The second formula means the ground acts as an increase of the effective aspect 
 | Linear derivatives + sigmoid stall blend on lift *and* drag | done (`LinearAero`) | — |
 | Aerosonde stall angle | done: α0 = 14° → C_L,max 1.26 (textbook 27° gave 2.4) | — |
 | Flying wing: C_L, C_D, C_m fitted to CFD; rates, lateral and elevons from VLM | done, reproducible (`tools/gen_flying_wing_aero.py`, mesh-converged) | CFD beyond 12° (stall) and with winglets and prop: would replace the extrapolated stall and the VLM winglet effect |
-| Flying-wing elevon reflex rigging | done (6.5° TE up, hands-off at 14 m/s) | — |
+| Flying-wing elevon reflex rigging | done (6.6° TE up, hands-off at 14 m/s) | — |
 | C172 JSBSim trees, α̇ filter, smooth stall hysteresis | done, matches JSBSim to 10⁻³ q̄S | — |
 | Reynolds-dependent C_D0 | constant at design Re | optional, if sys-ID shows a need |
 | Ground effect, lift and induced drag | done: `LinearAero` (formulas), `JSBSimAero` (tables) | `TableAero`: add the same factors when the RC trainer is built |

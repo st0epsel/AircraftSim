@@ -4,76 +4,125 @@
 // as a HID gamepad (VID:PID 1209:4F54); in "Classic" mode the channels appear as
 // axes in order (AETR default: CH1 ail, CH2 ele, CH3 thr, CH4 rud, CH5.., CH6..).
 // Calibration stores min / centre / max per axis, which also removes EdgeTX's
-// small centre asymmetry. Everything persists in localStorage.
+// small centre asymmetry. Everything persists in localStorage. The keys are in keys.js.
 
 const STORE_KEY = "aircraftsim.gamepad.v1";
 
-export const FUNCTIONS = ["roll", "pitch", "yaw", "throttle", "mode", "arm", "brake", "flaps", "reset"];
-const SWITCH_FUNCS = new Set(["mode", "arm", "brake", "flaps", "reset"]);
+// What a channel or button of the controller can do: [group, name, how to show it to "Detect"].
+export const FUNCTIONS = {
+  throttle: ["sticks", "Throttle", "Push the throttle all the way up and hold it."],
+  yaw: ["sticks", "Yaw", "Move the yaw stick all the way to the right and hold it."],
+  pitch: ["sticks", "Pitch", "Pull the pitch stick all the way back (nose up) and hold it."],
+  roll: ["sticks", "Roll", "Move the roll stick all the way to the right and hold it."],
+  mode: ["switches", "Flight mode", "Flip the switch to stabilised / angle."],
+  arm: ["switches", "Arm", "Flip the switch to armed."],
+  flaps: ["switches", "Flaps", "Flip the switch to flaps out."],
+  brake: ["switches", "Brake", "Flip the switch to brake on."],
+  start: ["shortcuts", "Start / continue", "Press the button or flip the switch."],
+  pause: ["shortcuts", "Pause", "Press the button or flip the switch."],
+  reset: ["shortcuts", "Reset", "Press the button or flip the switch."],
+  camera: ["shortcuts", "Next camera", "Press the button or flip the switch."],
+};
+const group = (name) => FUNCTIONS[name][0];
+const SHORTCUTS = Object.keys(FUNCTIONS).filter((f) => group(f) === "shortcuts");
 
-function defaultProfile() {
-  return {
-    map: {
-      roll: { axis: 0, invert: false },
-      pitch: { axis: 1, invert: true },   // EdgeTX: stick back = negative channel; our +pitch = pull back
-      throttle: { axis: 2, invert: false },
-      yaw: { axis: 3, invert: false },
-      arm: { axis: -1, invert: false },    // -1 = not mapped (always armed)
-      mode: { axis: -1, invert: false },
-      brake: { axis: -1, invert: false },
-      flaps: { axis: -1, invert: false },
-      reset: { axis: -1, invert: false },
-    },
-    cal: {},            // axis -> {min, center, max}
-    deadband: 0.02,
-    expo: 0.3,
-  };
+function defaultMap() {
+  const map = Object.fromEntries(Object.keys(FUNCTIONS).map((f) => [f, { axis: -1, invert: false }])); // -1 = not used
+  map.roll.axis = 0;
+  map.pitch = { axis: 1, invert: true }; // EdgeTX: stick back = negative channel; our +pitch = pull back
+  map.throttle.axis = 2;
+  map.yaw.axis = 3;
+  return map;
+}
+const defaultProfile = () => ({
+  map: defaultMap(),
+  cal: {}, // axis -> {min, center, max}
+  deadband: 0.02,
+  expo: 0.3,
+  source: "auto", // "keyboard": ignore the controller
+});
+
+// Typing into a field is not flying. A ticked checkbox may keep the focus: keys still work.
+function typing(t) {
+  if (!t || !t.tagName) return false;
+  return t.tagName === "SELECT" || (t.tagName === "INPUT" && !["checkbox", "radio"].includes(t.type)
+    && (t.type !== "range" || !!t.closest("dialog")));
 }
 
 export class Input {
-  constructor() {
+  constructor(keys) {
+    this.keys = keys;
     this.profile = this.load();
-    this.source = "auto";
-    this.keys = new Set();
+    this.held = new Set(); // keys that are down
     this.kb = { throttle: 0, mode: 0, arm: 1, flaps: 0, trim: 0, roll: 0, pitch: 0, yaw: 0 };
     this.calibrating = null;
+    this.learning = null;
+    this.capture = null; // the next key goes to this function (keyboard page)
     this.pad = null;
     this.raw = [];
     this.out = null;
-    this.onReset = null;
-    this.onKey = null;
-    this._resetLatch = false;
+    this.active = () => true; // is a flight on the screen, with no window open over it?
+    this.onAction = null; // start, pause, reset, camera
+    this.onLost = null; // the controller was unplugged
+    this._was = {}; // state of the shortcut switches
+    this._before = null; // keyboard state while the controls window is open
+    this.keyThrottle = false; // the keys took the throttle over from the transmitter's stick
+    this._stickAt = 0;
     addEventListener("keydown", (e) => this.keydown(e));
-    addEventListener("keyup", (e) => this.keys.delete(e.code));
-    addEventListener("blur", () => this.keys.clear());
+    addEventListener("keyup", (e) => this.held.delete(e.code));
+    addEventListener("blur", () => this.held.clear());
   }
 
   load() {
+    const def = defaultProfile();
     try {
       const p = JSON.parse(localStorage.getItem(STORE_KEY));
-      if (p && p.map) return { ...defaultProfile(), ...p, map: { ...defaultProfile().map, ...p.map } };
+      if (p && p.map) return { ...def, ...p, map: { ...def.map, ...p.map } };
     } catch { /* ignore */ }
-    return defaultProfile();
+    return def;
   }
-  save() { localStorage.setItem(STORE_KEY, JSON.stringify(this.profile)); }
-  resetProfile() { this.profile = defaultProfile(); this.save(); }
+  save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(this.profile)); } catch { /* ignore */ } }
+  // Channels and response as delivered. The calibration belongs to the device and stays.
+  resetProfile() { this.profile = { ...defaultProfile(), cal: this.profile.cal, source: this.profile.source }; this.save(); }
 
+  // ---- keyboard
   keydown(e) {
-    if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "SELECT")) return;
-    this.keys.add(e.code);
-    const k = this.kb;
-    switch (e.code) {
-      case "Digit1": k.mode = 0; break;
-      case "Digit2": k.mode = 1; break;
-      case "KeyX": k.arm = k.arm ? 0 : 1; break;
-      case "KeyF": k.flaps = k.flaps ? 0 : 1; break;
-      case "KeyT": k.trim += 0.01; break;
-      case "KeyG": k.trim -= 0.01; break;
-      default: break;
+    if (this.capture) {
+      e.preventDefault();
+      if (e.repeat || !e.code) return;
+      const take = this.capture;
+      this.capture = null;
+      take(e.code);
+      return;
     }
-    if (this.onKey) this.onKey(e);
-    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(e.code)) e.preventDefault();
+    const shortcut = (e.ctrlKey || e.metaKey || e.altKey) && !/^(Control|Meta|Alt)/.test(e.code); // Ctrl+R reloads
+    if (typing(e.target) || shortcut) return;
+    this.held.add(e.code);
+    const id = this.keys.find(e.code);
+    if (!id) return;
+    if (this._before && e.code.startsWith("Arrow")) e.preventDefault(); // trying the keys does not scroll the window
+    if (!this.active()) return;
+    e.preventDefault();
+    if (e.repeat && !id.startsWith("trim")) return;
+    const k = this.kb;
+    switch (id) {
+      case "mode_manual": k.mode = 0; break;
+      case "mode_stable": k.mode = 1; break;
+      case "arm": k.arm = k.arm ? 0 : 1; break;
+      case "flaps": k.flaps = k.flaps ? 0 : 1; break;
+      case "trim_up": k.trim += 0.01; break;
+      case "trim_down": k.trim -= 0.01; break;
+      default: if (this.onAction && ["start", "pause", "reset", "camera"].includes(id)) this.onAction(id);
+    }
   }
+  // The keys move the sticks in the controls window, too, but what is tried there does not
+  // change the flight.
+  testing(on) {
+    if (on) this._before = { kb: { ...this.kb }, keyThrottle: this.keyThrottle };
+    else if (this._before) { this.kb = this._before.kb; this.keyThrottle = this._before.keyThrottle; this._before = null; }
+    this.held.clear();
+  }
+  down(id) { return this.held.has(this.keys.map[id]) && (this.active() || this._before) ? 1 : 0; }
 
   findPad() {
     const pads = (navigator.getGamepads ? navigator.getGamepads() : []).filter(Boolean);
@@ -82,8 +131,9 @@ export class Input {
     return edge || pads[0];
   }
 
-  // ---- calibration
+  // ---- calibration: record the range of every channel, then take the centre
   startCalibration() { this.calibrating = {}; }
+  cancelCalibration() { this.calibrating = null; }
   finishCalibration() {
     if (!this.calibrating) return;
     for (const [i, c] of Object.entries(this.calibrating)) {
@@ -92,6 +142,26 @@ export class Input {
     }
     this.calibrating = null;
     this.save();
+  }
+  clearCalibration() { this.profile.cal = {}; this.save(); }
+
+  // ---- "Detect": take the channel that the pilot moves. The end it is held at gives the direction.
+  learn(name, done) { this.learning = { name, done, from: null, axis: -1, held: 0 }; }
+  _learn(dt) {
+    const l = this.learning;
+    if (!l.from || l.from.length !== this.raw.length) { l.from = [...this.raw]; return; }
+    const moved = this.raw.map((v, i) => Math.abs(v - l.from[i]));
+    const i = moved.indexOf(Math.max(...moved));
+    const there = moved[i] > 0.5 && Math.abs(this.raw[i]) > 0.5;
+    l.held = there && i === l.axis ? l.held + dt : 0;
+    l.axis = i;
+    const button = i >= this.pad.axes.length;
+    if (!there || (!button && l.held < 0.15)) return;
+    this.profile.map[l.name] = { axis: i, invert: !button && this.raw[i] < 0 };
+    this._was = {};
+    this.learning = null;
+    this.save();
+    l.done(i);
   }
 
   norm(axis, centered = true) {
@@ -111,6 +181,7 @@ export class Input {
     return s * ((1 - e) * y + e * y * y * y);
   }
 
+  // Value of a function: throttle 0..1, everything else -1..1; null = no channel.
   fn(name) {
     const m = this.profile.map[name];
     if (!m || m.axis < 0 || m.axis >= this.raw.length) return null;
@@ -118,63 +189,65 @@ export class Input {
       const t = this.norm(m.axis, false);
       return m.invert ? 1 - t : t;
     }
-    let v = this.norm(m.axis, true);
-    if (m.invert) v = -v;
-    return v;
+    // A switch rests at one end, so its "centre" says nothing: use the ends only.
+    const v = group(name) === "sticks" ? this.norm(m.axis, true) : 2 * this.norm(m.axis, false) - 1;
+    return m.invert ? -v : v;
+  }
+  isOn(name) { const v = this.fn(name); return v === null ? null : v > (name === "mode" ? -0.33 : 0.33); }
+
+  // With a transmitter, the throttle keys take over from where its stick is. The stick gets
+  // the throttle back as soon as it is moved.
+  throttle(stick, dt) {
+    const k = this.kb, dir = this.down("throttle_up") - this.down("throttle_down");
+    if (stick !== null) {
+      if (dir) {
+        if (!this.keyThrottle) k.throttle = stick;
+        this.keyThrottle = true;
+        this._stickAt = stick;
+      } else if (this.keyThrottle && Math.abs(stick - this._stickAt) > 0.05) this.keyThrottle = false;
+      if (!this.keyThrottle) return (k.throttle = stick);
+    }
+    k.throttle = Math.min(1, Math.max(0, k.throttle + (dir * dt) / this.keys.feel.throttle));
+    return k.throttle;
   }
 
   // ---- poll once per animation frame
   poll(dt) {
-    const pad = this.source === "keyboard" ? null : this.findPad();
+    const pad = this.profile.source === "keyboard" ? null : this.findPad();
+    const lost = this.pad && !pad && this.profile.source !== "keyboard";
     this.pad = pad;
     this.raw = pad ? Array.from(pad.axes) : [];
-    if (pad) {
-      // Buttons appended as extra "axes" (-1 / +1) so they can be mapped like switches.
-      pad.buttons.forEach((b) => this.raw.push(b.pressed ? 1 : -1));
-    }
+    // Buttons appended as extra "axes" (-1 / +1) so they can be mapped like switches.
+    if (pad) pad.buttons.forEach((b) => this.raw.push(b.pressed ? 1 : -1));
+    if (lost && this.onLost) this.onLost();
     if (this.calibrating) {
       this.raw.forEach((v, i) => {
         const c = (this.calibrating[i] ||= { min: v, max: v });
         c.min = Math.min(c.min, v); c.max = Math.max(c.max, v);
       });
     }
-    const k = this.kb, K = this.keys;
-    const spring = (cur, target, rate) => cur + Math.max(-rate * dt, Math.min(rate * dt, target - cur));
-    k.roll = spring(k.roll, (K.has("ArrowRight") ? 1 : 0) - (K.has("ArrowLeft") ? 1 : 0), 3);
-    k.pitch = spring(k.pitch, (K.has("ArrowDown") ? 1 : 0) - (K.has("ArrowUp") ? 1 : 0), 3);
-    k.yaw = spring(k.yaw, (K.has("KeyD") ? 1 : 0) - (K.has("KeyA") ? 1 : 0), 3);
-    if (K.has("KeyW")) k.throttle = Math.min(1, k.throttle + 0.6 * dt);
-    if (K.has("KeyS")) k.throttle = Math.max(0, k.throttle - 0.6 * dt);
-    const brakeKey = K.has("KeyB") ? 1 : 0;
+    if (this.learning && pad) this._learn(dt);
 
-    let out;
-    if (pad) {
-      const sw = (name, fallback) => {
-        const v = this.fn(name);
-        return v === null ? fallback : (v > 0.33 ? 1 : 0);
-      };
-      const modeV = this.fn("mode");
-      out = {
-        sticks: [this.shape(this.fn("roll") ?? 0), this.shape(this.fn("pitch") ?? 0),
-                 this.shape(this.fn("yaw") ?? 0), this.fn("throttle") ?? 0],
-        mode: modeV === null ? k.mode : (modeV > -0.33 ? 1 : 0),
-        trim: [0, k.trim, 0],
-        aux: [Math.max(sw("brake", 0), brakeKey), sw("flaps", k.flaps), sw("arm", 1), 0],
-      };
-      const r = this.fn("reset");
-      const pressed = r !== null && r > 0.5;
-      if (pressed && !this._resetLatch && this.onReset) this.onReset();
-      this._resetLatch = pressed;
-    } else {
-      out = {
-        sticks: [this.shape(k.roll), this.shape(k.pitch), this.shape(k.yaw), k.throttle],
-        mode: k.mode,
-        trim: [0, k.trim, 0],
-        aux: [brakeKey, k.flaps, k.arm, 0],
-      };
+    const k = this.kb, { travel, stick } = this.keys.feel, rate = (travel / stick) * dt;
+    for (const [axis, plus, minus] of [["roll", "roll_right", "roll_left"], ["pitch", "pitch_up", "pitch_down"], ["yaw", "yaw_right", "yaw_left"]]) {
+      const target = travel * (this.down(plus) - this.down(minus));
+      k[axis] += Math.max(-rate, Math.min(rate, target - k[axis]));
     }
-    this.out = out;
-    return out;
+    const throttle = this.throttle(pad ? this.fn("throttle") : null, dt);
+    const sw = (name, key) => (this.isOn(name) ?? key) ? 1 : 0; // without a switch the key decides
+    this.out = {
+      sticks: [...["roll", "pitch", "yaw"].map((a) => (pad ? this.shape(this.fn(a) ?? 0) : k[a])), throttle],
+      mode: sw("mode", k.mode),
+      trim: [0, k.trim, 0],
+      aux: [Math.max(sw("brake", 0), this.down("brake")), sw("flaps", k.flaps), sw("arm", k.arm), 0],
+    };
+    // Shortcut switches act when they are switched on, not when they are found switched on.
+    for (const id of SHORTCUTS) {
+      const on = this.isOn(id);
+      if (on && this._was[id] === false && this.active() && this.onAction) this.onAction(id);
+      this._was[id] = on;
+    }
+    return this.out;
   }
 
   label() {
@@ -182,5 +255,3 @@ export class Input {
     return "keyboard";
   }
 }
-
-export { SWITCH_FUNCS };

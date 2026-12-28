@@ -37,13 +37,10 @@ export class CubeView {
     this.scene.add(this.markers);
     this.builtVersion = -1;
     this.fitted = false;
-    this.visual = {};
     this.lastRebuild = 0;
     new ResizeObserver(() => this.resize()).observe(canvas);
     this.resize();
   }
-
-  setVisual(v) { this.visual = v || {}; this.builtVersion = -1; }
 
   resize() {
     const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
@@ -60,7 +57,8 @@ export class CubeView {
     this.group = new THREE.Group();
     this.scene.add(this.group);
     this.eps = eps;
-    if (!eps.length) { this.info.textContent = "No trajectories: fly, or tick a log on the right."; return; }
+    this.builtVersion = this.store.version;
+    if (!eps.length) { this.info.textContent = "Nothing selected: tick a trajectory in the list."; return; }
     const box = new THREE.Box3();
     for (const ep of eps) {
       const arr = new Float32Array(ep.pos.length * 3);
@@ -97,15 +95,14 @@ export class CubeView {
     lbl("N ↑", c.x, 0, box.min.z - m * 0.04);
     lbl("E →", box.max.x + m * 0.05, 0, c.z);
     lbl(`${box.max.y.toFixed(0)} m`, box.min.x, box.max.y, box.min.z);
-    this.info.textContent = `${eps.length} trajectory(ies) · box ${size.z.toFixed(0)} m N × ${size.x.toFixed(0)} m E × ${size.y.toFixed(0)} m up`;
+    this.info.textContent = `Drag to turn, wheel to zoom · box ${size.z.toFixed(0)} m N × ${size.x.toFixed(0)} m E × ${size.y.toFixed(0)} m up`;
     if (!this.fitted) this.fit();
-    this.builtVersion = this.store.version;
   }
 
   fit() {
     if (!this.box) return;
     const c = new THREE.Vector3(); this.box.getCenter(c);
-    const d = this.scale * 1.4;
+    const d = (this.scale * 1.4) / Math.min(1, this.camera.aspect); // also in a narrow pane
     this.controls.target.copy(c);
     this.camera.position.set(c.x + d * 0.7, c.y + d * 0.6, c.z + d * 0.7);
     this.camera.near = d / 1000; this.camera.far = d * 100; this.camera.updateProjectionMatrix();
@@ -118,13 +115,12 @@ export class CubeView {
     this.scene.add(this.markers);
     if (!this.eps || !this.eps.length) return;
     const time = this.store.scrubTime(this.eps);
-    const vs = Math.max(1, this.scale / ((this.visual.span || 2) * 25));
     this.eps.forEach((ep, k) => {
       const i = indexAt(ep.t, time);
       if (i < 0) return;
       if (k < 8 && ep.quat) {
-        const m = buildVehicle(this.visual);
-        m.scale.setScalar(vs);
+        const m = buildVehicle(ep.visual);
+        m.scale.setScalar(Math.max(1, this.scale / ((ep.visual.span || 2) * 25)));
         m.position.copy(nedToThree(ep.pos[i]));
         m.quaternion.copy(quatNedToThree(ep.quat[i]));
         this.markers.add(m);
@@ -139,7 +135,7 @@ export class CubeView {
 
   render() {
     const now = performance.now();
-    // Live flights change every frame: rebuild at most 4x per second.
+    // Many logs may arrive one after the other: rebuild at most 4x per second.
     if (this.builtVersion !== this.store.version && now - this.lastRebuild > 250) {
       this.rebuild(); this.lastRebuild = now; this.updateMarkers();
     } else if (this.eps && this.store.scrubTime(this.eps) !== this.markerTime) {

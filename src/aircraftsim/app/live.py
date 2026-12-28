@@ -1,6 +1,6 @@
-"""Real-time live session: steps a source at a fixed frame rate, applies the
-control failsafe, detects crashes and gate passages (display only), records flights and
-broadcasts StateFrames to viewers."""
+"""Real-time live session: steps a source at a fixed frame rate, applies the control failsafe,
+detects crashes, obstacle strikes and gate passages (display only), times race runs, records
+flights and broadcasts StateFrames to viewers."""
 
 from __future__ import annotations
 
@@ -13,28 +13,34 @@ from collections import deque
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
-from ..aircraft import REGISTRY
+from ..aircraft import REGISTRY, stats
 from ..sim.crash import CrashDetector
 from ..sim.gates import GateDetector
+from ..sim.obstacles import ObstacleDetector
+from ..sim.race import RaceDetector
+from ..sim.worlds import DEFAULT_WORLD, WORLDS
 from ..viz.protocol import ControlFrame
 from ..viz.recorder import Recorder
+from ..viz.runs import RunStore
 
 log = logging.getLogger("aircraftsim.live")
 
 FAILSAFE_TIMEOUT = 0.25  # s without a control frame -> wings level (stabilized), throttle cut
 HOLD_TIMEOUT = 1.0  # s without a control frame -> freeze the sim (no controller / tab hidden)
+RUN_PERIOD = 1 / 30  # s between the stored points of a race run
 
 
 class LiveSession:
     def __init__(
         self,
         vehicle: str = "aerosonde",
-        spawn: str = "air",
+        spawn: str | None = None,
         frame_hz: float = 60.0,
         log_dir: str | Path = "logs",
         record: bool = True,
         source_factory: Callable | None = None,
         clock: Callable[[], float] = time.monotonic,
+        world: str = DEFAULT_WORLD,
     ):
         self._clock = clock
         self.frame_hz = frame_hz
@@ -52,6 +58,11 @@ class LiveSession:
         self.last_frame: dict | None = None
         self.detector = CrashDetector(None)
         self.gate_detector = GateDetector()
+        self.obstacle_detector = ObstacleDetector()
+        self.world = WORLDS[world]
+        self.runs = RunStore(log_dir)
+        self.race: RaceDetector | None = None
+        self._run: list[tuple] = []  # (t, pos, quat) of the current race run
         self._pending: deque[dict] = deque()  # thread-safe: handle() may run in a worker
         self.vehicle_name = vehicle
         self.spawn = spawn
@@ -76,13 +87,16 @@ class LiveSession:
                 "kind": e.kind,
                 "spawns": list(e.spawns),
                 "visual": e.visual,
+                "description": e.description,
+                "stats": stats(e.name),
             }
             for e in REGISTRY.values()
         ]
         try:
             from ..sources.jsbsim_source import JSBSIM_INFO
 
-            out.append(JSBSIM_INFO.model_dump())
+            text = "The C172P computed by JSBSim itself, to compare our model with."
+            out.append({**JSBSIM_INFO.model_dump(), "description": text, "stats": stats("c172p")})
         except ImportError:  # pragma: no cover
             pass
         return out
@@ -99,24 +113,54 @@ class LiveSession:
     def select(self, name: str, spawn: str | None = None):
         src = self.get_source(name)  # may compile for seconds: outside the lock
         with self._lock:
+            did_not_fit = self.source is not None and "gate" not in self.spawns()
             self.source = src
             self.vehicle_name = name
+            if did_not_fit and self.world.course:
+                spawn = self.spawns()[0]  # back to the start gate, if this one fits
             self._reset_locked(spawn or self.spawn)
+
+    def spawns(self) -> list[str]:
+        """Where the current aircraft can start: in the start gate, if the world has a course
+        and the aircraft fits through, and the aircraft's own spawns."""
+        own = list(self.source.info.spawns)
+        if not self.world.course:
+            return own
+        visual, gate = self.source.info.visual, self.world.gates[0]
+        span = visual.get("span") or 3 * visual.get("arm", 0.0)
+        return ["gate", *own] if gate.width > 1.2 * span else own
 
     def reset(self, spawn: str | None = None):
         with self._lock:
             return self._reset_locked(spawn)
 
     def _reset_locked(self, spawn: str | None = None):
-        spawn = spawn or self.spawn
-        frame = self.source.reset(spawn)
+        spawn, offered = spawn or self.spawn, self.spawns()
+        if spawn not in offered:
+            spawn = offered[0]
+        if spawn == "gate":
+            frame = self.source.reset("gate", self.world.start)
+        else:
+            frame = self.source.reset(spawn)
         self.spawn = getattr(self.source, "spawn", spawn)
         self.detector = CrashDetector(getattr(self.source, "crash_limits", None))
         self.detector.reset(on_ground=bool(frame.get("contact", {}).get("on_ground", False)))
         frame["crash"] = None
-        self.gate_detector = GateDetector(getattr(self.source, "gates", ()))
+        self.gate_detector = GateDetector(self.world.gates)
         self.gate_detector.reset(frame["pos"])
+        self.obstacle_detector = ObstacleDetector(
+            self.world.shapes(),
+            getattr(self.source, "body_points", None),
+            getattr(self.source, "point_names", ()),
+        )
+        self.obstacle_detector.reset(frame["pos"], frame["quat"])
         frame["gates"] = self.gate_detector.flag()
+        self.race, self._run = None, []
+        if self.world.course:
+            best = self.runs.best(self.world.name, self.vehicle_name)
+            self.race = RaceDetector(self.world.gates, standing=self.spawn == "gate", best=best)
+            frame["race"] = self.race.state(frame["t"])
+            self._sample_run(frame)
         self._new_recorder()
         self.last_frame = frame
         self._event(f"reset {self.vehicle_name} ({self.spawn})")
@@ -135,7 +179,7 @@ class LiveSession:
                 "vehicle": self.vehicle_name,
                 "spawn": self.spawn,
                 "info": self.source.info.model_dump(),
-                "gates": self.gates(),
+                "world": self.world.as_dict(),
             }
             self.recorder = Recorder(self.log_dir, meta)
 
@@ -149,8 +193,16 @@ class LiveSession:
     def _event(self, msg: str, **kw):
         self._pending.append({"type": "event", "msg": msg, **kw})
 
-    def gates(self) -> list[dict]:
-        return [g.as_dict() for g in getattr(self.source, "gates", ())]
+    def set_world(self, name: str):
+        """Switch the world and reset. Unknown names are ignored."""
+        if name not in WORLDS:
+            log.warning("unknown world %r", name)
+            return
+        with self._lock:
+            self.world = WORLDS[name]
+            if self.source is not None:
+                # A course starts in its start gate, unless the aircraft does not fit.
+                self._reset_locked(self.spawns()[0] if self.world.course else None)
 
     # --------------------------------------------------------------- messages
     def hello(self) -> dict:
@@ -159,8 +211,11 @@ class LiveSession:
             "vehicles": self.available(),
             "current": self.vehicle_name,
             "spawn": self.spawn,
-            "info": self.source.info.model_dump() if self.source else None,
-            "gates": self.gates() if self.source else [],
+            "info": {**self.source.info.model_dump(), "spawns": self.spawns()}
+            if self.source
+            else None,
+            "world": self.world.as_dict(),
+            "worlds": [w.as_dict() for w in WORLDS.values()],
             "recording": self.recording,
             "frame_hz": self.frame_hz,
         }
@@ -175,6 +230,11 @@ class LiveSession:
         elif typ == "vehicle":
             self.select(msg["name"], msg.get("spawn"))
             self._pending.append(self.hello())
+        elif typ == "world":
+            self.set_world(msg["name"])
+            self._pending.append(self.hello())
+        elif typ == "release":  # the pilot let go (start screen, countdown): HOLD at once
+            self.control_time = -1e9
         elif typ == "pause":
             self.paused = bool(msg.get("value", not self.paused))
         elif typ == "record":
@@ -212,11 +272,18 @@ class LiveSession:
                 # Crash / touchdown detection: reported only, the simulation carries on.
                 for ev in self.detector.update(frame["t"], frame.get("contact")):
                     self._event(ev["msg"], kind=ev["kind"])
+                hits = self.obstacle_detector.update(frame["t"], frame["pos"], frame["quat"])
+                for ev in self.detector.report(hits):
+                    self._event(ev["msg"], kind="crash")
                 frame["crash"] = self.detector.crash
-                # Gate passages: a flag in the frame and an event, nothing else (for now).
-                for ev in self.gate_detector.update(frame["t"], frame["pos"]):
-                    self._event(ev["msg"], kind="gate", gate=ev["gate"], direction=ev["direction"])
+                # Gate passages: a flag in the frame and events; on a course they make a race.
+                passages = self.gate_detector.update(frame["t"], frame["pos"])
                 frame["gates"] = self.gate_detector.flag()
+                if self.race is not None:
+                    self._race_step(frame, passages)
+                else:
+                    for ev in passages:
+                        self._event(ev["msg"], **{k: ev[k] for k in ("kind", "gate", "direction")})
                 self.last_frame = frame
                 if self.recorder is not None:
                     self.recorder.add(frame)
@@ -227,6 +294,40 @@ class LiveSession:
         frame["hold"] = self.hold
         msgs.append(frame)
         return msgs
+
+    def _race_step(self, frame: dict, passages: list[dict]):
+        """Advance the race by one frame; store the run when it finishes successfully."""
+        race = self.race
+        was_running = race.running
+        if self.detector.crash is not None:
+            race.strike(self.detector.crash["msg"])
+        for ev in race.update(passages):
+            self._event(**ev)
+        if race.running or was_running:
+            self._sample_run(frame, last=race.result is not None)
+        frame["race"] = race.state(frame["t"])
+        if was_running and race.result and race.result["ok"] and race.standing:
+            info = self.source.info
+            meta = {
+                "world": self.world.name,
+                "course": self.world.course,
+                "vehicle": self.vehicle_name,
+                "title": info.title,
+                "visual": info.visual,
+                "time": race.result["time"],
+                "splits": [{k: s[k] for k in ("gate", "time")} for s in race.splits],
+            }
+            try:
+                path = self.runs.save(meta, self._run)
+            except OSError as e:  # a full disk must not stop the flight
+                log.warning("run not saved: %s", e)
+                return
+            self._event("run saved", kind="run", run=f"run/{path.name}")
+
+    def _sample_run(self, frame: dict, last: bool = False):
+        t = frame["t"] - (self.race.t0 or 0.0)
+        if last or not self._run or t - self._run[-1][0] >= RUN_PERIOD - 1e-6:
+            self._run.append((t, frame["pos"], frame["quat"]))
 
     async def run(self, broadcast: Callable[[str], Awaitable[None]]):
         period = 1.0 / self.frame_hz

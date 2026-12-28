@@ -4,8 +4,8 @@ A gate is a vertical rectangle in the world: centre (NED), the heading it is mea
 flown through, width and height. ``GateDetector`` checks, frame by frame, whether the
 straight segment between the previous and the current vehicle position crosses the gate's
 plane inside the rectangle. That is exact for any speed (no tunnelling at 60 Hz) and
-needs nothing from the physics. A passage raises a flag and an event; for now gates have
-no other function (no collision with the frame, no score).
+needs nothing from the physics. A passage raises a flag and an event; there is no score yet.
+The frame is four boxes (``bar_boxes``) for the strike detection in ``sim/obstacles.py``.
 
 See docs/concepts/gates.md.
 """
@@ -17,6 +17,8 @@ from dataclasses import asdict, dataclass
 
 import numpy as np
 
+from .obstacles import Box
+
 
 @dataclass(frozen=True)
 class Gate:
@@ -25,12 +27,33 @@ class Gate:
     heading: float  # direction of passage [rad], 0 = north, pi/2 = east
     width: float  # inner opening [m]
     height: float  # inner opening [m]
-    bar: float = 0.0  # visual frame thickness [m] (0 = 8 % of the smaller side)
+    bar: float = 0.0  # frame thickness [m] (0 = 8 % of the smaller side)
+    role: str = "gate"  # "start" | "gate" | "finish" (sim/race.py)
+
+    @property
+    def thickness(self) -> float:
+        return self.bar or 0.08 * min(self.width, self.height)
 
     def as_dict(self) -> dict:
         d = asdict(self)
-        d["bar"] = self.bar or 0.08 * min(self.width, self.height)
+        d["bar"] = self.thickness
         return d
+
+    def bar_boxes(self) -> tuple[Box, ...]:
+        """The frame around the opening as four boxes (what ``buildGate`` in world.js draws)."""
+        n, e, d = self.center
+        w, h, t = self.width, self.height, self.thickness
+        un, ue = -math.sin(self.heading), math.cos(self.heading)  # to the right of the passage
+        bars = [  # offset to the right, offset down, width, height
+            (0.0, -(h + t) / 2, w + 2 * t, t),
+            (0.0, (h + t) / 2, w + 2 * t, t),
+            (-(w + t) / 2, 0.0, t, h),
+            ((w + t) / 2, 0.0, t, h),
+        ]
+        return tuple(
+            Box(f"{self.name} frame", (n + r * un, e + r * ue, d + dz), (t, bw, bh), self.heading)
+            for r, dz, bw, bh in bars
+        )
 
     def crossing(self, p0, p1) -> tuple[float, int] | None:
         """Fraction f in [0, 1] along p0 -> p1 where the segment passes through the opening,
@@ -63,6 +86,7 @@ class GateDetector:
 
     def reset(self, pos=None):
         self._prev = None if pos is None else np.asarray(pos, float)
+        self._t_prev = 0.0
         self.passed: list[dict] = []  # every passage since the reset, in order
 
     def update(self, t: float, pos) -> list[dict]:
@@ -75,16 +99,17 @@ class GateDetector:
                 c = g.crossing(self._prev, p)
                 if c is not None:
                     hits.append((c[0], i, c[1]))
-            for _, i, d in sorted(hits):
+            for f, i, d in sorted(hits):
                 g = self.gates[i]
                 n = sum(1 for x in self.passed if x["gate"] == g.name and x["direction"] > 0)
                 ok = d > 0
                 msg = f"{g.name} passed" + ("" if ok else " (wrong way)")
                 ev = {"kind": "gate", "t": t, "gate": g.name, "index": i, "direction": d,
-                      "count": n + ok, "msg": msg}  # fmt: skip
+                      "count": n + ok, "msg": msg,
+                      "t_cross": self._t_prev + f * (t - self._t_prev)}  # fmt: skip
                 self.passed.append(ev)
                 events.append(ev)
-        self._prev = p
+        self._prev, self._t_prev = p, t
         return events
 
     def flag(self) -> dict:

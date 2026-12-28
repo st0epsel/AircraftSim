@@ -105,6 +105,13 @@ class CrashDetector:
                 events.append({"kind": "crash", **crash})
         return events
 
+    def report(self, events: list[dict]) -> list[dict]:
+        """Latch a crash found elsewhere (obstacle strikes); returns the events that are new."""
+        if self.crash is not None or not events:
+            return []
+        self.crash = {k: v for k, v in events[0].items() if k != "kind"}
+        return [events[0]]
+
     def _judge(self, t: float, vn: np.ndarray, load_factor: float) -> dict | None:
         lim = self.limits
         ratio = vn / lim.vn_limits()

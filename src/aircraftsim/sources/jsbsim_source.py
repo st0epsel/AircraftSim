@@ -74,17 +74,15 @@ class JSBSimSource:
         self.lat0, self.lon0 = lat0, lon0
         self.info = JSBSIM_INFO
         self.crash_limits = None
-        self.gates = ()
+        self.body_points, self.point_names = None, ()
         self._units: list[str] = []
         if model == "c172p":  # contact units = the imported spec's, in the same order
             from ..aircraft.c172p import crash_limits, load_spec
 
             gear = load_spec()["gear"]
             self.crash_limits = crash_limits(gear)
-            from ..aircraft import REGISTRY
-
-            if "c172p" in REGISTRY:  # same course as our c172p (same spawn: north, 300 m)
-                self.gates = REGISTRY["c172p"].gates
+            self.body_points = np.array([g["pos_b_m"] for g in gear])
+            self.point_names = self.crash_limits.names
             self._units = [
                 f"{'gear' if g['type'] == 'BOGEY' else 'contact'}/unit[{i}]"
                 for i, g in enumerate(gear)
@@ -93,17 +91,19 @@ class JSBSimSource:
         self.spawn = "air"
         self.t = 0.0
 
-    def _new(self, spawn: str):
+    def _new(self, spawn: str, start=None):
         f = jsbsim.FGFDMExec(None)
         f.set_debug_level(0)
         f.load_model(self.model)
         f.set_dt(self.dt)
-        f["ic/lat-geod-deg"] = self.lat0
-        f["ic/long-gc-deg"] = self.lon0
-        f["ic/psi-true-deg"] = 0.0
+        (north, east, down), heading = start or ((0.0, 0.0, -self.altitude_m), 0.0)
+        cos_lat = math.cos(math.radians(self.lat0))
+        f["ic/lat-geod-deg"] = self.lat0 + math.degrees(north / R_EARTH)
+        f["ic/long-gc-deg"] = self.lon0 + math.degrees(east / (R_EARTH * cos_lat))
+        f["ic/psi-true-deg"] = math.degrees(heading)
         f["ic/terrain-elevation-ft"] = 0.0
-        if spawn == "air":
-            f["ic/h-sl-ft"] = self.altitude_m / FT
+        if spawn != "runway":
+            f["ic/h-sl-ft"] = -down / FT
             f["ic/vc-kts"] = self.cruise_kts
         else:
             f["ic/h-agl-ft"] = 0.0
@@ -111,7 +111,7 @@ class JSBSimSource:
         f.run_ic()
         f["propulsion/set-running"] = -1
         f["fcs/mixture-cmd-norm"] = 1.0
-        if spawn == "air":
+        if spawn != "runway":
             f["fcs/throttle-cmd-norm"] = 0.7
             f["simulation/do_simple_trim"] = 1
         return f
@@ -119,9 +119,10 @@ class JSBSimSource:
     def warmup(self):
         self.reset("air")
 
-    def reset(self, spawn: str = "air") -> dict:
-        self.spawn = spawn if spawn in ("air", "runway") else "air"
-        self.fdm = self._new(self.spawn)
+    def reset(self, spawn: str = "air", start=None) -> dict:
+        gate = spawn == "gate" and start is not None
+        self.spawn = spawn if gate or spawn == "runway" else "air"
+        self.fdm = self._new(self.spawn, start if gate else None)
         self.t = 0.0
         frame = self._frame(ControlFrame())
         if self._units:

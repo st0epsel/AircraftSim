@@ -31,14 +31,26 @@ friction       F_x = −μ_x N · v_x / √(v_x² + ε²)               (rolling
 - Smoothing scales are `d_s` = 5 % of δ_static for the penetration, 1 % of the weight for the force, and `ε` = 0.05 m/s for the friction.
 - The nose wheel steers with the yaw stick (`steer_gain`). Brakes (`aux[0]`) add `μ_brake` on the main wheels.
 
+**Rolling friction.** An RC transmitter usually has no brake channel, so an aircraft must come to rest on rolling friction alone. The field is therefore grass: all wheels use `MU_ROLL_GRASS` = 0.10, the upper end of the usual range for grass (tyres on pavement have 0.02–0.03).
+
+| Aircraft | μ_roll | Stop without brake, throttle at idle | Takeoff run |
+|---|---|---|---|
+| Aerosonde (wheels) | 0.10 | 14 s from 17 m/s | 33 m to 17 m/s |
+| C172P (wheels) | 0.10 | 35 s from 28 m/s | 349 m to 28 m/s |
+| Flying wing (foam belly) | 0.35 | 3 s from 9 m/s | hand launch |
+| Quad (pads) | 0.6 | — | — |
+
+- JSBSim's own C172P has 0.02. The imported spec keeps that value, and only our contact model replaces it. The JSBSim reference source therefore rolls much further than our C172P.
+- The C172P's engine still gives about 100 N at idle. That is why it takes longer to stop than its speed alone suggests.
+
 ![Normal force, friction and a drop](../../media/contact_model.png)
 
-**Smooth Coulomb friction** has no stiction. Below about ε, friction is viscous rather than static. A braked aircraft with some thrust therefore creeps at a few cm/s instead of standing perfectly still, which is the price of differentiability. On the flat ground we use, nothing else creeps.
+**Smooth Coulomb friction** has no stiction. Below about ε, friction is viscous rather than static. An aircraft with some thrust therefore creeps instead of standing perfectly still, which is the price of differentiability. The creep speed is about ε · T / (μ_x N): a few mm/s for the C172P at idle. On the flat ground we use, nothing else creeps.
 
 **Not modelled:**
 - tyre slip curves (Pacejka), and rolling resistance that varies with speed
 - oleo or air-spring strut non-linearity; the strut is a linear spring and a linear damper
-- terrain other than a flat plane; no slopes or obstacles
+- terrain other than a flat plane; no slopes. Obstacles are detected but do not push back ([worlds](worlds.md#2-obstacles))
 
 ## 2. The crash flag
 
@@ -54,11 +66,12 @@ How it is computed, without touching the physics:
 | Gear sink rate | a **gear** point touches with vertical speed > `vn_gear` | `hard_landing` |
 | Structure strike | a **structure** point touches with vertical speed > `vn_structure` | `structure_strike` |
 | Load backstop | total contact load / weight > `load_factor` | `overload` |
+| Obstacle strike | any part touches a building, a pole or a gate frame, at any speed ([worlds](worlds.md#3-strike-detection)) | `obstacle_strike` |
 
 | Aircraft | `vn_gear` | `vn_structure` | `load_factor` |
 |---|---|---|---|
 | Aerosonde | 2.0 m/s | 1.0 m/s | 9 |
-| Flying wing (belly skids) | 2.0 m/s | 1.5 m/s | 14 |
+| Flying wing (belly skids) | 2.0 m/s | 1.5 m/s | 12 |
 | Quad 250 (all three presets) | 3.0 m/s | 1.5 m/s | 36 |
 | C172P (ours and JSBSim's) | 3.0 m/s | 1.0 m/s | 21 |
 
@@ -93,6 +106,7 @@ The **load backstop** catches what a per-point check misses: several points load
 | Concept | Code today | Target / open |
 |---|---|---|
 | Smooth spring–damper contact, smooth Coulomb friction, brakes, steering | done | — |
+| Rolling friction of a grass field, stops without a brake | done (`MU_ROLL_GRASS`, test) | one surface everywhere; friction per surface (runway, grass) with richer worlds |
 | Per-point depth and vertical speed as diagnostics, peaks over substeps | done | — |
 | Crash flag: sink per gear point, structure strike, load backstop, latched, display only | done (`sim/crash.py`, banner and pills in the viewer) | consequences in the game: **open** (later) |
 | Limits consistent with drop tests in both attitudes | done (test) | re-check whenever contact parameters change |

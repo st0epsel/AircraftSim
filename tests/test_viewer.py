@@ -4,6 +4,7 @@ WebSocket/HTTP API (with a fake source, so no JAX compile is needed)."""
 from __future__ import annotations
 
 import json
+import re
 
 import numpy as np
 import pytest
@@ -236,8 +237,13 @@ def test_websocket_and_log_api(tmp_path):
     session.select("fake")
     app = create_app(session, log_dir=tmp_path)
     with TestClient(app) as client:
-        assert client.get("/").status_code == 200
-        assert client.get("/static/js/app.js").status_code == 200
+        html = client.get("/").text  # every file under a version, so no old copy fits
+        urls = re.findall(r"/static/[^\"]+", html)
+        assert urls and all(re.match(r"/static/v[0-9a-f]{10}/", u) for u in urls)
+        assert all(client.get(u).status_code == 200 for u in urls)
+        assert client.get("/static/v0123456789/../server.py").status_code == 404
+        script = client.get("/static/js/app.js")  # never served stale after an update
+        assert script.status_code == 200 and script.headers["cache-control"] == "no-cache"
         assert client.get("/static/vendor/three/three.module.js").status_code == 200
         assert client.get("/api/status").json()["live"] is True
 
@@ -276,4 +282,5 @@ def test_view_only_server(tmp_path):
     with TestClient(create_app(None, log_dir=tmp_path)) as client:
         assert client.get("/api/status").json()["live"] is False
         with client.websocket_connect("/ws/live") as ws:
-            assert ws.receive_json()["info"] is None
+            hello = ws.receive_json()
+            assert hello["info"] is None and len(hello["worlds"]) > 1  # maps for the Analyze page

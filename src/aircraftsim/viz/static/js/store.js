@@ -1,46 +1,38 @@
-// Shared trajectory store for the 3D Cube and Top views: the current live flight
-// plus any number of loaded logs (each with one or more episodes).
+// Loaded trajectories for the 3D cube and the top view: any number of logs, each with one or
+// more episodes, and the position of the time scrubber.
 
 export const PALETTE = ["#4ea1ff", "#f0883e", "#3fb950", "#d2a8ff", "#ff7b72", "#e3b341",
   "#79c0ff", "#56d364", "#ffa657", "#bc8cff", "#ffdcd7", "#a5d6ff"];
 
 export class TrajStore {
   constructor() {
-    this.live = { t: [], pos: [], quat: [] };
-    this.liveVisible = true;
     this.logs = new Map(); // name -> {data, visible, color0}
-    this.scrub = 1.0; // fraction of the time span; 1 = latest
+    this.wanted = []; // names to draw, loaded or not
+    this.scrub = 1.0; // fraction of the time span; 1 = the end
     this.version = 0;
-    this._lastLiveT = -1e9;
-    this._colorIdx = 1;
-  }
-  bump() { this.version++; }
-  clearLive() { this.live = { t: [], pos: [], quat: [] }; this._lastLiveT = -1e9; this.bump(); }
-  addLive(f) {
-    if (f.t < this._lastLiveT) this.clearLive();
-    if (f.t - this._lastLiveT < 1 / 30) return;
-    this._lastLiveT = f.t;
-    this.live.t.push(f.t); this.live.pos.push(f.pos); this.live.quat.push(f.quat);
-    if (this.live.t.length > 40000) { for (const k of ["t", "pos", "quat"]) this.live[k].splice(0, 10000); }
-    this.bump();
+    this._colorIdx = 0;
   }
   setLog(name, data, visible = true) {
     const prev = this.logs.get(name);
     const color0 = prev ? prev.color0 : (this._colorIdx++ % PALETTE.length);
     this.logs.set(name, { data, visible, color0 });
-    this.bump();
+    this.version++;
   }
-  setVisible(name, visible) { const l = this.logs.get(name); if (l) { l.visible = visible; this.bump(); } }
+  // Draw these and no others.
+  show(names) {
+    this.wanted = names;
+    for (const [name, l] of this.logs) l.visible = names.includes(name);
+    this.version++;
+  }
+  color(name) { const l = this.logs.get(name); return l ? PALETTE[l.color0] : null; }
 
   episodes() {
     const out = [];
-    if (this.liveVisible && this.live.t.length > 1) {
-      out.push({ name: "live", color: "#ffffff", t: this.live.t, pos: this.live.pos, quat: this.live.quat, live: true });
-    }
     for (const [name, l] of this.logs) {
-      if (!l.visible || !l.data) continue;
+      if (!l.visible) continue;
+      const visual = ((l.data.meta || {}).info || {}).visual || {};
       l.data.episodes.forEach((ep, i) => {
-        out.push({ name: `${name}#${i}`, color: PALETTE[(l.color0 + i) % PALETTE.length], ...ep });
+        out.push({ name: `${name}#${i}`, color: PALETTE[(l.color0 + i) % PALETTE.length], visual, ...ep });
       });
     }
     return out;

@@ -9,6 +9,8 @@ These pages explain *what* the simulator models and *why*: the physics, the nume
 | [Atmosphere and turbulence](atmosphere-and-turbulence.md) | ISA, wind, the Dryden-type turbulence process and its spectrum |
 | [Ground contact and crashes](ground-contact-and-crashes.md) | Spring–damper contact, wheel friction, brakes; the **crash flag** and why it uses sink rate first and load factor second |
 | [Gates and approach aids](gates.md) | Fly-through gates: geometry, exact passage detection, the flag and the viewer; the shadow dot for landings |
+| [Worlds and obstacles](worlds.md) | The selectable worlds, obstacle shapes, how a strike is detected, and what richer worlds mean for **differentiability** |
+| [Races, ghosts and lines](races.md) | Courses from start gate to finish, the rules of a run, personal bests, ghosts and trajectory lines |
 | [Integration](integration.md) | **Why RK4**, what the error actually is, whether an exact solution is possible, alternatives (implicit, adaptive, semi-implicit) |
 | [Rotors and propellers](rotors-and-propellers.md) | Propeller C_T(J)/C_P(J), DC motor and piston engine, quad rotor thrust ∝ ω², the mixer and airmode, what is still linear or missing |
 | [JSBSim](jsbsim.md) | What JSBSim does each time step, its units (**can it run in SI?**), how we import and compare against it |

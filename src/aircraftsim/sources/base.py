@@ -10,8 +10,9 @@ from ..viz.protocol import ControlFrame, VehicleInfo
 class SimSource(Protocol):
     info: VehicleInfo
 
-    def reset(self, spawn: str = "air") -> dict:
-        """Reset to a spawn condition; returns the first StateFrame dict."""
+    def reset(self, spawn: str = "air", start=None) -> dict:
+        """Reset to a spawn condition; returns the first StateFrame dict. The spawn ``"gate"``
+        is the air spawn moved to ``start = (NED position, heading)`` (a start gate)."""
 
     def step(self, control: ControlFrame, frame_dt: float) -> dict:
         """Advance by ``frame_dt`` seconds of simulated time under ``control``."""

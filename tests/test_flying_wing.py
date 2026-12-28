@@ -56,11 +56,11 @@ def test_spec_is_physical():
     # rise with lift, so e is well below a planform's Oswald factor
     assert 0.2 < k["e"] < 1.0 and 0.01 < k["CD0"] < 0.04
     assert k["Cma"] < 0 and k["Cmq"] < 0  # statically stable, pitch damping
-    assert k["Clb"] < 0 and k["Cnb"] > 0  # dihedral effect (sweep + 4 deg), weathercock (winglets)
+    assert k["Clb"] < 0 and k["Cnb"] > 0  # dihedral effect (sweep + 6 deg), weathercock (winglets)
     assert k["Clp"] < 0 and k["Cnr"] < 0  # roll and yaw damping
     assert k["Clda"] > 0 and k["Cmde"] < 0  # +da rolls right, +de (TE down) pitches down
     assert 0.08 < spec["static_margin"] < 0.12
-    assert abs(spec["geometry"]["dihedral_deg"] - 4.0) < 1e-9
+    assert abs(spec["geometry"]["dihedral_deg"] - 6.0) < 1e-9  # as built and in the CFD runs
     v = flying_wing.build()
     assert abs(float(v.mass) - 0.85) < 1e-6
     j = np.asarray(v.inertia)

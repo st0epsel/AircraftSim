@@ -1,6 +1,6 @@
 """Fly-through gates (sim/gates.py): segment-plane crossing, the detector's events and flag,
-the live session's hello / frame / event wiring, and a trimmed flight through a registry
-gate. See docs/concepts/gates.md."""
+the live session's hello / frame / event wiring, and a trimmed flight through a gate ahead
+of the spawn. See docs/concepts/gates.md."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from aircraftsim.aircraft import REGISTRY
 from aircraftsim.app.live import LiveSession
 from aircraftsim.fdm.trim import trim_fixed_wing
 from aircraftsim.sim.gates import Gate, GateDetector, gate_ahead
+from aircraftsim.sim.worlds import WORLDS, World
 from aircraftsim.sources.fdm_source import FDMSource
 from aircraftsim.viz.protocol import ControlFrame, VehicleInfo
 
@@ -79,23 +80,11 @@ def test_gate_dict_has_the_visual_frame_size():
     assert abs(d["bar"] - 0.32) < 1e-12  # 8 % of the smaller side
 
 
-@pytest.mark.parametrize("name", sorted(REGISTRY))
-def test_every_registry_gate_is_reachable(name):
-    """Each vehicle has a gate ahead of its air spawn, at its spawn altitude, and big enough."""
-    e = REGISTRY[name]
-    assert e.gates, name
-    for g in e.gates:
-        assert g.center[0] > 0 and abs(g.center[1]) < 1e-9
-        assert abs(-g.center[2] - e.spawn_altitude) < 1e-9
-        assert g.width >= 3 and g.height >= 2
-
-
 # ------------------------------------------------------------------ live session
 class GateSource:
     """Point mass flying north at 20 m/s x throttle, 10 m up, one gate 5 m ahead."""
 
     info = VehicleInfo(name="fake", kind="fixed_wing", title="Fake", visual={"type": "fixed_wing"})
-    gates = (gate_ahead(5.0, 10.0, 3.0, 2.0),)
 
     def __init__(self, *_):
         self.t, self.n = 0.0, 0.0
@@ -116,11 +105,16 @@ class GateSource:
         return {"t": self.t, "pos": [self.n, 0.0, -10.0], "quat": [1.0, 0, 0, 0], "altitude": 10.0}
 
 
-def test_session_reports_gates(tmp_path):
-    s = LiveSession("fake", "air", frame_hz=50, log_dir=tmp_path, source_factory=GateSource)
+def test_session_reports_gates(tmp_path, monkeypatch):
+    course = World("test", "Test", "", gates=(gate_ahead(5.0, 10.0, 3.0, 2.0),))
+    monkeypatch.setitem(WORLDS, "test", course)
+    s = LiveSession(
+        "fake", "air", frame_hz=50, log_dir=tmp_path, source_factory=GateSource, world="test"
+    )
     s.select("fake")
     hello = s.hello()
-    assert [g["name"] for g in hello["gates"]] == ["gate 1"] and hello["gates"][0]["bar"] > 0
+    gates = hello["world"]["gates"]
+    assert [g["name"] for g in gates] == ["gate 1"] and gates[0]["bar"] > 0
     s.handle({"type": "controls", "sticks": [0, 0, 0, 1.0]})
     events, frames = [], []
     for _ in range(30):  # 0.6 s at 20 m/s: through the gate at 5 m
@@ -136,14 +130,14 @@ def test_session_reports_gates(tmp_path):
     s.close()
 
 
-def test_trimmed_aerosonde_flies_through_its_gate():
-    """From the air spawn, hands off at the trim throttle, the Aerosonde passes its gate."""
+def test_trimmed_aerosonde_flies_through_a_gate():
+    """From the air spawn, hands off at the trim throttle, the Aerosonde passes a gate ahead."""
     e = REGISTRY["aerosonde"]
     src = FDMSource(e, frame_hz=30.0)
     thr = float(trim_fixed_wing(src.vehicle, e.cruise_speed, e.spawn_altitude, src.env).act_cmd[4])
-    det = GateDetector(src.gates)
+    g = gate_ahead(300.0, e.spawn_altitude, 16.0, 10.0)
+    det = GateDetector([g])
     det.reset(src.reset("air")["pos"])
-    (g,) = src.gates
     events = []
     for _ in range(int(1.3 * g.center[0] / e.cruise_speed * 30)):
         fr = src.step(ControlFrame(sticks=[0, 0, 0, thr]), 1 / 30)

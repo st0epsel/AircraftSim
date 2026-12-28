@@ -12,120 +12,236 @@
 } }
 </script>
 </head>
-<body>
+<body class="at-home">
 <header>
   <div class="brand">AircraftSim</div>
   <nav id="tabs">
-    <button data-tab="live" class="active">Live</button>
-    <button data-tab="cube">3D Cube</button>
-    <button data-tab="top">Top View</button>
-    <button data-tab="gamepad">Gamepad</button>
+    <button data-tab="home" class="active" title="Start screen: aircraft, map, analysis, settings">Menu</button>
+    <button data-tab="live">Fly</button>
   </nav>
-  <div class="controls">
+  <div class="controls sim-only">
     <select id="vehicle" title="vehicle"></select>
     <select id="spawn" title="spawn"></select>
-    <button id="btn-reset" title="Reset (R)">Reset</button>
-    <button id="btn-pause" title="Pause (Space)">Pause</button>
-    <label class="chk"><input type="checkbox" id="chk-record"> Record</label>
+    <button id="btn-reset">Reset</button>
+    <button id="btn-pause">Pause</button>
+    <label class="chk" title="Show a recorded aircraft to race against. Choose it on the start screen under Ghost and lines."><input type="checkbox" id="chk-ghost"> Include ghost</label>
+    <label class="chk" title="Telemetry display"><span class="lbl">HUD</span> <select id="sel-hud"></select></label>
+    <label class="chk" id="lbl-camera"><span class="lbl">Camera</span> <select id="sel-camera"></select></label>
+    <button id="btn-controls" title="Controls: keys, RC transmitter">Controls</button>
+    <button id="btn-settings" title="Settings: telemetry display, camera, recording">⚙ Settings</button>
   </div>
   <div class="status">
     <span id="st-ws" class="pill bad">offline</span>
     <span id="st-input" class="pill">no input</span>
-    <span id="st-failsafe" class="pill hidden bad">FAILSAFE</span>
-    <span id="st-hold" class="pill hidden bad" title="The sim is frozen because no controls arrived for over 1 s">HOLD · no controls</span>
-    <span id="st-ground" class="pill hidden" title="At least one contact point touches the ground">on ground</span>
-    <span id="st-gates" class="pill hidden" title="Gates flown through in the right direction since the last reset">gates 0</span>
-    <span id="st-crash" class="pill hidden bad" title="Crash detected (display only: the simulation continues). Reset clears it.">CRASH</span>
   </div>
 </header>
 
 <main>
-  <section id="tab-live" class="tab active">
-    <canvas id="live-canvas"></canvas>
-    <div id="hud">
+  <section id="tab-home" class="tab active">
+    <div id="menu-start" class="menu-page">
+      <div class="menu-cards">
+        <button class="big-card" id="card-aircraft">
+          <span class="card-title">Aircraft</span>
+          <span class="picture"><img id="aircraft-img" alt=""></span>
+          <span class="card-name" id="aircraft-name">–</span>
+          <span class="facts" id="aircraft-facts"></span>
+          <span class="card-action">Change aircraft</span>
+        </button>
+        <button class="big-card" id="card-map">
+          <span class="card-title">Map</span>
+          <span class="picture"><img id="map-img" alt=""></span>
+          <span class="card-name" id="map-name">–</span>
+          <span class="facts" id="map-facts"></span>
+          <span class="card-action">Change map or start</span>
+        </button>
+        <button class="big-card fly" id="card-fly">
+          <span class="card-title">Fly</span>
+          <span class="picture" id="preview-slot"><canvas id="live-canvas"></canvas></span>
+          <span class="card-name" id="fly-name">–</span>
+          <span class="facts" id="fly-facts"></span>
+          <span class="card-action">▶ Fly</span>
+        </button>
+        <button class="big-card" id="card-analyze">
+          <span class="card-title">Analyze</span>
+          <span class="picture"><canvas id="analyze-canvas"></canvas></span>
+          <span class="card-name" id="analyze-name">–</span>
+          <span class="facts"><span class="wide" id="analyze-facts"></span></span>
+          <span class="card-action">Compare flights</span>
+        </button>
+      </div>
+      <div class="menu-row">
+        <button id="menu-ghosts" class="menu-button">Ghost and lines</button>
+        <button id="menu-controls" class="menu-button">Controls</button>
+        <button id="menu-settings" class="menu-button">⚙ Settings</button>
+      </div>
+    </div>
+    <div id="menu-ghosts-page" class="menu-page hidden">
+      <div class="menu-head"><button class="menu-button back">← Back</button><h2>Ghost and lines · <span id="ghosts-world"></span></h2>
+        <label class="chk"><input type="checkbox" id="chk-ghost-page"> Include ghost</label></div>
+      <p class="hint">The ghost is a half-transparent aircraft that repeats a flight. You cannot hit it, and it fades when you get close.
+        A line shows the path of a flight in the world. Runs from the start gate that finish without a mistake are saved here.</p>
+      <table id="ghost-table"></table>
+    </div>
+    <div id="menu-aircraft" class="menu-page hidden">
+      <div class="menu-head"><button class="menu-button back">← Back</button><h2>Choose an aircraft</h2></div>
+      <div class="option-grid" id="aircraft-grid"></div>
+    </div>
+    <div id="menu-map" class="menu-page hidden">
+      <div class="menu-head"><button class="menu-button back">← Back</button><h2>Choose a map</h2></div>
+      <div class="option-grid wide" id="map-grid"></div>
+      <h2>Start</h2>
+      <div class="start-row" id="spawn-row"></div>
+    </div>
+    <div id="menu-loading" class="hidden"><span class="spinner"></span><span id="menu-loading-text"></span></div>
+  </section>
+
+  <section id="tab-live" class="tab">
+    <div id="live-slot"></div>
+    <canvas id="hud-fpv" class="hud hidden"></canvas>
+    <div id="hud-classic" class="hud">
       <div class="hud-left">
-        <div class="hud-big"><span id="hud-ias">0</span><small> m/s</small></div>
-        <div class="hud-label">airspeed</div>
-        <div class="hud-row">α <span id="hud-alpha">0</span>° β <span id="hud-beta">0</span>°</div>
+        <canvas class="speed"></canvas>
+        <div class="hud-label">airspeed m/s</div>
+        <div class="hud-row row-left"></div>
       </div>
-      <canvas id="hud-adi" width="220" height="220"></canvas>
       <div class="hud-right">
-        <div class="hud-big"><span id="hud-alt">0</span><small> m</small></div>
-        <div class="hud-label">height AGL</div>
-        <div class="hud-row">hdg <span id="hud-hdg">0</span>° · vs <span id="hud-vs">0</span> m/s</div>
+        <canvas class="height"></canvas>
+        <div class="hud-label">height AGL m</div>
+        <div class="hud-row row-right"></div>
       </div>
+      <canvas class="compass"></canvas>
+      <canvas class="adi" width="220" height="220"></canvas>
       <div class="hud-bottom">
         <canvas id="hud-sticks" width="260" height="110"></canvas>
-        <div class="hud-row"><span id="hud-mode">MANUAL</span> · t=<span id="hud-t">0</span>s · cam <span id="hud-cam">chase</span> (C)</div>
+        <div class="hud-row"><span id="hud-mode">MANUAL</span> · t=<span id="hud-t">0</span>s · <span id="hud-cam"></span> (<span data-key="camera">C</span>)</div>
+      </div>
+    </div>
+    <div id="flags">
+      <span id="st-failsafe" class="pill hidden bad">FAILSAFE</span>
+      <span id="st-hold" class="pill hidden bad" title="The sim is frozen because no controls arrived for over 1 s">HOLD · no controls</span>
+      <span id="st-ground" class="pill hidden" title="At least one contact point touches the ground">on ground</span>
+      <span id="st-gates" class="pill hidden" title="Race clock and gates flown through in order">gates 0</span>
+      <span id="st-crash" class="pill hidden bad" title="Crash detected (display only: the simulation continues). Reset clears it.">CRASH</span>
+    </div>
+    <div id="countdown" class="hidden"><b></b><span>Set your throttle. The flight starts at zero.</span></div>
+    <div id="start-window" class="hidden">
+      <b id="start-title"></b>
+      <p class="start-key">Press <kbd data-key="start">Enter</kbd> to <span id="start-verb">start</span></p>
+      <div class="start-throttle"><span>or throttle</span> <span id="start-up">above 50 %</span> <span>and back to zero</span>
+        <div class="bar"><div class="mid"></div><div class="fill" id="start-throttle"></div></div></div>
+      <small id="start-note"></small>
+      <div class="menu-row">
+        <button id="start-reset" class="menu-button">Back to the start (<span data-key="reset">R</span>)</button>
+        <button id="start-controls" class="menu-button">Controls</button>
+        <button id="start-settings" class="menu-button">⚙ Settings</button>
+        <button id="start-menu" class="menu-button">Menu</button>
       </div>
     </div>
     <div id="live-msg" class="toast hidden"></div>
-    <div id="crash-banner" class="hidden"><b>CRASH</b><span id="crash-msg"></span><small>display only · R = reset</small></div>
-  </section>
-
-  <section id="tab-cube" class="tab">
-    <canvas id="cube-canvas"></canvas>
-    <div class="overlay-info" id="cube-info"></div>
-  </section>
-
-  <section id="tab-top" class="tab">
-    <canvas id="top-canvas"></canvas>
-    <div class="overlay-info" id="top-info"></div>
-  </section>
-
-  <section id="tab-gamepad" class="tab scroll">
-    <div class="pad-grid">
-      <div class="card">
-        <h3>Device</h3>
-        <p id="pad-device">No gamepad detected. Plug in the radio (EdgeTX: USB → Joystick) and move a stick.</p>
-        <label>Input source
-          <select id="pad-source"><option value="auto">auto (gamepad, else keyboard)</option><option value="keyboard">keyboard only</option></select>
-        </label>
-        <h3>Raw axes</h3>
-        <div id="pad-axes"></div>
-        <div class="btnrow">
-          <button id="pad-cal">Calibrate</button>
-          <button id="pad-reset">Reset mapping</button>
-        </div>
-        <p class="hint" id="pad-cal-hint">Calibrate: click, move every stick and switch through its full range, centre the sticks, then click "Done".</p>
-      </div>
-      <div class="card">
-        <h3>Mapping</h3>
-        <table id="pad-map"></table>
-        <label>Deadband <input type="number" id="pad-deadband" step="0.01" min="0" max="0.3"></label>
-        <label>Expo <input type="number" id="pad-expo" step="0.05" min="0" max="0.9"></label>
-        <h3>Output</h3>
-        <div id="pad-out"></div>
-      </div>
-      <div class="card">
-        <h3>Keyboard</h3>
-        <ul class="keys">
-          <li><b>← →</b> roll, <b>↑ ↓</b> pitch (↓ = pull up), <b>A D</b> yaw</li>
-          <li><b>W S</b> throttle up / down, <b>B</b> brake (hold), <b>F</b> flaps</li>
-          <li><b>1</b> manual / acro, <b>2</b> stabilised / angle, <b>X</b> arm toggle</li>
-          <li><b>R</b> reset, <b>Space</b> pause, <b>C</b> camera, <b>T G</b> pitch trim</li>
-        </ul>
-        <h3>EdgeTX notes</h3>
-        <ul class="keys">
-          <li>Model → USB Joystick: mode <i>Classic</i> is enough; replug USB after changing it.</li>
-          <li>Default mapping assumes AETR: CH1 roll, CH2 pitch, CH3 throttle, CH4 yaw, CH5 arm, CH6 mode.</li>
-          <li>Run Calibrate once: EdgeTX axes are slightly asymmetric around centre.</li>
-        </ul>
-      </div>
+    <div id="crash-banner" class="hidden"><b>CRASH</b><span id="crash-msg"></span><small id="crash-note"></small></div>
+    <div id="result" class="hidden">
+      <button id="result-close" title="Close and fly on">✕</button>
+      <b id="result-title"></b>
+      <div id="result-time"></div>
+      <ul id="result-problems"></ul>
+      <table id="result-splits"></table>
+      <small id="result-note"></small>
+      <div class="menu-row"><button id="result-again" class="menu-button go">Try again (<span data-key="reset">R</span>)</button><button id="result-menu" class="menu-button">Menu</button></div>
     </div>
   </section>
 
-  <aside id="logs-panel" class="hidden">
-    <h3>Trajectories</h3>
-    <label class="chk"><input type="checkbox" id="chk-live-trail" checked> current flight</label>
-    <div id="log-list"></div>
-    <button id="btn-refresh-logs">Refresh logs</button>
-    <div class="scrub">
-      <input type="range" id="scrub" min="0" max="1000" value="1000">
-      <div class="btnrow"><button id="btn-play">▶</button><span id="scrub-t">t = –</span></div>
+  <section id="tab-analyze" class="tab">
+    <div id="an-split" class="both">
+      <div class="pane cube"><canvas id="cube-canvas"></canvas><div class="overlay-info" id="cube-info"></div></div>
+      <div class="pane top"><canvas id="top-canvas"></canvas><div class="overlay-info" id="top-info"></div></div>
     </div>
-  </aside>
+    <aside id="an-panel">
+      <div class="menu-head"><button class="menu-button" id="an-back">← Back</button><h2>Analyze</h2></div>
+      <div id="an-views" class="segments"><button data-view="both">Both</button><button data-view="cube">3D Cube</button><button data-view="top">Top View</button></div>
+      <label class="field"><span>Map</span><select id="an-map"></select></label>
+      <div class="field"><span>Aircraft</span>
+        <details id="an-aircraft">
+          <summary id="an-aircraft-label"></summary>
+          <div class="drop">
+            <div class="btnrow"><button id="an-aircraft-all">Select all</button><button id="an-aircraft-none">Unselect all</button></div>
+            <div id="an-aircraft-list"></div>
+          </div>
+        </details>
+      </div>
+      <h3>Trajectories <small id="an-status"></small></h3>
+      <div class="btnrow"><button id="an-all">Select all</button><button id="an-none">Unselect all</button></div>
+      <div id="an-list"></div>
+      <div class="scrub">
+        <input type="range" id="scrub" min="0" max="1000" value="1000" title="Time since the start of each flight">
+        <div class="btnrow"><button id="btn-play">▶</button><span id="scrub-t">t = –</span></div>
+      </div>
+    </aside>
+  </section>
 </main>
+
+<dialog id="controls">
+  <div class="win-head">
+    <h2>Controls</h2>
+    <nav><button data-page="keyboard">Keyboard</button><button data-page="controller">Controller</button></nav>
+    <form method="dialog"><button class="menu-button">Done</button></form>
+  </div>
+
+  <div id="page-keyboard">
+    <p class="hint">Click a key, then press the new one. Hold the flying keys to try them: the sticks below move.</p>
+    <p class="hint warn hidden" id="keys-pad">A controller is connected, so its sticks fly the aircraft. The throttle keys still work: they take over until you move the throttle stick.</p>
+    <div class="win-grid">
+      <div class="card"><h3>Left stick</h3><div class="stick" id="keys-left"><canvas id="key-left"></canvas></div></div>
+      <div class="card"><h3>Right stick</h3><div class="stick" id="keys-right"><canvas id="key-right"></canvas></div></div>
+      <div class="card hotkeys"><h3>Game</h3><div class="keylist" id="keys-game"></div><h3>Aircraft</h3><div class="keylist" id="keys-aircraft"></div></div>
+    </div>
+    <div class="card" id="keys-feel"><h3>Response</h3></div>
+    <div class="win-foot"><span id="keys-note"></span><button class="menu-button" id="keys-reset">Default keys</button></div>
+  </div>
+
+  <div id="page-controller">
+    <div class="win-cols">
+      <div>
+        <div class="card">
+          <h3>Device</h3>
+          <b id="pad-device"></b>
+          <p class="hint" id="pad-help">Connect the transmitter by USB and choose “USB Joystick (HID)” on it. Then move a stick: the browser shows the controller only after that.</p>
+          <label>Fly with <select id="pad-source"><option value="auto">the controller, if connected</option><option value="keyboard">the keyboard only</option></select></label>
+          <div class="pad-sticks">
+            <figure><canvas id="pad-left"></canvas><figcaption>throttle · yaw</figcaption></figure>
+            <figure><canvas id="pad-right"></canvas><figcaption>pitch · roll</figcaption></figure>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Calibration</h3>
+          <p id="cal-text"></p>
+          <div class="btnrow">
+            <button id="cal-start">Calibrate</button><button id="cal-next">Next</button><button id="cal-cancel">Cancel</button><button id="cal-clear">Delete calibration</button>
+          </div>
+          <div id="pad-raw"></div>
+        </div>
+      </div>
+      <div>
+        <div class="card" id="pad-channels"></div>
+        <div class="card">
+          <h3>Response of pitch, roll and yaw</h3>
+          <div class="response"><div id="pad-response"></div><canvas id="pad-curve" width="200" height="200"></canvas></div>
+        </div>
+      </div>
+    </div>
+    <div class="win-foot"><span id="pad-note"></span><button class="menu-button" id="pad-defaults">Default channels and response</button></div>
+  </div>
+</dialog>
+
+<dialog id="settings">
+  <h2>Settings</h2>
+  <h3>Telemetry display</h3>
+  <div class="choices" id="set-hud"></div>
+  <h3>Camera</h3>
+  <div class="choices" id="set-camera"></div>
+  <h3>Recording</h3>
+  <label class="chk"><input type="checkbox" id="chk-record"> Record every flight in the logs folder</label>
+  <form method="dialog"><button class="menu-button">Done</button></form>
+</dialog>
 
 <script type="module" src="/static/js/app.js"></script>
 </body>

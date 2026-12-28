@@ -6,7 +6,7 @@
 
 Airframe (design sheet, 2026-12): 1.243 m span, 0.258 m2, AR 6, taper 0.65 (0.251 / 0.163 m
 root / tip chord), 24 deg quarter-chord sweep, SD7037 airfoil, root incidence +4 deg and
-tip -0.5 deg (4.5 deg geometric washout), 4 deg dihedral, 850 g. Elevons over the outer
+tip -0.5 deg (4.5 deg geometric washout), 6 deg dihedral, 850 g. Elevons over the outer
 wing (25 % chord, root at y = 0.13 m), small tip winglets, a centre pod with a rear pusher.
 
 Methods, per coefficient (recorded in the JSON):
@@ -51,7 +51,7 @@ RAD = onp.pi / 180
 # geometry axes: x aft from the root leading edge, y right, z up)
 B, CR, CT, SWEEP_C4 = 1.243, 0.251, 0.163, 24.0
 INC_ROOT, INC_TIP = 4.0, -0.5  # section incidence to the body x axis [deg]
-DIHEDRAL = 4.0  # [deg]
+DIHEDRAL = 6.0  # [deg], as built and as in the CFD runs
 Y_ELEVON = 0.13  # elevons from here to the tip
 HINGE = 0.75  # elevon hinge at 75 % chord
 VLM_GAP = 0.015  # [m] winglet offset in the VLM model, see winglets()

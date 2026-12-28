@@ -6,6 +6,8 @@ import argparse
 import logging
 import os
 
+from ..sim.worlds import DEFAULT_WORLD, WORLDS
+
 
 def _serve(app, host: str, port: int):
     import uvicorn
@@ -20,13 +22,20 @@ def main(argv=None):
 
     fly = sub.add_parser("fly", help="live simulation + viewer (fly with the RC transmitter)")
     fly.add_argument("--vehicle", default="aerosonde")
-    fly.add_argument("--spawn", default="air")
+    fly.add_argument(
+        "--spawn", help="air, runway, ground, launch or gate (default: gate, else air)"
+    )
+    fly.add_argument("--world", default=DEFAULT_WORLD, choices=list(WORLDS))
     fly.add_argument(
         "--host", default="127.0.0.1", help="use 0.0.0.0 to allow other machines / WSL NAT"
     )
     fly.add_argument("--port", type=int, default=8000)
     fly.add_argument("--log-dir", default="logs")
-    fly.add_argument("--no-record", action="store_true")
+    fly.add_argument(
+        "--no-record",
+        action="store_true",
+        help="no flight logs (finished race runs are still kept)",
+    )
     fly.add_argument("--frame-hz", type=float, default=60.0)
 
     view = sub.add_parser("view", help="serve recorded logs (no live simulation)")
@@ -64,6 +73,7 @@ def main(argv=None):
         frame_hz=args.frame_hz,
         log_dir=args.log_dir,
         record=not args.no_record,
+        world=args.world,
     )
     print(f"compiling {args.vehicle} ...")
     session.select(args.vehicle, args.spawn)

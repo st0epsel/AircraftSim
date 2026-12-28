@@ -16,6 +16,7 @@ Simplified: the IO-320 piston engine (JSBSim models manifold pressure, mixture a
 volumetric efficiency; here a torque/power-limited engine whose idle and friction terms are
 set so that static and cruise RPM come close to JSBSim's), tyre side forces (Coulomb-like
 friction instead of JSBSim's cornering-stiffness model), propeller P-factor (not modelled).
+Changed on purpose: the wheels roll with our grass field's friction (0.10, not 0.02).
 Aero data: JSBSim aircraft library, LGPL-2.1.
 """
 
@@ -27,7 +28,7 @@ from pathlib import Path
 import jax.numpy as jnp
 import numpy as np
 
-from ..fdm.ground import ContactParams
+from ..fdm.ground import MU_ROLL_GRASS, ContactParams
 from ..fdm.models.fixed_wing import FixedWing, FixedWingGains, PistonPropulsion
 from ..fdm.models.jsbsim_aero import JSBSimAero
 from ..sim.crash import CrashLimits
@@ -64,8 +65,9 @@ def contacts_from_spec(gear: list[dict], mass: float, g0: float = 9.80665) -> Co
         damping=f([c["c_N_s_m"] for c in gear]),
         # Wheels roll along their heading and slide sideways at the dynamic friction;
         # structure points (skids, wing tips) scrape at their static friction both ways.
+        # Rolling friction is our grass field's, not the spec's (0.02, tyres on pavement).
         mu_roll=f(
-            [c["mu_rolling"] if b else c["mu_static"] for c, b in zip(gear, bogey, strict=True)]
+            [MU_ROLL_GRASS if b else c["mu_static"] for c, b in zip(gear, bogey, strict=True)]
         ),
         mu_lat=f(
             [c["mu_dynamic"] if b else c["mu_static"] for c, b in zip(gear, bogey, strict=True)]

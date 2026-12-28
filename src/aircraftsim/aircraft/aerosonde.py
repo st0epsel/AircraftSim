@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import jax.numpy as jnp
 
-from ..fdm.ground import concat_contacts, make_contacts
+from ..fdm.ground import MU_ROLL_GRASS, concat_contacts, make_contacts
 from ..fdm.models.fixed_wing import ElectricPropulsion, FixedWing, FixedWingGains, LinearAero
 from ..fdm.rigid_body import inertia_matrix
 from ..sim.crash import CrashLimits
@@ -87,7 +87,7 @@ def build() -> FixedWing:
         static_deflection=0.02,
         zeta=0.7,
         load_share=[0.15, 0.425, 0.425],
-        mu_roll=0.03,
+        mu_roll=MU_ROLL_GRASS,
         mu_lat=0.8,
         mu_brake=[0.0, 0.5, 0.5],
         steer_gain=[25 * DEG, 0.0, 0.0],

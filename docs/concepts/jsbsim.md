@@ -77,7 +77,7 @@ our c172p (differentiable)        vs.        jsbsim_c172p (JSBSimSource, the rea
 | Integration | Euler / AB2 / AB3 at 120 Hz | RK4 at 240 Hz | [integration.md](integration.md) |
 | Stall-hysteresis flag | hard switch | smooth bistable state | differentiability |
 | α̇ | from the body accelerations of the previous frame, `(u ẇ − w u̇)/(u² + w²)` | washout filter state | keeps the RK4 step explicit (α̇ would need the derivative being computed) |
-| Ground friction | FGLGear static/dynamic friction, wheel-slip model | smooth Coulomb | differentiability |
+| Ground friction | FGLGear static/dynamic friction, wheel-slip model | smooth Coulomb; wheels roll with μ 0.10 (grass) instead of 0.02 | differentiability; the aircraft must stop without a brake |
 | Earth | rotating WGS-84 | flat NED | adequate for local flight |
 
 **Tests against JSBSim** ([tests/test_c172p.py](../../tests/test_c172p.py)):

@@ -2,30 +2,60 @@
 
 GET  /                  viewer (index.html)
 WS   /ws/live           hello + StateFrames out, ControlFrames / commands in
-GET  /api/logs          list of logs in the log directory
-GET  /api/logs/{name}   one log as {meta, episodes:[{t, pos, quat}]} (decimated)
+GET  /api/logs          all recordings, with world, aircraft, duration and outcome
+GET  /api/logs/{name}   one of them as {meta, episodes:[{t, pos, quat}]} (decimated)
+GET  /api/trajectories  ghosts and lines available for a world and aircraft
+GET  /api/trajectory    one of them, by id
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
+import re
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
-from .recorder import list_logs, load_log
+from ..sim.worlds import WORLDS
+from .runs import RunStore
 
 STATIC = Path(__file__).parent / "static"
 log = logging.getLogger("aircraftsim.server")
 
 
+def page() -> str:
+    """The viewer page, with all its files under ``/static/v<version>/``. The version changes
+    with every change of a file, so a browser can never mix old scripts from its cache with new
+    ones: that leaves a dead page, because the modules no longer fit together."""
+    files = sorted(p for p in STATIC.rglob("*") if p.is_file())
+    state = [(str(p), p.stat().st_mtime_ns, p.stat().st_size) for p in files]
+    version = hashlib.sha1(repr(state).encode()).hexdigest()[:10]
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    return html.replace("/static/", f"/static/v{version}/")
+
+
+class FreshStaticFiles(StaticFiles):
+    """Static files with an optional version in front of the path (see ``page``). Browsers
+    revalidate them on every load (cheap: ETag, 304)."""
+
+    def get_path(self, scope) -> str:
+        return re.sub(r"^v[0-9a-f]{10}[/\\]", "", super().get_path(scope))
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 def create_app(session=None, log_dir: str | Path = "logs") -> FastAPI:
     log_dir = Path(log_dir)
+    runs = RunStore(log_dir)
     clients: set[WebSocket] = set()
 
     async def broadcast(text: str):
@@ -53,22 +83,33 @@ def create_app(session=None, log_dir: str | Path = "logs") -> FastAPI:
                 session.close()
 
     app = FastAPI(title="AircraftSim viewer", lifespan=lifespan)
-    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    app.mount("/static", FreshStaticFiles(directory=STATIC), name="static")
 
     @app.get("/")
     async def index():
-        return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+        return HTMLResponse(page(), headers={"Cache-Control": "no-cache"})
 
     @app.get("/api/logs")
-    async def logs():
-        return list_logs(log_dir)
+    def logs():  # sync, like all that read files: they run in a worker thread
+        return runs.recordings()
 
-    @app.get("/api/logs/{name}")
-    async def get_log(name: str, max_points: int = 3000):
-        p = (log_dir / name).resolve()
-        if p.parent != log_dir.resolve() or not p.exists():
+    @app.get("/api/logs/{name:path}")
+    def get_log(name: str, max_points: int = 3000):
+        data = runs.recording(name, max_points)
+        if data is None:
             raise HTTPException(404, "log not found")
-        return load_log(p, max_points=max_points)
+        return data
+
+    @app.get("/api/trajectories")
+    def trajectories(world: str, vehicle: str):
+        return runs.trajectories(world, vehicle)
+
+    @app.get("/api/trajectory")
+    def trajectory(id: str, world: str, vehicle: str):
+        data = runs.load(id, world, vehicle)
+        if data is None:
+            raise HTTPException(404, "trajectory not found")
+        return data
 
     @app.get("/api/status")
     async def status():
@@ -78,9 +119,9 @@ def create_app(session=None, log_dir: str | Path = "logs") -> FastAPI:
     async def ws_live(ws: WebSocket):
         await ws.accept()
         if session is None:
-            await ws.send_text(
-                json.dumps({"type": "hello", "vehicles": [], "current": None, "info": None})
-            )
+            worlds = [w.as_dict() for w in WORLDS.values()]
+            hello = {"type": "hello", "vehicles": [], "current": None, "info": None}
+            await ws.send_text(json.dumps({**hello, "worlds": worlds}))
         else:
             await ws.send_text(json.dumps(session.hello()))
         clients.add(ws)
@@ -93,7 +134,7 @@ def create_app(session=None, log_dir: str | Path = "logs") -> FastAPI:
                     msg = json.loads(text)
                 except json.JSONDecodeError:
                     continue
-                if msg.get("type") in ("vehicle", "reset"):
+                if msg.get("type") in ("vehicle", "world", "reset"):
                     # May compile or compute trim (up to seconds): keep the event loop free.
                     await asyncio.to_thread(session.handle, msg)
                 else:

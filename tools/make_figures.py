@@ -340,7 +340,9 @@ def classify_modes(name):
     omega_ext = np.asarray(tr.state.ext)
     groups = {"lon_osc": [], "lon_real": [], "lat_osc": [], "lat_real": []}
     for i, li in enumerate(lam):
-        if not np.isfinite(li) or abs(li) < 3e-3 or abs(li) > 200 or li.imag < -1e-6:
+        # heading / position / altitude modes are at |λ| < 1e-4; a near-neutral spiral (flying
+        # wing, ~1e-3) is kept, but only used when there is no slower-than-roll mode above 3e-3
+        if not np.isfinite(li) or abs(li) < 1e-3 or abs(li) > 200 or li.imag < -1e-6:
             continue
         rb, lon, lat = _shares(vecs[:, i], li, V, omega_ext)
         if rb < 0.5:
@@ -363,8 +365,10 @@ def classify_modes(name):
     lat_real = sorted(groups["lat_real"], key=lambda x: x.real)
     if lat_real:
         out.append(("roll subsidence", lat_real[0]))
-    if len(lat_real) > 1 and abs(lat_real[-1]) < 1.0:
-        out.append(("spiral", lat_real[-1]))
+    slow = [x for x in lat_real[1:] if abs(x) < 1.0]
+    spiral = [x for x in slow if abs(x) >= 3e-3] or slow
+    if spiral:
+        out.append(("spiral", spiral[-1]))
     return out
 
 

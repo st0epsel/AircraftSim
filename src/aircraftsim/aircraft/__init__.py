@@ -1,13 +1,13 @@
 """Sample vehicles. Each entry: builder (-> Vehicle pytree), viewer visual, spawn settings,
-crash limits and fly-through gates (game logic, ``sim/crash.py``, ``sim/gates.py``)."""
+crash limits (game logic, ``sim/crash.py``) and a description for the viewer's start screen."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import cache
 
 from ..sim.crash import CrashLimits
-from ..sim.gates import Gate, gate_ahead
 
 
 @dataclass(frozen=True)
@@ -24,8 +24,7 @@ class AircraftEntry:
     crash: CrashLimits | None = None
     launch_speed: float = 0.0  # m/s, "launch" spawn (hand launch: trimmed at this speed...)
     launch_height: float = 1.8  # m AGL (...and this height)
-    gates: tuple[Gate, ...] = ()  # fly-through gates (display + events only, for now)
-    notes: str = ""
+    description: str = ""
     extra: dict = field(default_factory=dict)
 
 
@@ -42,7 +41,8 @@ def _registry() -> dict[str, AircraftEntry]:
             cruise_speed=25.0,
             spawn_altitude=150.0,
             crash=aerosonde.CRASH,
-            gates=(gate_ahead(300.0, 150.0, 16.0, 10.0),),
+            description="Long-endurance survey drone with a slender wing and a tricycle gear. "
+            "Steady and efficient; lands fast for its size.",
         ),
     }
     try:
@@ -55,21 +55,26 @@ def _registry() -> dict[str, AircraftEntry]:
             physics_hz=480.0,
             spawns=("air", "ground"),
             crash=quad_x250.CRASH,
-            gates=(gate_ahead(25.0, 10.0, 3.0, 2.0),),
         )
         reg["quad_x250"] = AircraftEntry(
-            "quad_x250", "250-class quadrotor (Acro / Angle switch)", build=quad_x250.build, **quad
+            "quad_x250",
+            "250-class quadrotor (Acro / Angle switch)",
+            build=quad_x250.build,
+            description="Small racing-size quad. Switch between Acro and Angle in flight.",
+            **quad,
         )
         reg["quad_x250_acro"] = AircraftEntry(
             "quad_x250_acro",
             "250-class quadrotor, Acro only",
             build=lambda: quad_x250.build(mode_lock=0.0, name="quad_x250_acro"),
+            description="The same quad, rate control only: it keeps the attitude you leave it in.",
             **quad,
         )
         reg["quad_x250_angle"] = AircraftEntry(
             "quad_x250_angle",
             "250-class quadrotor, Angle (self-level) only",
             build=lambda: quad_x250.build(mode_lock=1.0, name="quad_x250_angle"),
+            description="The same quad, self-levelling only: centre the stick and it goes level.",
             **quad,
         )
     except ImportError:  # pragma: no cover - optional during development
@@ -87,9 +92,10 @@ def _registry() -> dict[str, AircraftEntry]:
             spawn_altitude=60.0,
             spawns=("air", "launch", "ground"),
             crash=flying_wing.CRASH,
+            description="Tailless foam wing with elevons and a pusher propeller. Hand-launched, "
+            "lands on its belly.",
             launch_speed=11.0,
             launch_height=1.8,
-            gates=(gate_ahead(150.0, 60.0, 8.0, 5.0),),
         )
     except ImportError:  # pragma: no cover
         pass
@@ -105,7 +111,8 @@ def _registry() -> dict[str, AircraftEntry]:
             cruise_speed=50.0,
             spawn_altitude=300.0,
             crash=c172p.CRASH,
-            gates=(gate_ahead(600.0, 300.0, 40.0, 25.0),),
+            description="Four-seat light aircraft in full size. Heavy and stable, needs a long "
+            "take-off run.",
         )
     except ImportError:  # pragma: no cover
         pass
@@ -127,3 +134,30 @@ def _registry() -> dict[str, AircraftEntry]:
 
 
 REGISTRY = _registry()
+
+
+@cache
+def stats(name: str) -> dict:
+    """Basic characteristics from the built model, in SI units (None where not applicable)."""
+    e = REGISTRY[name]
+    v = e.build()
+    out = {"mass": float(v.mass)}
+    if e.kind == "multirotor":
+        d = float(e.visual["rotor_diameter"])
+        out |= {
+            "diagonal": 2 * float(e.visual["arm"]),
+            "rotor_diameter": d,
+            "rotors": v.n_act,
+            "thrust_to_weight": v.n_act * float(v.rotor_thrust_max()) / (out["mass"] * 9.80665),
+        }
+    else:
+        area, span = float(v.aero.S), float(v.aero.b)
+        out |= {
+            "span": span,
+            "length": float(e.visual["length"]),
+            "wing_area": area,
+            "wing_loading": out["mass"] / area,
+            "aspect_ratio": span**2 / area,
+            "cruise_speed": e.cruise_speed,
+        }
+    return out

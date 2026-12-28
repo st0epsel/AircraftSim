@@ -1,4 +1,4 @@
-"""Flying wing, 1.24 m span, 850 g, SD7037, 24 deg sweep, 4 deg dihedral, elevons only,
+"""Flying wing, 1.24 m span, 850 g, SD7037, 24 deg sweep, 6 deg dihedral, elevons only,
 rear-mounted pusher motor (the user's design sheet and CFD study, 2026-12).
 
 * Aerodynamics: linear derivatives (``LinearAero``, Beard & McLain build-up with the
@@ -18,7 +18,7 @@ rear-mounted pusher motor (the user's design sheet and CFD study, 2026-12).
   C_Q(J) curves are the Aerosonde model's (Beard & McLain) scaled to the 7 inch diameter.
   Static thrust ~0.9 x weight.
 * Contacts: belly skids (pod and wing underside) as "gear", wing tips, winglet tops, nose
-  and canopy as structure; the dihedral lifts the tips 4.3 cm. Prop strikes are not modelled.
+  and canopy as structure; the dihedral lifts the tips 6.5 cm. Prop strikes are not modelled.
 """
 
 from __future__ import annotations
@@ -238,9 +238,12 @@ def build(spec: dict | None = None) -> FixedWing:
 def _visual() -> dict:
     spec = load_spec()
     g = spec["geometry"]
+    tip_te = 0.5 * g["span"] * np.tan(g["sweep_le_deg"] * DEG) + g["tip_chord"]
+    x_pod = [x for x, _ in g["pod"]]
     return {
         "type": "flying_wing",
         "span": g["span"],
+        "length": float(max(tip_te, PROP_X, *x_pod) - min(0.0, *x_pod)),
         "root_chord": g["root_chord"],
         "tip_chord": g["tip_chord"],
         "sweep_le_deg": g["sweep_le_deg"],
@@ -276,5 +279,5 @@ CRASH = CrashLimits(
     gear=(True,) * 4 + (False,) * 6,
     vn_gear=2.0,
     vn_structure=1.5,
-    load_factor=14.0,  # backstop: ~1.5x the peak load of a drop at vn_gear (9.0 g, belly level)
+    load_factor=12.0,  # backstop: ~1.5x the peak load of a drop at vn_gear (8.0 g, belly level)
 )
