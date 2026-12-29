@@ -1,0 +1,74 @@
+{
+ "entries": [
+  {
+   "name": "TowerPro SG90 (4.8 V)",
+   "mass": 0.009,
+   "size": [
+    0.023,
+    0.012199999999999999,
+    0.029
+   ],
+   "data": {
+    "speed": 600.0,
+    "lag": 0.03
+   },
+   "source": "TowerPro data sheet"
+  },
+  {
+   "name": "Emax ES08MA II (6 V)",
+   "mass": 0.012,
+   "size": [
+    0.023,
+    0.0115,
+    0.024
+   ],
+   "data": {
+    "speed": 600.0,
+    "lag": 0.03
+   },
+   "source": "Emax data sheet"
+  },
+  {
+   "name": "Hitec HS-65MG (6 V)",
+   "mass": 0.0119,
+   "size": [
+    0.023600000000000003,
+    0.0116,
+    0.024
+   ],
+   "data": {
+    "speed": 545.5,
+    "lag": 0.03
+   },
+   "source": "Hitec data sheet"
+  },
+  {
+   "name": "Micro servo 5 g, typical",
+   "mass": 0.005,
+   "size": [
+    0.02,
+    0.008,
+    0.02
+   ],
+   "data": {
+    "speed": 500.0,
+    "lag": 0.03
+   },
+   "source": "typical value"
+  },
+  {
+   "name": "Standard servo 40 g, typical",
+   "mass": 0.04,
+   "size": [
+    0.04,
+    0.02,
+    0.038
+   ],
+   "data": {
+    "speed": 400.0,
+    "lag": 0.03
+   },
+   "source": "typical value"
+  }
+ ]
+}

@@ -1,0 +1,159 @@
+{
+ "source": "Typical densities from data sheets; foams and woods vary by a third. Walls and filling are usual settings to start from.",
+ "entries": [
+  {
+   "name": "EPP foam",
+   "group": "Foam",
+   "density": 30,
+   "wall": 0,
+   "fill": 1
+  },
+  {
+   "name": "EPO foam",
+   "group": "Foam",
+   "density": 28,
+   "wall": 0,
+   "fill": 1
+  },
+  {
+   "name": "EPS foam (Styropor)",
+   "group": "Foam",
+   "density": 20,
+   "wall": 0,
+   "fill": 1
+  },
+  {
+   "name": "XPS foam, Depron",
+   "group": "Foam",
+   "density": 35,
+   "wall": 0,
+   "fill": 1
+  },
+  {
+   "name": "Balsa",
+   "group": "Wood",
+   "density": 150,
+   "wall": 0,
+   "fill": 1
+  },
+  {
+   "name": "Spruce, pine",
+   "group": "Wood",
+   "density": 450,
+   "wall": 0,
+   "fill": 1
+  },
+  {
+   "name": "Birch plywood",
+   "group": "Wood",
+   "density": 680,
+   "wall": 0,
+   "fill": 1
+  },
+  {
+   "name": "PLA",
+   "group": "3D print",
+   "density": 1240,
+   "wall": 0.0008,
+   "fill": 0.15
+  },
+  {
+   "name": "PLA, foamed (LW-PLA)",
+   "group": "3D print",
+   "density": 500,
+   "wall": 0.0005,
+   "fill": 0.05
+  },
+  {
+   "name": "PETG",
+   "group": "3D print",
+   "density": 1270,
+   "wall": 0.0008,
+   "fill": 0.15
+  },
+  {
+   "name": "ABS",
+   "group": "3D print",
+   "density": 1040,
+   "wall": 0.0008,
+   "fill": 0.15
+  },
+  {
+   "name": "ASA",
+   "group": "3D print",
+   "density": 1070,
+   "wall": 0.0008,
+   "fill": 0.15
+  },
+  {
+   "name": "Nylon (PA12)",
+   "group": "3D print",
+   "density": 1010,
+   "wall": 0.0008,
+   "fill": 0.2
+  },
+  {
+   "name": "TPU, flexible",
+   "group": "3D print",
+   "density": 1210,
+   "wall": 0.0012,
+   "fill": 0.2
+  },
+  {
+   "name": "Polycarbonate",
+   "group": "3D print",
+   "density": 1200,
+   "wall": 0.0008,
+   "fill": 0.15
+  },
+  {
+   "name": "Carbon fibre laminate",
+   "group": "Composite",
+   "density": 1550,
+   "wall": 0.001,
+   "fill": 0
+  },
+  {
+   "name": "Glass fibre laminate",
+   "group": "Composite",
+   "density": 1850,
+   "wall": 0.001,
+   "fill": 0
+  },
+  {
+   "name": "Carbon fibre, solid",
+   "group": "Composite",
+   "density": 1550,
+   "wall": 0,
+   "fill": 1
+  },
+  {
+   "name": "Aluminium",
+   "group": "Metal",
+   "density": 2700,
+   "wall": 0,
+   "fill": 1
+  },
+  {
+   "name": "Titanium",
+   "group": "Metal",
+   "density": 4430,
+   "wall": 0,
+   "fill": 1
+  },
+  {
+   "name": "Steel",
+   "group": "Metal",
+   "density": 7850,
+   "wall": 0,
+   "fill": 1
+  },
+  {
+   "name": "Own material",
+   "group": "Other",
+   "density": 1000,
+   "wall": 0,
+   "fill": 1
+  }
+ ]
+}

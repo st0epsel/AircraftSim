@@ -16,6 +16,44 @@ def _serve(app, host: str, port: int):
     uvicorn.run(app, host=host, port=port, log_level="warning")
 
 
+def _tunnel(args) -> int:
+    """The same sweep as in the editor, for example on a bigger machine."""
+    import time
+
+    from ..hangar.tunnel import sweep
+
+    try:
+        p = sweep.preview(args.name, args.full, args.mesh)
+    except KeyError:
+        print(f"no aircraft “{args.name}” in the hangar")
+        return 1
+    except ValueError as e:
+        print(e)
+        return 1
+    last = {"text": "", "at": 0.0}
+
+    def say(error=None, text="", progress=0.0, **_):
+        if error:
+            print(f"\n{error}")
+        point = text.split(":")[0]
+        if text and (point != last["text"] or time.monotonic() - last["at"] > 15):
+            print(f"{progress:4.0%}  {text}", flush=True)
+            last.update(text=point, at=time.monotonic())
+
+    if args.mesh_only:
+        return sweep.work(args, say)
+    if args.alpha is not None:
+        print("One test. The editor shows it under “Aerodynamics”.", flush=True)
+        return sweep.work(args, say)
+    left = p["runs"] - p["done"]
+    time_left = f", roughly {sweep.clock(p['minutes'])} on two cores" if left else ""
+    print(f"{p['runs']} points, {p['done']} already done{time_left}. Ctrl+C stops, and the next")
+    print("start continues there. Results: hangar/<name>/aero_tunnel.json", flush=True)
+    if args.plan:
+        return 0
+    return sweep.work(args, say)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="aircraftsim")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -43,20 +81,36 @@ def main(argv=None):
     view.add_argument("--host", default="127.0.0.1")
     view.add_argument("--port", type=int, default=8000)
 
-    sub.add_parser("list", help="list available vehicles")
+    listing = sub.add_parser("list", help="list available vehicles")
+
+    tunnel = sub.add_parser("tunnel", help="virtual wind tunnel for an aircraft of your own")
+    from ..hangar.tunnel import options
+
+    options(tunnel)
+    tunnel.add_argument("--plan", action="store_true", help="only show how much there is to do")
+
+    for q in (fly, view, listing, tunnel):
+        q.add_argument("--hangar", help="folder of your own aircraft (default: hangar)")
 
     args = p.parse_args(argv)
+    if args.hangar:
+        from ..hangar.spec import set_root
+
+        set_root(args.hangar)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
     if args.cmd == "list":
-        from ..aircraft import REGISTRY
+        from ..aircraft import entries
 
-        for e in REGISTRY.values():
+        for e in entries():
             print(f"{e.name:14s} {e.kind:11s} {e.title}  spawns={','.join(e.spawns)}")
         print(
             f"{'jsbsim_c172p':14s} {'fixed_wing':11s} JSBSim reference c172p (non-differentiable)"
         )
         return
+
+    if args.cmd == "tunnel":
+        raise SystemExit(_tunnel(args))
 
     from ..viz.server import create_app
 

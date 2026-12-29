@@ -42,6 +42,7 @@ function slider(label, [min, max, step], get, set, show) {
 export class ControlsWindow {
   constructor(input) {
     this.input = input;
+    this.title = () => input.aircraft; // of the aircraft in use
     this.keys = input.keys;
     this.dialog = $("controls");
     this.page = null;
@@ -118,6 +119,7 @@ export class ControlsWindow {
     this.caps[id].textContent = "…";
     this.caps[id].classList.add("waiting");
     this._note(`Press the new key for “${ACTIONS[id][1]}”. Click anywhere else to cancel.`);
+    this.silence = setTimeout(() => this._note(`No key arrived. A browser add-on may be using it: try the page in a private window, where add-ons are off.`, true), 5000);
     this.input.capture = (code) => {
       this._endCapture();
       const before = this.keys.assign(id, code);
@@ -126,6 +128,7 @@ export class ControlsWindow {
     };
   }
   _endCapture() {
+    clearTimeout(this.silence);
     if (!this.waiting) return;
     this.caps[this.waiting].classList.remove("waiting");
     this.waiting = this.input.capture = null;
@@ -162,7 +165,7 @@ export class ControlsWindow {
   _table() {
     const { input } = this, pad = input.pad, axes = pad ? pad.axes.length : 8, n = Math.max(input.raw.length, axes);
     this.shape = `${pad ? pad.id : ""}/${axes}/${n}`;
-    const channel = (i) => (i < axes ? `Channel ${i + 1}` : `Button ${i - axes + 1}`);
+    const channel = (i) => input.channelName(i);
     const titles = { sticks: "Sticks", switches: "Switches", shortcuts: "Shortcuts" };
     const parts = [];
     let last = null;
@@ -288,13 +291,15 @@ export class ControlsWindow {
     drawStick($("pad-left"), yaw, 2 * thr - 1, !pad);
     drawStick($("pad-right"), roll, -pitch, !pad);
     for (const [f, { fill, bar }] of Object.entries(this.rows)) {
-      const v = input.fn(f), stick = FUNCTIONS[f][0] === "sticks", centred = stick && f !== "throttle";
+      const v = input.fn(f, input.profile.map[f]), stick = FUNCTIONS[f][0] === "sticks", centred = stick && f !== "throttle";
       const shown = v === null ? 0 : centred ? v : stick ? v : (v + 1) / 2;
       bar.classList.toggle("centred", centred);
       fill.style.left = centred ? `${50 + Math.min(0, shown) * 50}%` : "0";
       fill.style.width = `${Math.abs(shown) * (centred ? 50 : 100)}%`;
-      fill.classList.toggle("on", !stick && !!input.isOn(f));
+      fill.classList.toggle("on", !stick && !!input.isOn(f, input.profile.map[f]));
     }
+    const own = Object.keys(input.profile.own[input.aircraft] || {}).map((f) => FUNCTIONS[f][1]);
+    $("pad-own").textContent = own.length ? `“${this.title()}” has its own channels for: ${own.join(", ")}. You find them under Aircraft ▸ Controls.` : "";
     this._raw();
   }
 }

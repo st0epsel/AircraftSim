@@ -1,0 +1,550 @@
+"""Server routes of the aircraft editor. Reading works everywhere; changing needs a live session
+(``aircraftsim fly``) and the header ``X-AircraftSim``, which pages of other sites can't send.
+
+GET    /api/hangar                         own aircraft, finished or not
+POST   /api/hangar                         new one {title, kind}
+GET    /api/hangar/{name}                  everything the editor shows
+PUT    /api/hangar/{name}                  save the spec
+DELETE /api/hangar/{name}
+POST   /api/hangar/{name}/duplicate        {title}
+PUT    /api/hangar/{name}/files/{file}     one STL file as raw body
+POST   /api/hangar/{name}/suggest          unit and directions for {files}
+POST   /api/hangar/{name}/import           build the mesh from {files, unit, forward, up}
+GET    /api/hangar/{name}/mesh             triangles for drawing
+POST   /api/hangar/{name}/surface          suggest a control surface {body} or {wing, side}
+GET/POST/DELETE /api/hangar/{name}/job     progress of, start, stop a computation
+GET    /api/hangar/{name}/tunnel           points of a wind-tunnel sweep {mesh, full}: plan, results
+GET    /api/hangar/{name}/flow/{point}     picture of the flow at one point
+GET    /api/parts                          catalogue
+GET    /api/parts/uiuc                     names of all propellers in the UIUC database
+POST   /api/parts/uiuc/{name}              download one of them
+POST   /api/parts/propeller                own propeller {name, diameter, pitch, text | points}
+GET    /api/controllers                    all designs, and the quads with the one each uses
+POST   /api/controllers                    new one {title, from}: a copy of another design
+GET/PUT/DELETE /api/controllers/{name}     one design; saving also reaches a quad in flight
+POST   /api/controllers/choose             {aircraft, controller}
+POST   /api/controllers/analyse            step responses and margins of {design} on {aircraft}
+POST   /api/controllers/suggest            values for {design} on {aircraft}, {quickness} 0..1
+"""
+
+from __future__ import annotations
+
+import functools
+import json
+import logging
+import re
+import struct
+from functools import lru_cache
+from pathlib import Path
+from typing import Annotated
+
+import numpy as np
+from fastapi import APIRouter, Body, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import Response
+from pydantic import ValidationError
+
+from ..aircraft import REGISTRY, lookup
+from ..hangar import build, controllers, importer, jobs, parts, tuning
+from ..hangar import spec as store
+from ..hangar.mass import body_properties
+from ..hangar.stl import render_buffers
+from ..hangar.tunnel import openfoam, sweep
+
+log = logging.getLogger("aircraftsim.hangar")
+Json = Annotated[dict, Body()]
+RESERVED = {*REGISTRY, "jsbsim_c172p", "parts", "controllers"}
+
+
+def readable(e: Exception) -> str:
+    if isinstance(e, ValidationError):
+        first = e.errors()[0]
+        where = " ".join(str(x) for x in first["loc"] if not isinstance(x, int))
+        return f"{where}: {first['msg'].removeprefix('Value error, ')}".strip(": ")
+    return str(e)
+
+
+def guarded(fn):
+    """Errors the user can do something about become a readable answer."""
+
+    @functools.wraps(fn)
+    def inner(*args, **kw):
+        try:
+            return fn(*args, **kw)
+        except KeyError as e:
+            raise HTTPException(404, f"not found: {e.args[0] if e.args else ''}") from e
+        except ValueError as e:  # with ValidationError, BuildError, EstimateError
+            raise HTTPException(422, readable(e)) from e
+        except OSError as e:
+            log.warning("%s: %s", fn.__name__, e)
+            raise HTTPException(503, f"{type(e).__name__}: {e}") from e
+
+    return inner
+
+
+# --------------------------------------------------------------------------------- content
+@lru_cache(maxsize=16)
+def _bodies(name: str, version: str) -> list[dict]:
+    mesh, out = store.load_mesh(name), []
+    for i in range(len(mesh)):
+        v, f = mesh.body(i)
+        p = body_properties(v, f)
+        out.append({
+            "volume": p["volume"], "area": p["area"], "closed": bool(p["closed"]),
+            "center": p["center"].tolist(), "min": v.min(0).tolist(), "max": v.max(0).tolist(),
+            "triangles": len(f),
+        })  # fmt: skip
+    return out
+
+
+@lru_cache(maxsize=4)
+def _mesh_file(name: str, version: str) -> bytes:
+    """Length of the JSON header (uint32), header, then position + normal per corner."""
+    mesh = store.load_mesh(name)
+    info = json.dumps({"start": [int(x) for x in mesh.start], "names": mesh.names}).encode()
+    info += b" " * (-len(info) % 4)
+    return struct.pack("<I", len(info)) + info + render_buffers(mesh)
+
+
+def _curves(name: str, cg) -> dict:
+    out = {}
+    for source in ("estimate", "tunnel"):
+        aero = store.load_aero(name, source)
+        if aero and "static" in aero and cg is not None:
+            lon = build.longitudinal(aero, np.asarray(cg))
+            out[source] = {
+                k: v.tolist() if isinstance(v, np.ndarray) else v for k, v in lon.items()
+            }
+            out[source] |= {"S": aero["reference"]["S"], "b": aero["reference"]["b"],
+                            "c": aero["reference"]["c"]}  # fmt: skip
+            if "points" in aero:  # the computed points, their moments about the CG as well
+                p = aero["points"]
+                k = np.array([x["k"] for x in p])[:, None]
+                bare = {"reference": aero["reference"], "beta_deg": [0.0], "static": k,
+                        "alpha_deg": [x["alpha"] for x in p]}  # fmt: skip
+                at = build.longitudinal(bare, np.asarray(cg))
+                out[source]["points"] = {n: at[n].tolist() for n in ("alpha", "CL", "CD", "Cm")}
+                out[source]["points"]["settled"] = [x["settled"] for x in p]
+                out[source]["factors"] = aero["factors"]
+    return out
+
+
+def _stick_moves(spec, cg) -> dict:
+    """Deflection [deg] of each surface at full stick: right, back, yaw right, flaps."""
+    k = spec.control
+    full = np.diag([k.roll, -k.pitch, -k.yaw, k.flap])
+    d = build.mixer(spec, np.asarray(cg)) @ full
+    return {
+        s.id: [float(np.clip(v, -s.up, s.down)) for v in row]
+        for s, row in zip(spec.surfaces, d, strict=True)
+    }
+
+
+def state(name: str, spec=None) -> dict:
+    """Everything that follows from a spec."""
+    spec = spec or store.load(name)
+    mesh = store.load_mesh(name)
+    version = build.mesh_version(name) if mesh is not None else ""
+    report = build.report(spec, mesh)
+    cg = report.get("cg")
+    source = store.folder(name) / "source"
+    drag = None
+    if spec.kind == "multirotor" and mesh is not None and len(spec.of("motor")) == 4:
+        measured = store.load_aero(name, "tunnel") or {}
+        drag = {"estimate": build.drag_areas(spec, mesh, None).tolist(),
+                "tunnel": measured.get("drag_area")}  # fmt: skip
+    return {
+        "name": name,
+        "drag": drag,
+        "spec": spec.model_dump(),
+        "mesh": version,
+        "bodies": _bodies(name, version) if version else [],
+        "report": report,
+        "curves": _curves(name, cg),
+        # (Before the bodies have weights, the centre of gravity says nothing about directions.)
+        "moves": _stick_moves(spec, cg if cg and any(b.mass for b in spec.bodies) else (0, 0, 0)),
+        "hosts": {s.id: build.host(spec, mesh, s) for s in spec.surfaces if s.body is None}
+        if mesh is not None
+        else {},
+        "motors": build.motor_moves(spec),
+        "tips": importer.tips(mesh).round(5).tolist() if mesh is not None else [],
+        "files": sorted(p.name for p in source.glob("*") if p.suffix.lower() == ".stl"),
+    }
+
+
+@lru_cache(maxsize=64)
+def _summary(name: str, version: tuple) -> dict:
+    try:
+        spec, mesh = store.load(name), store.load_mesh(name)
+    except (ValueError, OSError) as e:
+        why = [f"aircraft.json can't be read: {readable(e)}"]
+        return {"name": name, "title": name, "kind": "fixed_wing", "ready": False,
+                "damaged": True, "visual": None, "problems": why}  # fmt: skip
+    report = build.report(spec, mesh)
+    visual = None
+    try:
+        if mesh is not None or spec.kind == "multirotor":
+            visual = build.visual(spec, mesh, np.array(report.get("cg", (0.0, 0.0, 0.0))))
+    except ValueError:
+        pass
+    return {"name": name, "title": spec.title, "kind": spec.kind, "ready": report["ready"],
+            "visual": visual, "problems": report["problems"], "damaged": False,
+            "description": spec.description}  # fmt: skip
+
+
+@lru_cache(maxsize=8)
+def _vehicle(entry):
+    return entry.build()
+
+
+# ---------------------------------------------------------------------------------- routes
+def create_router(session=None) -> APIRouter:
+    api = APIRouter(prefix="/api")
+    running = jobs.Jobs()
+    api.jobs = running
+
+    def may_write(request: Request):
+        if session is None:
+            raise HTTPException(403, "view only: start 'aircraftsim fly' to change aircraft")
+        if request.headers.get("x-aircraftsim") is None:
+            raise HTTPException(403, "missing header X-AircraftSim")
+
+    def idle(name: str):
+        if running.busy(name):
+            raise ValueError("a computation is running for this aircraft: stop it first")
+
+    @api.get("/hangar")
+    @guarded
+    def all_aircraft():
+        return {
+            "editable": session is not None,
+            "aircraft": [_summary(n, store.version(n)) for n in store.names()],
+        }
+
+    @api.post("/hangar")
+    @guarded
+    def new(request: Request, data: Json):
+        may_write(request)
+        title = str(data.get("title", "")).strip() or "New aircraft"
+        name = store.free_name(title, RESERVED)
+        if data.get("kind") == "multirotor":
+            spec = importer.sample_quad(name, title)
+        else:
+            spec = store.Spec(name=name, title=title)
+        store.save(spec)
+        return state(name)
+
+    @api.get("/hangar/{name}")
+    @guarded
+    def read(name: str):
+        return state(name) | {"job": running.state(name), "editable": session is not None}
+
+    @api.put("/hangar/{name}")
+    @guarded
+    def write(name: str, request: Request, data: Json):
+        may_write(request)
+        old = store.load(name)
+        spec = store.Spec.model_validate({**data, "name": name, "source": old.source.model_dump()})
+        if len(spec.bodies) != len(old.bodies):
+            raise ValueError("the model was imported again meanwhile: please reload the page")
+        if any(b.computed for b in spec.bodies):
+            spec = build.weighed(spec, store.load_mesh(name))
+        if spec != old:
+            store.save(spec)
+        return state(name, spec)
+
+    @api.delete("/hangar/{name}")
+    @guarded
+    def remove(name: str, request: Request):
+        may_write(request)
+        running.stop(name)
+        store.delete(name)
+        return {"deleted": name}
+
+    @api.post("/hangar/{name}/duplicate")
+    @guarded
+    def duplicate(name: str, request: Request, data: Json):
+        may_write(request)
+        title = str(data.get("title", "")).strip() or f"{store.load(name).title} (copy)"
+        return {"name": store.duplicate(name, title[:80], RESERVED).name}
+
+    # ------------------------------------------------------------------------------ model
+    @api.put("/hangar/{name}/files/{file}")
+    async def upload(name: str, file: str, request: Request):
+        may_write(request)
+        data = bytearray()
+        async for chunk in request.stream():
+            data += chunk
+            if len(data) > importer.MAX_FILE:
+                raise HTTPException(413, f"{file}: the file is too large")
+        guarded(store.load)(name)
+        return await run_in_threadpool(guarded(importer.store_file), name, file, bytes(data))
+
+    @api.post("/hangar/{name}/suggest")
+    @guarded
+    def suggest(name: str, data: Json):
+        return importer.suggest(name, [str(f) for f in data.get("files", [])])
+
+    @api.post("/hangar/{name}/import")
+    @guarded
+    def import_model(name: str, request: Request, data: Json):
+        may_write(request)
+        idle(name)
+        return state(name, importer.import_model(name, store.Import.model_validate(data)))
+
+    @api.get("/hangar/{name}/mesh")
+    @guarded
+    def mesh(name: str):
+        if not (store.folder(name) / "mesh.npz").is_file():
+            raise KeyError(name)
+        data = _mesh_file(name, build.mesh_version(name))
+        return Response(data, media_type="application/octet-stream",
+                        headers={"Cache-Control": "no-cache"})  # fmt: skip
+
+    @api.post("/hangar/{name}/surface")
+    @guarded
+    def surface(name: str, data: Json):
+        spec, mesh = store.load(name), store.load_mesh(name)
+        if mesh is None:
+            raise ValueError("import a model first")
+        body, wing = data.get("body"), data.get("wing")
+        for i in (body, wing):
+            if i is not None and not (isinstance(i, int) and 0 <= i < len(mesh)):
+                raise ValueError("this body doesn't exist")
+        if body is not None:
+            return importer.suggest_surface(spec, mesh, body).model_dump()
+        if wing is None:
+            raise ValueError("choose a body or a wing")
+        side = -1 if data.get("side", 1) < 0 else 1
+        return importer.draw_surface(spec, mesh, wing, side).model_dump()
+
+    # -------------------------------------------------------------------------------- jobs
+    @api.get("/hangar/{name}/tunnel")
+    @guarded
+    def tunnel(name: str, mesh: str = "medium", full: bool = False):
+        if mesh not in (*openfoam.MESHES, "own"):
+            raise ValueError("unknown mesh size")
+        out = sweep.preview(name, full, mesh)
+        return out | {
+            "installed": openfoam.find() is not None,
+            "cores": openfoam.cores(),
+            "memory": _free_memory(),
+        }
+
+    @api.get("/hangar/{name}/flow/{point}")
+    @guarded
+    def flow(name: str, point: str):
+        """What the flow looks like (``tunnel/picture.py``); point "live": the one computed now."""
+        path = store.folder(name) / f"cfd/flow/{point}.bin"
+        if not re.fullmatch(r"[a-z0-9_]{1,120}", point) or not path.is_file():
+            raise KeyError(point)
+        headers = {"Content-Encoding": "gzip", "Cache-Control": "no-cache"}
+        return Response(path.read_bytes(), media_type="application/octet-stream", headers=headers)
+
+    @api.get("/hangar/{name}/sketch")
+    @guarded
+    def sketch(name: str, mesh: str = "medium"):
+        """What these mesh settings refine, before there is a mesh."""
+        headers = {"Content-Encoding": "gzip", "Cache-Control": "no-cache"}
+        data = sweep.sketch(name, mesh)
+        return Response(data, media_type="application/octet-stream", headers=headers)
+
+    @api.get("/hangar/{name}/plane/{picture}/{axis}")
+    @guarded
+    def plane(name: str, picture: str, axis: str, at: float):
+        """The mesh in a picture, cut somewhere else [m, editor axes]."""
+        if not re.fullmatch(r"grid_[a-z0-9_]{1,120}", picture):
+            raise KeyError(picture)
+        data = sweep.plane(name, picture, axis, at)
+        headers = {"Content-Encoding": "gzip", "Cache-Control": "no-cache"}
+        return Response(data, media_type="application/octet-stream", headers=headers)
+
+    @api.get("/hangar/{name}/case")
+    @guarded
+    def case(name: str):
+        """The solver's own input files and logs, for looking inside."""
+        root = store.folder(name) / "cfd"
+        return {"folder": str(root.resolve()), "files": [
+            {"name": p.relative_to(root).as_posix(), "size": p.stat().st_size}
+            for p in _case_files(root)]}  # fmt: skip
+
+    @api.get("/hangar/{name}/case/{file:path}")
+    @guarded
+    def case_file(name: str, file: str):
+        root = store.folder(name) / "cfd"
+        found = {p.relative_to(root).as_posix(): p for p in _case_files(root)}
+        if file not in found:
+            raise KeyError(file)
+        with open(found[file], "rb") as f:  # of long logs the end
+            size = f.seek(0, 2)
+            f.seek(max(0, size - 150_000))
+            text = f.read().decode(errors="replace")
+        return {"name": file, "size": size, "text": text, "cut": size > 150_000}
+
+    @api.get("/hangar/{name}/job")
+    @guarded
+    def job(name: str):
+        return running.state(name)
+
+    @api.post("/hangar/{name}/job")
+    @guarded
+    def start(name: str, request: Request, data: Json):
+        may_write(request)
+        return running.start(name, str(data.get("kind", "estimate")), _job_args(data))
+
+    @api.delete("/hangar/{name}/job")
+    @guarded
+    def stop(name: str, request: Request):
+        may_write(request)
+        running.stop(name)
+        return running.state(name)
+
+    # ------------------------------------------------------------------------------- parts
+    @api.get("/parts")
+    @guarded
+    def catalogue():
+        return parts.catalogue()
+
+    @api.get("/parts/uiuc")
+    @guarded
+    def uiuc():
+        try:
+            index = parts.uiuc_index()
+        except OSError as e:
+            raise HTTPException(503, f"no connection to the propeller database ({e})") from e
+        return {k: v["title"] for k, v in index.items()}
+
+    @api.post("/parts/uiuc/{prop}")
+    @guarded
+    def download(prop: str, request: Request):
+        may_write(request)
+        return parts.uiuc_propeller(prop)
+
+    @api.post("/parts/propeller")
+    @guarded
+    def own(request: Request, data: Json):
+        may_write(request)
+        points = data.get("points") or []
+        if text := data.get("text"):
+            points = parts.parse_uiuc(str(text))[0]
+        return parts.own_propeller(
+            str(data.get("name", "")), float(data.get("diameter", 0)),
+            float(data.get("pitch", 0)), points,
+        )  # fmt: skip
+
+    # ------------------------------------------------------------------ quad controllers
+    def apply():
+        if session is not None:
+            session.refresh_controllers()
+
+    @api.get("/controllers")
+    @guarded
+    def designs():
+        built_in, out = controllers.templates(), []
+        titles = controllers.quads()
+        users = {q: controllers.chosen(q) for q in titles}
+        for name in [*built_in, *controllers.names()]:
+            try:
+                d = controllers.load(name)
+            except (ValueError, OSError) as e:
+                out.append({"name": name, "title": name, "damaged": readable(e), "used_by": []})
+                continue
+            used = [titles[q] for q, c in users.items() if c == name]
+            out.append(d.model_dump() | {"built_in": name in built_in, "used_by": used})
+        quads = [{"name": q, "title": titles[q], "controller": c} for q, c in users.items()]
+        return {"editable": session is not None, "controllers": out, "quads": quads}
+
+    @api.post("/controllers")
+    @guarded
+    def new_design(request: Request, data: Json):
+        may_write(request)
+        title = str(data.get("title", "")).strip() or "My controller"
+        return controllers.create(title, str(data.get("from") or controllers.DEFAULT)).model_dump()
+
+    @api.post("/controllers/choose")
+    @guarded
+    def choose(request: Request, data: Json):
+        may_write(request)
+        controllers.choose(str(data.get("aircraft", "")), str(data.get("controller", "")))
+        apply()
+        return designs()
+
+    def _on_quad(data: dict):
+        entry = lookup(str(data.get("aircraft", "")))
+        if entry.kind != "multirotor":
+            raise ValueError("the controller designer is for quads")
+        return controllers.Design.model_validate(data.get("design")), _vehicle(entry)
+
+    @api.post("/controllers/analyse")
+    @guarded
+    def analyse(data: Json):
+        return tuning.analyse(*_on_quad(data))
+
+    @api.post("/controllers/suggest")
+    @guarded
+    def suggest_values(data: Json):
+        return tuning.suggest(*_on_quad(data), float(data.get("quickness", 0.5))).model_dump()
+
+    @api.get("/controllers/{name}")
+    @guarded
+    def design(name: str):
+        return controllers.load(name).model_dump()
+
+    @api.put("/controllers/{name}")
+    @guarded
+    def save_design(name: str, request: Request, data: Json):
+        may_write(request)
+        controllers.load(name)  # must exist: deleted ones don't come back
+        d = controllers.Design.model_validate({**data, "name": name})
+        controllers.save(d)
+        apply()
+        return d.model_dump()
+
+    @api.delete("/controllers/{name}")
+    @guarded
+    def delete_design(name: str, request: Request):
+        may_write(request)
+        controllers.delete(name)
+        return {"deleted": name}
+
+    return api
+
+
+def _free_memory() -> float | None:
+    """[GB]"""
+    try:
+        m = re.search(r"MemAvailable:\s+(\d+)", Path("/proc/meminfo").read_text())
+        return round(int(m[1]) / 1e6, 1) if m else None
+    except OSError:
+        return None
+
+
+def _case_files(root: Path) -> list[Path]:
+    """What can be read as text: settings, start values and logs of each shape."""
+    names = ("system/*", "constant/physicalProperties", "constant/momentumTransport",
+             "constant/flow", "0/*", "log.*")  # fmt: skip
+    found = [p for n in names for p in root.glob(f"*/{n}") if p.is_file() and not p.is_symlink()]
+    return sorted(p for p in found if p.relative_to(root).parts[0] != "flow")
+
+
+def _job_args(data: dict) -> list[str]:
+    """Only known options reach the command line of the worker."""
+    out = []
+    if data.get("full"):
+        out.append("--full")
+    if data.get("mesh") in ("coarse", "medium", "fine", "own"):
+        out += ["--mesh", data["mesh"]]
+    if data.get("only_mesh"):
+        out.append("--mesh-only")
+    if isinstance(test := data.get("test"), dict):
+        out += [
+            f"--alpha={float(test.get('alpha', 0)):g}",
+            f"--beta={float(test.get('beta', 0)):g}",
+        ]
+        turn = {str(i): float(d) for i, d in dict(test.get("deflect") or {}).items()}
+        if any(not re.fullmatch(r"[a-z0-9_]+", i) for i in turn):
+            raise ValueError("unknown control surface")
+        out += ["--deflect", *(f"{i}={d:g}" for i, d in turn.items())]
+    if isinstance(data.get("cores"), int) and 1 <= data["cores"] <= 256:
+        out += ["--cores", str(data["cores"])]
+    return out

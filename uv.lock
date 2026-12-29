@@ -60,6 +60,9 @@ cuda = [
     { name = "jax", version = "0.10.2", source = { registry = "https://pypi.org/simple" }, extra = ["cuda12"], marker = "python_full_version < '3.12'" },
     { name = "jax", version = "0.12.2", source = { registry = "https://pypi.org/simple" }, extra = ["cuda12"], marker = "python_full_version >= '3.12'" },
 ]
+editor = [
+    { name = "aerosandbox" },
+]
 tools = [
     { name = "aerosandbox" },
 ]
@@ -74,6 +77,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "aerosandbox", marker = "extra == 'editor'", specifier = ">=4.2" },
     { name = "aerosandbox", marker = "extra == 'tools'", specifier = ">=4.2" },
     { name = "equinox", specifier = ">=0.11" },
     { name = "fastapi", specifier = ">=0.110" },
@@ -84,7 +88,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.6" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.29" },
 ]
-provides-extras = ["cuda", "tools"]
+provides-extras = ["cuda", "tools", "editor"]
 
 [package.metadata.requires-dev]
 dev = [

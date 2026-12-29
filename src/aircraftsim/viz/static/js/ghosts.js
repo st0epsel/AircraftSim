@@ -28,17 +28,24 @@ export class GhostLayer {
     if (!data) return;
     this.model = buildVehicle(data.visual || {});
     this.size = this.model.userData.size || 2;
-    const seen = new Set();
-    this.model.traverse((o) => { for (const m of [o.material || []].flat()) seen.add(m); });
-    this.materials = [...seen].map((m) => {
+    this._collect();
+    const model = this.model; // imported models get their bodies a moment later
+    if (model.userData.ready) model.userData.ready.then(() => { if (this.model === model) this._collect(); });
+    this.model.visible = false;
+    this.scene.add(this.model);
+  }
+
+  _collect() {
+    const seen = new Map(this.materials);
+    this.model.traverse((o) => { for (const m of [o.material || []].flat()) if (!seen.has(m)) seen.set(m, null); });
+    this.materials = [...seen].map(([m, known]) => {
+      if (known !== null) return [m, known];
       const own = m.transparent ? m.opacity : 1;
       m.transparent = true;
       m.depthWrite = false;
       if (m.color) m.color.lerp(new THREE.Color("#e8f4ff"), 0.45); // paler than a real aircraft
       return [m, own];
     });
-    this.model.visible = false;
-    this.scene.add(this.model);
   }
 
   // list: [{pos, color}]

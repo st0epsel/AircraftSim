@@ -1,6 +1,11 @@
-"""Live source backed by the differentiable JAX FDM (single env, jit-compiled)."""
+"""Live source backed by the differentiable JAX FDM (single env, jit-compiled).
+
+The vehicle is compiled in as a constant, except for the values in ``tune`` (controller gains,
+battery drain): those are arguments, so changing them in flight needs no compiling."""
 
 from __future__ import annotations
+
+import dataclasses
 
 import equinox as eqx
 import jax
@@ -8,12 +13,25 @@ import jax.numpy as jnp
 import numpy as np
 
 from ..aircraft import AircraftEntry
+from ..fdm.models.multirotor import Multirotor
 from ..fdm.rigid_body import RigidBodyState
 from ..fdm.types import Command, Environment
 from ..fdm.vehicle import step as fdm_step
 from ..fdm.vehicle import substeps
 from ..sim.crash import contact_peaks, contact_report
 from ..viz.protocol import ControlFrame, VehicleInfo, frame_from_outputs
+
+
+def _tunables(v) -> list:
+    """The parts of a vehicle that may change in flight."""
+    out = [v.gains] if isinstance(v, Multirotor) else []
+    b = battery_of(v)
+    return out if b is None else [*out, b.drain]
+
+
+def battery_of(v):
+    drive = getattr(v, "supply", None) or getattr(v, "prop", None)
+    return getattr(drive, "battery", None)
 
 
 class FDMSource:
@@ -40,9 +58,19 @@ class FDMSource:
         self.weight = float(self.vehicle.mass) * float(self.env.g)
         v, env_, dt, n = self.vehicle, self.env, self.dt, self.n_sub
         # Contact peaks over the substeps of a frame feed the crash detector (game logic).
-        self._step = jax.jit(lambda s, c, k: substeps(v, env_, s, c, k, dt, n, peaks=contact_peaks))
+        # (With an explicit type: a "weakly typed" default would mean another compilation later.)
+        self.tune = jax.tree.map(lambda x: jnp.asarray(x, x.dtype), _tunables(v))
+        # The mode lock of a quad is applied to the command, so it may change, too.
+        free = dataclasses.replace(v, mode_lock=None) if isinstance(v, Multirotor) else v
+        with_ = lambda p: eqx.tree_at(_tunables, free, p) if p else free
+        self._step = jax.jit(
+            lambda p, s, c, k: substeps(with_(p), env_, s, c, k, dt, n, peaks=contact_peaks)
+        )
         # Outputs at the current state (RK4 stage-1 outputs of one step), for reset frames.
-        self._peek = jax.jit(lambda s, c, k: fdm_step(v, env_, s, c, k, dt))
+        self._peek = jax.jit(lambda p, s, c, k: fdm_step(with_(p), env_, s, c, k, dt))
+        self.mode_lock = getattr(v, "mode_lock", None)
+        self.endless = False
+        self._drain = self.tune[-1] if battery_of(v) is not None else None
         self._key = jax.random.PRNGKey(0)
         self.base_trim = np.zeros(3)
         self._trim_state = None
@@ -50,6 +78,19 @@ class FDMSource:
         self._ground_cache = None
         self.state = None
         self.spawn = "air"
+
+    def set_controller(self, design):
+        """Fly a quad with another controller design (``hangar.controllers``), also in flight."""
+        from ..hangar.controllers import LOCK, gains
+
+        self.tune[0] = gains(design, self.vehicle.gains)
+        self.mode_lock = LOCK[design.mode]
+
+    def set_endless(self, endless: bool):
+        """A battery that never empties. The voltage still sags under load."""
+        self.endless = bool(endless)
+        if battery_of(self.vehicle) is not None:
+            self.tune[-1] = jnp.zeros_like(self.tune[-1]) if endless else self._drain
 
     # ------------------------------------------------------------------ spawns
     def _air_state(self):
@@ -138,7 +179,7 @@ class FDMSource:
         trim = self.base_trim + np.asarray(c.trim, dtype=float)
         return Command(
             sticks=jnp.asarray(c.sticks, dtype=jnp.float32),
-            mode=jnp.asarray(c.mode, dtype=jnp.float32),
+            mode=jnp.asarray(c.mode if self.mode_lock is None else self.mode_lock, jnp.float32),
             trim=jnp.asarray(trim, dtype=jnp.float32),
             aux=jnp.asarray(c.aux, dtype=jnp.float32),
         )
@@ -147,9 +188,9 @@ class FDMSource:
         cmd = self.make_command(control)
         self._key, k = jax.random.split(self._key)
         if advance:
-            self.state, out = self._step(self.state, cmd, k)
+            self.state, out = self._step(self.tune, self.state, cmd, k)
         else:
-            _, out = self._peek(self.state, cmd, k)
+            _, out = self._peek(self.tune, self.state, cmd, k)
         rb, out = jax.device_get((self.state.rb, out))
         peaks = out.pop("peaks", None) or contact_peaks(out)
         controls = {
@@ -166,6 +207,9 @@ class FDMSource:
         for k_ in ("prop_speed", "gear_load", "thrust"):
             if k_ in out:
                 extra[k_] = float(np.asarray(out[k_]))
+        if "battery" in out:  # charge [0..1], voltage, current
+            extra["battery"] = [round(float(x), 4) for x in np.asarray(out["battery"])]
+            extra["endless"] = self.endless
         t = float(np.asarray(self.state.t))
         frame = frame_from_outputs(t, rb, out, controls=controls, vid=self.entry.name, extra=extra)
         frame["contact"] = contact_report(peaks, out, self.weight)

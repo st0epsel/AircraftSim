@@ -13,6 +13,10 @@ export const OPTIONS = {
     ["cockpit", "Cockpit", "Looks out of the nose."],
     ["orbit", "Free orbit", "Drag to look around the aircraft."],
   ],
+  battery: [
+    ["real", "Realistic", "It empties in flight, and the voltage falls with it. Reset gives you a full one."],
+    ["endless", "Endless", "It never empties. The voltage still drops while you draw a lot of current."],
+  ],
 };
 
 // Cameras that move with the aircraft. The FPV displays show the view from the aircraft, so they
@@ -21,7 +25,7 @@ const MOVING = ["chase", "cockpit"];
 
 export class Settings {
   constructor() {
-    this.values = { hud: "classic", camera: "chase" };
+    this.values = { hud: "classic", camera: "chase", battery: "real" };
     this.listeners = [];
     try {
       const saved = JSON.parse(localStorage.getItem(STORE_KEY)) || {};
@@ -35,6 +39,7 @@ export class Settings {
   get(key) { return this.allowed(key, this.values[key]) ? this.values[key] : OPTIONS[key][0][0]; }
   get hud() { return this.get("hud"); }
   get camera() { return this.get("camera"); }
+  get battery() { return this.get("battery"); }
   label(key) { return OPTIONS[key].find(([v]) => v === this.get(key))[1]; }
   on(fn) { this.listeners.push(fn); fn(this); }
   set(key, value) {

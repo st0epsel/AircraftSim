@@ -1,8 +1,8 @@
 """Differentiable trim and linearisation.
 
 * ``trim_fixed_wing``: straight-and-level (wings-level, flight-path angle 0) at a
-  given airspeed and altitude. Unknowns z = [alpha, beta, da, de, dr, throttle,
-  omega_prop]; residuals = [u_dot, v_dot, w_dot, p_dot, q_dot, r_dot, omega_prop_dot].
+  given airspeed and altitude. Unknowns z = [alpha, beta, da, de, dr, throttle, propeller
+  speeds...]; residuals = [u_dot, v_dot, w_dot, p_dot, q_dot, r_dot, propeller speeds_dot...].
   Solved with Levenberg-Marquardt using ``jax.jacfwd`` (exact Jacobians).
 * ``linearize``: exact A, B matrices of the continuous dynamics around a point
   (for LQR / gain design), again via ``jax.jacfwd``.
@@ -13,7 +13,6 @@ from __future__ import annotations
 import equinox as eqx
 import jax
 import jax.numpy as jnp
-import numpy as np
 
 from .rigid_body import RigidBodyState
 from .rotations import quat_from_euler
@@ -22,8 +21,11 @@ from .vehicle import step
 
 Array = jax.Array
 
-_Z_SCALE = np.array([1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 100.0])  # omega_prop ~ 1e2..1e3
-_R_SCALE = np.array([1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1e-2])
+W_SCALE = 100.0  # propeller speeds are ~1e2..1e3, everything else ~1
+
+
+def _n_props(vehicle) -> int:
+    return getattr(vehicle, "n_props", 1)
 
 
 class TrimResult(eqx.Module):
@@ -48,7 +50,7 @@ class TrimResult(eqx.Module):
 
 
 def _fw_state(vehicle, z, airspeed, altitude, env: Environment, heading):
-    alpha, beta, da, de, dr, thr, wp = (z[i] for i in range(7))
+    alpha, beta, da, de, dr, thr = (z[i] for i in range(6))
     vel = airspeed * jnp.stack(
         [jnp.cos(alpha) * jnp.cos(beta), jnp.sin(beta), jnp.sin(alpha) * jnp.cos(beta)]
     )
@@ -57,7 +59,7 @@ def _fw_state(vehicle, z, airspeed, altitude, env: Environment, heading):
     rb = RigidBodyState(pos, vel, quat, jnp.zeros(3))
     surf_v = jnp.stack([da, de, dr, 0.0 * da])  # virtual surfaces [da, de, dr, df]
     act = vehicle.mix_surfaces(surf_v)  # physical actuators (identity unless mixed)
-    s = vehicle.make_state(rb, act=act, ext=jnp.stack([wp]))
+    s = vehicle.make_state(rb, act=act, ext=vehicle.trim_ext(z[6:]))
     act_cmd = jnp.concatenate([act, thr[None]])
     return s, act_cmd, jnp.concatenate([surf_v, thr[None]])
 
@@ -66,9 +68,9 @@ def _fw_residual(vehicle, z, airspeed, altitude, env, heading):
     s, act_cmd, _ = _fw_state(vehicle, z, airspeed, altitude, env, heading)
     cmd = Command.make()
     (rb_dot, _act_dot, ext_dot), _ = vehicle.dynamics(s.rb, s.act, s.ext, act_cmd, cmd, env, s.gust)
-    # ext = [prop speed, aero states...]; aero states start in equilibrium (make_state).
-    r = jnp.concatenate([rb_dot.vel, rb_dot.omega, ext_dot[:1]])
-    return r * _R_SCALE
+    # ext = [prop speeds, (charge), aero states...]; the charge is not in equilibrium, and the
+    # aero states start in it (make_state).
+    return jnp.concatenate([rb_dot.vel, rb_dot.omega, ext_dot[: _n_props(vehicle)] / W_SCALE])
 
 
 def trim_fixed_wing(
@@ -82,9 +84,10 @@ def trim_fixed_wing(
 ) -> TrimResult:
     env = Environment.make(origin_alt=0.0) if env is None else env
     if z0 is None:
-        z0 = jnp.array([0.05, 0.0, 0.0, -0.05, 0.0, 0.6, 3.0])  # scaled omega (x100)
+        speeds = getattr(vehicle, "typical_prop_speeds", lambda: [300.0])()
+        z0 = [0.05, 0.0, 0.0, -0.05, 0.0, 0.6, *(float(w) / W_SCALE for w in speeds)]
     zs = jnp.asarray(z0, dtype=jnp.result_type(float))
-    scale = jnp.asarray(_Z_SCALE, dtype=zs.dtype)
+    scale = jnp.asarray([1.0] * 6 + [W_SCALE] * _n_props(vehicle), dtype=zs.dtype)
 
     def res(zs_):
         return _fw_residual(vehicle, zs_ * scale, airspeed, altitude, env, heading)

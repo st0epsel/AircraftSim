@@ -10,6 +10,8 @@ Physics (FRD body axes, rotors in the body x-y plane, thrust along -z):
   ``-omega x H_r`` with ``H_r = -J_r sum(spin_i w_i) e_z``;
 * rotor drag (blade flapping / induced drag) ``-k_drag sum(w_i) v_xy`` plus quadratic body
   drag and a small rotational damping;
+* optional battery (``supply``): the voltage under load limits the rotor speed; without it the
+  rotors always reach what the controller asks for;
 * soft ground contact through skid points (landing pads + top, for crash landings).
 
 Flight controller (runs every physics step, zero-order hold, pure JAX):
@@ -18,9 +20,9 @@ Flight controller (runs every physics step, zero-order hold, pure JAX):
 * **Angle** (``mode = 1``): roll / pitch sticks command a tilt (``tilt_max``), converted
   to body-rate setpoints from the tilt error vector (no Euler singularity, recovers from
   inverted); yaw stick commands yaw rate;
-* rate loop: PI on body rates scaled by the *controller's own* inertia estimate
-  ``gains.inertia_est`` (randomising the plant does not silently retune the controller),
-  plus a gyroscopic feed-forward term;
+* rate loop: PI, optionally with D on the low-passed measured rate, scaled by the
+  *controller's own* inertia estimate ``gains.inertia_est`` (randomising the plant does not
+  silently retune the controller), plus a gyroscopic feed-forward term;
 * mixer in physical units (total thrust + torques -> per-rotor thrust) with smooth
   **airmode**: torques have priority over collective thrust when a motor would saturate
   or drop below idle (active above ~3 % throttle, so an armed quad on the ground does not
@@ -37,9 +39,19 @@ import jax
 import jax.numpy as jnp
 
 from ..ground import ContactParams, contact_wrench
+from ..power import RotorSupply
 from ..rigid_body import rigid_body_derivative
 from ..rotations import quat_from_euler, quat_to_dcm
-from ..smooth import safe_atan2, safe_norm, safe_sqrt, sigmoid, soft_clip, softplus, tanh_saturate
+from ..smooth import (
+    safe_atan2,
+    safe_norm,
+    safe_sqrt,
+    sigmoid,
+    smooth_min,
+    soft_clip,
+    softplus,
+    tanh_saturate,
+)
 from ..vehicle import Vehicle, air_data, standard_outputs
 
 Array = jax.Array
@@ -70,6 +82,9 @@ class MultirotorGains(eqx.Module):
     inertia_est: Array  # (3, 3) controller's inertia model
     thrust_max_est: Array  # () N, collective thrust at full throttle (controller model)
     idle_frac: Array  # () per-rotor idle thrust as a fraction of its maximum (armed)
+    # D on the measured rate (so a stick movement gives no kick), through a first-order filter.
+    kd: Array = eqx.field(default_factory=lambda: jnp.zeros(3))  # (3,) -, rate loop
+    d_tau: Array = eqx.field(default_factory=lambda: jnp.asarray(0.004))  # () s, its filter
 
 
 class Multirotor(Vehicle):
@@ -93,9 +108,21 @@ class Multirotor(Vehicle):
     #: flight controller to that mode (like a flight controller configured without a mode
     #: switch), whatever the transmitter sends.
     mode_lock: float | None = eqx.field(static=True, default=None)
+    #: Battery and motors; its charge is then the one entry of ``ext``. ``None``: ideal supply.
+    supply: RotorSupply | None = None
 
-    n_ext = 0
-    n_ctrl = 3
+    n_ctrl = 6  # rate integrators, filtered body rates (for D)
+
+    @property
+    def n_ext(self) -> int:
+        return 0 if self.supply is None else 1
+
+    def make_state(self, rb, act=None, ext=None, ctrl=None):
+        if ext is None and self.supply is not None:
+            ext = jnp.ones((1,), rb.pos.dtype)  # a full battery
+        if ctrl is None:
+            ctrl = jnp.concatenate([jnp.zeros(3, rb.pos.dtype), rb.omega])
+        return super().make_state(rb, act=act, ext=ext, ctrl=ctrl)
 
     @property
     def n_act(self) -> int:
@@ -109,7 +136,14 @@ class Multirotor(Vehicle):
         return jnp.sqrt(self.mass * g / (self.n_act * self.k_thrust))
 
     def hover_throttle(self, g: float = 9.80665) -> Array:
-        return self.mass * g / self.gains.thrust_max_est
+        """Throttle that carries the weight. The mixer's smooth idle limits add a little thrust,
+        which matters for strong quads that hover close to idle; both are inverted here."""
+        top = self.gains.thrust_max_est / self.n_act
+        idle, sh = self.gains.idle_frac * top, 40.0 / top
+        x = self.mass * g / self.n_act
+        for floor in (idle, idle + jnp.log(self.n_act) / sh):  # clip, then airmode
+            x = floor + jnp.log(jnp.expm1(jnp.maximum(sh * (x - floor), 0.01))) / sh
+        return x / top
 
     def hover_state(self, altitude: float, heading: float = 0.0):
         from ..rigid_body import RigidBodyState
@@ -152,11 +186,15 @@ class Multirotor(Vehicle):
 
         rates_des = (1 - mode) * rates_acro + mode * rates_angle
 
-        # Rate loop (PI), integrators reset at zero throttle (no wind-up on the ground).
+        # Rate loop (PI, D on the measurement); integrators reset at zero throttle (no wind-up
+        # on the ground).
         e = rates_des - omega
         active = armed * sigmoid((thr - 0.03) * 200.0)
-        i_next = soft_clip(s.ctrl + e * dt, -g.i_max, g.i_max, 20.0) * active
-        alpha_cmd = g.kp * e + g.ki * i_next
+        i_next = soft_clip(s.ctrl[:3] + e * dt, -g.i_max, g.i_max, 20.0) * active
+        slow = s.ctrl[3:]
+        rate_dot = (omega - slow) / g.d_tau
+        slow_next = slow + (omega - slow) * (1.0 - jnp.exp(-dt / g.d_tau))
+        alpha_cmd = g.kp * e + g.ki * i_next - g.kd * rate_dot
         j = g.inertia_est
         torque = j @ alpha_cmd + jnp.cross(omega, j @ omega)
 
@@ -178,12 +216,19 @@ class Multirotor(Vehicle):
             "rotor_thrust_cmd": per_rotor,
             "mode": mode,
         }
-        return w_cmd, i_next, out
+        return w_cmd, jnp.concatenate([i_next, slow_next]), out
 
     # ---------------------------------------------------------------- dynamics
     def dynamics(self, rb, act, ext, act_cmd, cmd, env, gust):
         ad = air_data(rb, env, gust)
         w = act
+        ext_dot, power = jnp.zeros_like(ext), {}
+        if self.supply is not None:
+            volts, amps = self.supply.load(ext[0], w, self.k_torque)
+            w_top = self.supply.speed_limit(ext[0], volts, self.k_torque, self.n_act)
+            act_cmd = smooth_min(act_cmd, w_top, 100.0 / self.w_max)
+            ext_dot = self.supply.battery.charge_rate(amps)[None]
+            power = {"battery": jnp.stack([ext[0], volts, amps])}
         w_dot = (act_cmd - w) / self.motor_tau
         thrust = self.k_thrust * w * w
         zeros = jnp.zeros_like(thrust)
@@ -223,6 +268,7 @@ class Multirotor(Vehicle):
                 "contact_vn": cinfo["vn"],
                 "force_b": force,
                 "moment_b": moment,
+                **power,
             }
         )
-        return (rb_dot, w_dot, jnp.zeros_like(ext)), out
+        return (rb_dot, w_dot, ext_dot), out

@@ -1,0 +1,113 @@
+"""What the wind tunnel needs from a flow solver. Sweep, fit and editor only know this file.
+
+A solver gets a ``Shape`` once (``prepare``, may take minutes: the mesh) and then any number of
+``Flow`` conditions on it (``run``). It returns body-axis force and moment; the conversion to
+coefficients is done here, the same for every solver."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Protocol
+
+import numpy as np
+
+from .picture import Picture
+
+RHO, NU = 1.225, 1.46e-5  # air at 15 degrees C, sea level
+
+
+class SolverError(ValueError):
+    """The solver can't do this; the message is for the user."""
+
+
+@dataclass(frozen=True)
+class Flow:
+    speed: float  # [m/s]
+    alpha: float  # [deg]
+    beta: float = 0.0  # [deg] wind from the right is positive
+
+    @property
+    def motion(self) -> np.ndarray:
+        """Unit vector of the aircraft's motion through the air, body axes."""
+        a, b = np.radians([self.alpha, self.beta])
+        return np.array([np.cos(a) * np.cos(b), np.sin(b), np.sin(a) * np.cos(b)])
+
+
+@dataclass(frozen=True, eq=False)
+class Shape:
+    """Closed bodies as triangles in editor axes (x forward, y right, z down, metres).
+
+    ``half``: the shape and all flows on it are symmetric about y = 0, so computing y > 0 is
+    enough. The solver returns the values of the whole aircraft all the same."""
+
+    key: str  # names the folder of this shape
+    triangles: np.ndarray  # (n, 3, 3)
+    half: bool
+    area: float  # reference values
+    span: float
+    chord: float
+    point: tuple[float, float, float]  # moments are about this point
+    edges: tuple = ()  # (n, 3) lines that need a finer mesh: the leading edges
+
+
+@dataclass
+class Result:
+    force: np.ndarray  # (3,) [N] body axes, whole aircraft
+    moment: np.ndarray  # (3,) [N m] about ``Shape.point``
+    settled: bool = True  # False: the flow kept changing, the values are averages
+    spread: float = 0.0  # how much the lift still moved, as a coefficient
+    iterations: int = 0
+    seconds: float = 0.0
+    picture: Picture | None = None  # what the flow looks like, if the solver can tell
+    notes: dict = field(default_factory=dict)
+
+
+# progress(share of the current step, what is going on). A solver that iterates can add
+# ``history``: (n, 7) iteration, force and moment (as in ``Result``) up to now, and
+# ``picture``: a new ``Picture`` of the unfinished flow, and ``residuals``: name of the equation ->
+# its error at every iteration.
+Progress = Callable[..., None]
+
+
+class Solver(Protocol):
+    name: str
+
+    def prepare(self, shape: Shape, folder: Path, progress: Progress) -> dict:
+        """Get ready for a shape, or find out that this was done before. Returns facts about the
+        mesh for the record. Raises ``SolverError``."""
+
+    def run(self, shape: Shape, folder: Path, flow: Flow, progress: Progress) -> Result:
+        """Compute one point. May start from the previous one in the same folder."""
+
+    def clean(self, folder: Path):
+        """Delete what is only needed to compute more points."""
+
+
+def lift_and_drag(history: np.ndarray, shape: Shape, flow: Flow) -> tuple[np.ndarray, np.ndarray]:
+    """CL and CD over the iterations of a ``history``."""
+    f = history[:, 1:4] / (0.5 * RHO * flow.speed**2 * shape.area)
+    s, c = np.sin(np.radians(flow.alpha)), np.cos(np.radians(flow.alpha))
+    return f[:, 0] * s - f[:, 2] * c, -(f[:, 0] * c + f[:, 2] * s)
+
+
+def coefficients(r: Result, shape: Shape, flow: Flow) -> list[float]:
+    """[CD, CY, CL, Cl, Cm, Cn]: lift and drag in stability axes, the rest in body axes."""
+    q = 0.5 * RHO * flow.speed**2 * shape.area
+    a = np.radians(flow.alpha)
+    x, y, z = np.asarray(r.force) / q
+    roll, pitch, yaw = np.asarray(r.moment) / q
+    out = [
+        -(x * np.cos(a) + z * np.sin(a)), y, x * np.sin(a) - z * np.cos(a),
+        roll / shape.span, pitch / shape.chord, yaw / shape.span,
+    ]  # fmt: skip
+    if shape.half:
+        out[1] = out[3] = out[5] = 0.0
+    return [round(float(v), 6) for v in out]
+
+
+__all__ = [
+    "NU", "RHO", "Flow", "Progress", "Result", "Shape", "Solver", "SolverError", "asdict",
+    "coefficients", "lift_and_drag",
+]  # fmt: skip

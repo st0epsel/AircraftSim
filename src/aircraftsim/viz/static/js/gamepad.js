@@ -5,6 +5,7 @@
 // axes in order (AETR default: CH1 ail, CH2 ele, CH3 thr, CH4 rud, CH5.., CH6..).
 // Calibration stores min / centre / max per axis, which also removes EdgeTX's
 // small centre asymmetry. Everything persists in localStorage. The keys are in keys.js.
+import { KeyMap } from "./keys.js";
 
 const STORE_KEY = "aircraftsim.gamepad.v1";
 
@@ -40,6 +41,7 @@ const defaultProfile = () => ({
   deadband: 0.02,
   expo: 0.3,
   source: "auto", // "keyboard": ignore the controller
+  own: {}, // aircraft -> its own channels {function: {axis, invert}}; the others are as in `map`
 });
 
 // Typing into a field is not flying. A ticked checkbox may keep the focus: keys still work.
@@ -67,9 +69,12 @@ export class Input {
     this._was = {}; // state of the shortcut switches
     this._before = null; // keyboard state while the controls window is open
     this.keyThrottle = false; // the keys took the throttle over from the transmitter's stick
+    this.aircraft = null; // whose channels count
+    this._testers = new Set();
     this._stickAt = 0;
-    addEventListener("keydown", (e) => this.keydown(e));
-    addEventListener("keyup", (e) => this.held.delete(e.code));
+    // First in line (capture): an add-on that takes keys away gets in the way less often.
+    addEventListener("keydown", (e) => this.keydown(e), true);
+    addEventListener("keyup", (e) => this.held.delete(KeyMap.code(e)), true);
     addEventListener("blur", () => this.held.clear());
   }
 
@@ -83,25 +88,48 @@ export class Input {
   }
   save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(this.profile)); } catch { /* ignore */ } }
   // Channels and response as delivered. The calibration belongs to the device and stays.
-  resetProfile() { this.profile = { ...defaultProfile(), cal: this.profile.cal, source: this.profile.source }; this.save(); }
+  resetProfile() { const { cal, source, own } = this.profile; this.profile = { ...defaultProfile(), cal, source, own }; this.save(); }
+
+  // ---- which channel does what: an aircraft can have its own, for some or all functions
+  isOwn(name, aircraft = this.aircraft) { return !!(this.profile.own[aircraft] || {})[name]; }
+  route(name, aircraft = this.aircraft) { return (this.profile.own[aircraft] || {})[name] || this.profile.map[name]; }
+  // m: {axis, invert}, or null: as for all aircraft. Without aircraft: for all that have no own one.
+  setRoute(name, m, aircraft = null) {
+    if (!aircraft) this.profile.map[name] = m;
+    else {
+      const own = { ...this.profile.own[aircraft] };
+      if (m) own[name] = m; else delete own[name];
+      this.keepRoutes(aircraft, own);
+    }
+    this._was = {};
+    this.save();
+  }
+  keepRoutes(aircraft, own) { if (own && Object.keys(own).length) this.profile.own[aircraft] = { ...own }; else delete this.profile.own[aircraft]; this.save(); }
+  channelName(i) {
+    const axes = this.pad ? this.pad.axes.length : 8;
+    return i < 0 ? "not used" : i < axes ? `Channel ${i + 1}` : `Button ${i - axes + 1}`;
+  }
 
   // ---- keyboard
   keydown(e) {
+    const code = KeyMap.code(e);
     if (this.capture) {
       e.preventDefault();
-      if (e.repeat || !e.code) return;
+      if (e.repeat || !code) return;
       const take = this.capture;
       this.capture = null;
-      take(e.code);
+      take(code);
       return;
     }
-    const shortcut = (e.ctrlKey || e.metaKey || e.altKey) && !/^(Control|Meta|Alt)/.test(e.code); // Ctrl+R reloads
+    if (!code) return;
+    const shortcut = (e.ctrlKey || e.metaKey || e.altKey) && !/^(Control|Meta|Alt)/.test(code); // Ctrl+R reloads
     if (typing(e.target) || shortcut) return;
-    this.held.add(e.code);
-    const id = this.keys.find(e.code);
+    this.held.add(code);
+    const id = this.keys.find(code);
     if (!id) return;
-    if (this._before && e.code.startsWith("Arrow")) e.preventDefault(); // trying the keys does not scroll the window
-    if (!this.active()) return;
+    if (this._before && code.startsWith("Arrow")) e.preventDefault(); // trying the keys does not scroll the window
+    const act = ["start", "pause", "reset", "camera"].includes(id);
+    if (!this.active() && (!this._before || act)) return; // while trying: only what moves the aircraft
     e.preventDefault();
     if (e.repeat && !id.startsWith("trim")) return;
     const k = this.kb;
@@ -112,14 +140,16 @@ export class Input {
       case "flaps": k.flaps = k.flaps ? 0 : 1; break;
       case "trim_up": k.trim += 0.01; break;
       case "trim_down": k.trim -= 0.01; break;
-      default: if (this.onAction && ["start", "pause", "reset", "camera"].includes(id)) this.onAction(id);
+      default: if (this.onAction && act) this.onAction(id);
     }
   }
-  // The keys move the sticks in the controls window, too, but what is tried there does not
-  // change the flight.
-  testing(on) {
-    if (on) this._before = { kb: { ...this.kb }, keyThrottle: this.keyThrottle };
-    else if (this._before) { this.kb = this._before.kb; this.keyThrottle = this._before.keyThrottle; this._before = null; }
+  // The keys move the sticks in the controls window and in the editor, too, but what is tried
+  // there does not change the flight. who: the page that asks.
+  testing(on, who = "window") {
+    if (on === this._testers.has(who)) return;
+    if (on) this._testers.add(who); else this._testers.delete(who);
+    if (on && !this._before) this._before = { kb: { ...this.kb }, keyThrottle: this.keyThrottle };
+    else if (!this._testers.size) { this.kb = this._before.kb; this.keyThrottle = this._before.keyThrottle; this._before = null; }
     this.held.clear();
   }
   down(id) { return this.held.has(this.keys.map[id]) && (this.active() || this._before) ? 1 : 0; }
@@ -146,7 +176,8 @@ export class Input {
   clearCalibration() { this.profile.cal = {}; this.save(); }
 
   // ---- "Detect": take the channel that the pilot moves. The end it is held at gives the direction.
-  learn(name, done) { this.learning = { name, done, from: null, axis: -1, held: 0 }; }
+  // aircraft: only for this one.
+  learn(name, done, aircraft = null) { this.learning = { name, done, aircraft, from: null, axis: -1, held: 0 }; }
   _learn(dt) {
     const l = this.learning;
     if (!l.from || l.from.length !== this.raw.length) { l.from = [...this.raw]; return; }
@@ -157,10 +188,8 @@ export class Input {
     l.axis = i;
     const button = i >= this.pad.axes.length;
     if (!there || (!button && l.held < 0.15)) return;
-    this.profile.map[l.name] = { axis: i, invert: !button && this.raw[i] < 0 };
-    this._was = {};
+    this.setRoute(l.name, { axis: i, invert: !button && this.raw[i] < 0 }, l.aircraft);
     this.learning = null;
-    this.save();
     l.done(i);
   }
 
@@ -182,8 +211,7 @@ export class Input {
   }
 
   // Value of a function: throttle 0..1, everything else -1..1; null = no channel.
-  fn(name) {
-    const m = this.profile.map[name];
+  fn(name, m = this.route(name)) {
     if (!m || m.axis < 0 || m.axis >= this.raw.length) return null;
     if (name === "throttle") {
       const t = this.norm(m.axis, false);
@@ -193,7 +221,7 @@ export class Input {
     const v = group(name) === "sticks" ? this.norm(m.axis, true) : 2 * this.norm(m.axis, false) - 1;
     return m.invert ? -v : v;
   }
-  isOn(name) { const v = this.fn(name); return v === null ? null : v > (name === "mode" ? -0.33 : 0.33); }
+  isOn(name, m) { const v = this.fn(name, m); return v === null ? null : v > (name === "mode" ? -0.33 : 0.33); }
 
   // With a transmitter, the throttle keys take over from where its stick is. The stick gets
   // the throttle back as soon as it is moved.

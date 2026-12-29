@@ -17,6 +17,8 @@ What the models compute and why (dynamics, aerodynamics and ground effect, turbu
 | `c172p` | Cessna 172P imported from JSBSim's XML (aero tables, mass, gear, prop) | Validated against JSBSim: aero forces within 1e-4 q̄S, trim within 0.03°, short-period / roll responses within a few % |
 | `jsbsim_c172p` | JSBSim itself (reference, not differentiable) | Side-by-side comparison in the viewer |
 
+**Your own aircraft** come from the built-in editor: import a CAD model as STL, enter weights, add motors, propellers, battery and control surfaces, and fly it ([section below](#your-own-aircraft)). Quads get a flight controller you can design yourself.
+
 All vehicles report touchdowns and show a **CRASH** banner on a hard landing, a structure strike or when they touch an obstacle. It is display only for now: the simulation carries on (see [ground contact and crashes](docs/concepts/ground-contact-and-crashes.md)). Fixed-wing ground effect is modelled for all three aircraft.
 
 There are six **worlds** ([worlds and obstacles](docs/concepts/worlds.md)): a flat field with a small building and a flagpole for scale, the same field with a loop of gates, a canyon, a city, a warehouse for small quads and a wide air race for the Cessna. All but the first have a **race course** ([races, ghosts and lines](docs/concepts/races.md)): start in the start gate, follow the violet line through all gates in order without touching anything, and finish against the clock. Your best runs are saved, and you can race them as a half-transparent **ghost**. A **shadow dot** below the aircraft helps judge height on approach.
@@ -30,6 +32,7 @@ Requires Linux or WSL2 (Ubuntu), Python 3.12 and [uv](https://docs.astral.sh/uv/
 ```bash
 uv sync                    # CPU (laptop, Xeon server)
 uv sync --extra cuda       # + CUDA 12 JAX (Tower PC, RTX GPU under WSL2)
+uv sync --extra editor     # + AeroSandbox: aerodynamics of your own aeroplanes in the editor
 uv sync --extra tools      # + AeroSandbox and matplotlib: aero generation, documentation figures
 ```
 
@@ -41,6 +44,7 @@ uv run aircraftsim fly --vehicle quad_x250 --spawn ground
 uv run aircraftsim fly --vehicle flying_wing --spawn launch   # hand launch at 11 m/s
 uv run aircraftsim fly --world canyon --vehicle flying_wing   # race: flat, gates, canyon, city, hall, airrace
 uv run aircraftsim list                        # all vehicles
+uv run aircraftsim tunnel my_wing              # wind tunnel for an aircraft of your own
 ```
 
 Open **http://localhost:8000** in Chrome or Edge on Windows. WSL2 forwards localhost, so the browser on Windows talks to the simulator in WSL. The browser reads the transmitter and streams the sticks back to the sim, so no USB passthrough into WSL is needed.
@@ -57,10 +61,42 @@ The sim freezes ("HOLD") until a browser is connected and sending controls. If c
 
 **Headless server:** run `aircraftsim fly` on the server and tunnel the port with `ssh -L 8000:localhost:8000 <server>`. Alternatively, write logs there and view them later with `uv run aircraftsim view logs/`.
 
+### Your own aircraft
+
+**Aircraft → + New aircraft** opens the editor. It saves by itself and has undo.
+
+1. **Model.** Drop one or more STL files. The editor suggests unit and direction; check the size it shows. Control surfaces work best as separate bodies. In SolidWorks, save the assembly with one file per component, and the file names become the names of the parts. A quad doesn't need a model.
+2. **Bodies and weights.** Name each body and say what it is. Give its weight, its material, or both: without a weight, the material and the shape decide. Centre of gravity and inertia follow.
+3. **Electronics.** Battery, ESC, motors with propellers, servos, receiver, lights, FPV camera and following camera. Drag them into place; **Rotate** above the picture turns them. A small picture shows what the chosen camera sees, and the views *Cockpit* and *Follow* use them in flight. Propellers have measured data: four are included, others are downloaded one by one from the [UIUC database](https://m-selig.ae.illinois.edu/props/propDB.html) when you choose them.
+4. **Control surfaces.** Hinge line, travel, and what they do. For a model in one piece, draw them on the wing.
+5. **Aerodynamics.** The quick estimate takes seconds. The wind tunnel takes hours and runs beside everything else.
+6. **Controls.** Which channel of the transmitter moves what on this aircraft, with a live picture. The button *Controls* on the aircraft page leads straight here.
+7. **Check and fly.** What is missing, and a last try of the sticks.
+
+**Quad flight controllers** (button on the aircraft page) shows the step responses, margins and motor output of a controller on any quad, and suggests values that fit its motors. During a flight, **Tune** opens the same values beside the picture.
+
+Aircraft with a battery show its charge in every display and get weaker as it empties. **Settings → Battery** has an endless one.
+
+Everything is kept in the folder `hangar/`, which git ignores, so your models stay on your computer. Copy a folder to another computer to take the aircraft with you.
+
+### Wind tunnel
+
+The wind tunnel uses [OpenFOAM](https://openfoam.org) 14, which runs on Linux and WSL2:
+
+```bash
+sudo sh -c "wget -O - https://dl.openfoam.org/gpg.key > /etc/apt/trusted.gpg.d/openfoam.asc"
+sudo add-apt-repository http://dl.openfoam.org/ubuntu
+sudo apt update && sudo apt -y install openfoam14
+```
+
+Nothing has to be added to `~/.bashrc`; AircraftSim finds it in `/opt`. Start it in the editor under *Aerodynamics*, or with `aircraftsim tunnel <name>`, for example on a bigger machine: copy `hangar/<name>/` there and back. A sweep can be stopped at any time and continues where it was.
+
+The map of points shows what is done and what is running. Click a point to see its flow: pressure on the skin, speed on cuts, streamlines. The arrows step through the angles. While a point is computed, the picture follows it live. **Test of your own** computes the flow at any angle of attack, sideslip and deflection; by command: `aircraftsim tunnel <name> --alpha 6 --beta 5 --deflect s1=10 s2=-10`. **Mesh: look at it and change it** sets a memory limit, the global mesh, the steps down to the surface, and finer cells for faces towards and away from the wind. *Show what gets refined* marks the chosen faces, *Build the mesh* shows the real cells, cut along movable planes through the centre of gravity. **Look inside** shows OpenFOAM's own settings files and logs. What it computes and how far to trust it: [docs/concepts/wind-tunnel.md](docs/concepts/wind-tunnel.md).
+
 ### Radiomaster Pocket (EdgeTX) setup
 
 1. Plug in USB and choose **USB Joystick (HID)** on the radio. In the model's USB Joystick settings, **Classic** mode is enough (replug after changing it).
-2. The four sticks are expected in AETR order: CH1 roll, CH2 pitch, CH3 throttle, CH4 yaw. Everything else (flight mode, arm, flaps, brake, and shortcuts for start, pause, reset and camera) is unused until you assign it. **Controls → Controller** shows the live channels; click **Detect** next to a function and move the stick or switch, or pick the channel by hand. Dead zone and expo are set there, too. Settings are saved in the browser.
+2. The four sticks are expected in AETR order: CH1 roll, CH2 pitch, CH3 throttle, CH4 yaw. Everything else (flight mode, arm, flaps, brake, and shortcuts for start, pause, reset and camera) is unused until you assign it. **Controls → Controller** shows the live channels; click **Detect** next to a function and move the stick or switch, or pick the channel by hand. Dead zone and expo are set there, too. An aircraft of your own can have other channels: **Aircraft → Controls**. Settings are saved in the browser.
 3. Click **Calibrate** once and follow the two steps. This also corrects EdgeTX's slightly asymmetric centre.
 
 ### Keyboard
@@ -69,8 +105,8 @@ The sim freezes ("HOLD") until a browser is connected and sending controls. If c
 
 | Keys | Function |
 |---|---|
-| ↑ ↓ ← → | left stick: throttle up / down, yaw |
-| W S A D | right stick: nose down / up, roll |
+| W S A D | left stick: throttle up / down, yaw |
+| ↑ ↓ ← → | right stick: nose down / up, roll |
 | Enter, Esc, R, C | start or continue, pause, reset, next camera |
 | 1, 2 | manual / acro, stabilised / angle |
 | T G, F, B, X | pitch trim, flaps, brake (hold), arm |
@@ -96,7 +132,7 @@ Every model parameter (mass, inertia, aero tables, motor constants, controller g
 ## Tests
 
 ```bash
-uv run pytest              # ~5 min on a laptop CPU (183 tests)
+uv run pytest              # ~20 min on a laptop CPU with two cores (290 tests)
 ```
 
 The suite enforces the core's design rules on every model:
@@ -105,7 +141,7 @@ The suite enforces the core's design rules on every model:
 - `jit` and `vmap` over thousands of environments
 - flight sanity: trim holds, control response signs, angle mode settles
 
-It also compares the C172P against JSBSim, checks crash detection against drop tests, checks that every link in the docs resolves, and covers the viewer, recorder and WebSocket API.
+It also compares the C172P against JSBSim, checks crash detection against drop tests, checks that every link in the docs resolves, and covers the viewer, recorder and WebSocket API, the aircraft editor, the controller designer and the wind tunnel (with OpenFOAM, if it is installed).
 
 To regenerate the documentation figures after a model change: `uv run python tools/make_figures.py` (needs the `tools` extra). Tests run on CPU by default (`JAX_PLATFORMS=cpu`).
 
@@ -114,17 +150,21 @@ To regenerate the documentation figures after a model change: `uv run python too
 ```
 src/aircraftsim/
   fdm/          differentiable core: rigid body, integrators, atmosphere, ground contact,
-                actuators, trim; models/ fixed_wing, multirotor, jsbsim_aero
+                actuators, batteries and motors, trim; models/ fixed_wing, multirotor, assembled,
+                jsbsim_aero
   aircraft/     sample vehicles (+ data/c172p.json from JSBSim; data/flying_wing.json from the
                 CFD fit and AeroSandbox, the CFD runs in data/flying_wing_cfd.json)
   importers/    JSBSim XML -> JSON spec
   sources/      live sources for the viewer (JAX FDM, JSBSim)
+  hangar/       your own aircraft: STL import, weights, parts catalogue, aerodynamic estimate,
+                wind tunnel (OpenFOAM), quad controller designs
   app/          live session (pacing, failsafe, recording) and CLI
   viz/          FastAPI/WebSocket server, recorder, browser viewer (three.js, vendored)
   sim/          worlds, obstacles, gates, races, crash / touchdown detection (game layer)
 docs/           software outline; concepts/ (model concepts, normative)
 media/          documentation figures (generated by tools/make_figures.py)
-tools/          jsbsim_import.py, gen_flying_wing_aero.py, make_figures.py
+tools/          jsbsim_import.py, gen_flying_wing_aero.py, make_flying_wing_stl.py, make_figures.py
+hangar/         your own aircraft (made by the editor, not in git)
 tests/
 research/       research summary
 ```
@@ -132,6 +172,9 @@ research/       research summary
 ## Licenses
 
 Code in this repository: not yet chosen. Bundled and used third-party material:
-- three.js (MIT), vendored in `viz/static/vendor/three/`
+- three.js r188 with OrbitControls and TransformControls (MIT), vendored in `viz/static/vendor/three/`
+- the hangar picture behind the aircraft from Poly Haven (CC0), see [SOURCES.md](src/aircraftsim/viz/static/img/SOURCES.md)
+- measured data of four propellers from the UIUC Propeller Data Site (J. B. Brandt, R. W. Deters, G. K. Ananda, O. D. Dantsker, M. S. Selig, University of Illinois at Urbana-Champaign), in `hangar/parts/`; the site states no licence and asks to be cited
+- OpenFOAM (GPL-3.0), installed separately and run as a program of its own
 - JSBSim (LGPL-2.1), installed as a Python package and used as a reference
 - the C172P data in `aircraft/data/c172p.json`, derived from JSBSim's aircraft library (LGPL-2.1)

@@ -6,6 +6,7 @@ GET  /api/logs          all recordings, with world, aircraft, duration and outco
 GET  /api/logs/{name}   one of them as {meta, episodes:[{t, pos, quat}]} (decimated)
 GET  /api/trajectories  ghosts and lines available for a world and aircraft
 GET  /api/trajectory    one of them, by id
+     /api/hangar, /api/parts   the aircraft editor (``hangar_api.py``)
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from ..sim.worlds import WORLDS
+from .hangar_api import create_router
 from .runs import RunStore
 
 STATIC = Path(__file__).parent / "static"
@@ -77,6 +79,7 @@ def create_app(session=None, log_dir: str | Path = "logs") -> FastAPI:
             yield
         finally:
             if task is not None:
+                hangar.jobs.stop_all()
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
@@ -84,6 +87,9 @@ def create_app(session=None, log_dir: str | Path = "logs") -> FastAPI:
 
     app = FastAPI(title="AircraftSim viewer", lifespan=lifespan)
     app.mount("/static", FreshStaticFiles(directory=STATIC), name="static")
+
+    hangar = create_router(session)
+    app.include_router(hangar)
 
     @app.get("/")
     async def index():
@@ -134,7 +140,7 @@ def create_app(session=None, log_dir: str | Path = "logs") -> FastAPI:
                     msg = json.loads(text)
                 except json.JSONDecodeError:
                     continue
-                if msg.get("type") in ("vehicle", "world", "reset"):
+                if msg.get("type") in ("vehicle", "world", "reset", "hangar"):
                     # May compile or compute trim (up to seconds): keep the event loop free.
                     await asyncio.to_thread(session.handle, msg)
                 else:

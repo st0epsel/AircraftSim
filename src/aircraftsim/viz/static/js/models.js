@@ -2,7 +2,8 @@
 // Geometry is authored in FRD body coordinates (x fwd, y right, z down) and
 // mapped into three.js with FRD_TO_THREE once.
 import * as THREE from "three";
-import { FRD_TO_THREE } from "./frames.js";
+import { FRD_TO_THREE, partQuat } from "./frames.js";
+import { Hinged, cutFlap, loadMesh } from "./meshes.js";
 
 function box(sx, sy, sz, mat, x = 0, y = 0, z = 0) {
   const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
@@ -122,13 +123,84 @@ function flyingWing(v) {
   return g;
 }
 
+// A propeller seen as a disc, with its blades while it turns slowly. Normal along `axis`.
+export function propeller(diameter, axis, color = "#222") {
+  const g = new THREE.Group(), spin = new THREE.Group();
+  g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(...axis).normalize());
+  g.add(new THREE.Mesh(new THREE.CircleGeometry(diameter / 2, 32),
+    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false })));
+  spin.add(box(diameter, diameter * 0.07, diameter * 0.012, new THREE.MeshStandardMaterial({ color: "#1b1e24", roughness: 0.6 })));
+  g.add(spin);
+  g.userData.turn = (speed, dt) => { spin.visible = speed < 80; spin.rotation.z += Math.min(speed, 25) * dt; };
+  // For trying the sticks: `share` of full speed, slow enough to see the direction (+1, -1).
+  g.userData.show = (share, direction, dt) => { spin.rotation.z += direction * 22 * share * dt; g.children[0].material.opacity = share > 0.002 ? 0.18 + 0.4 * share : 0.12; };
+  return g;
+}
+
+// An imported model. The bodies arrive a moment later (userData.ready); control surfaces and
+// propellers move with the frames (userData.animate).
+function meshModel(v) {
+  const g = new THREE.Group(), all = new THREE.Group(), cg = v.cg || [0, 0, 0];
+  all.position.set(-cg[0], -cg[1], -cg[2]); // the origin of a flying aircraft is its CG
+  g.add(all);
+  const color = new THREE.Color(v.color || "#d8dde3");
+  const skin = new THREE.MeshStandardMaterial({ color, roughness: 0.55 });
+  const moving = new THREE.MeshStandardMaterial({ color: color.clone().lerp(new THREE.Color("#e8622c"), 0.55), roughness: 0.6, side: THREE.DoubleSide });
+  const props = (v.props || []).map((p) => { const m = propeller(p.diameter, p.axis); m.position.set(...p.pos); all.add(m); return m; });
+  (v.tips || []).forEach((p, i) => {
+    const s = 0.008 * (v.span || 1);
+    all.add(box(3 * s, s, s, new THREE.MeshBasicMaterial({ color: i ? "#30ff60" : "#ff3030" }), ...p));
+  });
+  const hinges = (v.surfaces || []).map(() => null);
+  g.userData.ready = loadMesh(v.name, v.version).then((bodies) => {
+    const own = new Map();
+    (v.surfaces || []).forEach((s, i) => { if (s.body !== null && bodies[s.body]) own.set(s.body, i); });
+    bodies.forEach(({ geometry }, i) => {
+      (v.surfaces || []).forEach((s, j) => { // drawn on this body: cut out of it
+        const cut = s.body === null && s.wing === i && s.b ? cutFlap(geometry, [s.a, s.b], Math.abs(s.axis[1]) <= 0.3) : null;
+        if (!cut) return;
+        const m = new THREE.Mesh(cut.flap, moving);
+        m.castShadow = true;
+        hinges[j] = new Hinged(m, s.a, s.axis);
+        all.add(hinges[j].pivot);
+        geometry = cut.rest;
+      });
+      const m = new THREE.Mesh(geometry, own.has(i) ? moving : skin);
+      m.castShadow = true;
+      if (!own.has(i)) return all.add(m);
+      const s = v.surfaces[own.get(i)], h = new Hinged(m, s.a, s.axis);
+      hinges[own.get(i)] = h;
+      all.add(h.pivot);
+    });
+  }).catch(() => { all.add(fixedWing({ ...v, type: "" })); }); // deleted meanwhile: a plain shape in old recordings
+  g.userData.animate = (c, dt) => {
+    (c.surfaces || []).forEach((d, i) => { if (hinges[i]) hinges[i].turn(d); });
+    (c.motors || []).forEach((w, i) => { if (props[i]) props[i].userData.turn(Math.abs(w), dt); });
+  };
+  const nose = -cg[0]; // the origin of the model is its foremost point
+  g.userData.eye = [nose + 0.03 * (v.length || 1), 0, -0.03 * (v.length || 1)];
+  return g;
+}
+
+export const isMultirotor = (visual) => visual.type === "multirotor" || visual.kind === "multirotor";
+
 export function buildVehicle(visual = {}) {
-  const make = { multirotor, flying_wing: flyingWing }[visual.type] || fixedWing;
-  const inner = make(visual);
+  const make = { multirotor, flying_wing: flyingWing, mesh: meshModel }[visual.type] || fixedWing;
+  const inner = make(visual), cg = visual.cg || [0, 0, 0], big = 0.006 * (visual.span || 1);
+  for (const l of visual.lights || []) { // seen from afar they need a little size
+    const m = box(...l.size.map((v) => Math.max(v, big)), new THREE.MeshBasicMaterial({ color: l.color }), ...l.pos.map((v, i) => v - cg[i]));
+    m.quaternion.copy(partQuat(l.rot));
+    m.castShadow = false;
+    inner.add(m);
+  }
+  // Cameras placed in the editor, relative to the centre of gravity.
+  const at = (c) => c && { ...c, pos: c.pos.map((v, i) => v - cg[i]) }, cameras = visual.cameras || {};
+  inner.userData.cameras = { fpv: at(cameras.fpv), chase: at(cameras.chase) };
   inner.matrixAutoUpdate = false;
   inner.matrix.copy(FRD_TO_THREE);
   const outer = new THREE.Group();
   outer.add(inner);
-  outer.userData.size = visual.type === "multirotor" ? (visual.arm || 0.12) * 3 : Math.max(visual.span || 2, visual.length || 1.5);
+  Object.assign(outer.userData, inner.userData); // ready, animate, eye, cameras
+  outer.userData.size = isMultirotor(visual) ? (visual.arm || 0.12) * 3 : Math.max(visual.span || 2, visual.length || 1.5);
   return outer;
 }

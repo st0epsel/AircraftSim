@@ -12,7 +12,10 @@ These pages explain *what* the simulator models and *why*: the physics, the nume
 | [Worlds and obstacles](worlds.md) | The selectable worlds, obstacle shapes, how a strike is detected, and what richer worlds mean for **differentiability** |
 | [Races, ghosts and lines](races.md) | Courses from start gate to finish, the rules of a run, personal bests, ghosts and trajectory lines |
 | [Integration](integration.md) | **Why RK4**, what the error actually is, whether an exact solution is possible, alternatives (implicit, adaptive, semi-implicit) |
-| [Rotors and propellers](rotors-and-propellers.md) | Propeller C_T(J)/C_P(J), DC motor and piston engine, quad rotor thrust ∝ ω², the mixer and airmode, what is still linear or missing |
+| [Rotors and propellers](rotors-and-propellers.md) | Propeller C_T(J)/C_P(J), DC motor and piston engine, quad rotor thrust ∝ ω², the mixer and airmode, **designing the quad controller**, what is still linear or missing |
+| [Electric power](electric-power.md) | Batteries, ESCs, brushless motors and their propellers; what a battery does to thrust; how to leave it out for training |
+| [Aircraft editor](aircraft-editor.md) | From an STL model to an aircraft that flies: weights, control surfaces, the quick aerodynamic estimate, checks |
+| [Wind tunnel](wind-tunnel.md) | The CFD sweep: which points, the method, how it corrects the estimate, how far to trust it |
 | [JSBSim](jsbsim.md) | What JSBSim does each time step, its units (**can it run in SI?**), how we import and compare against it |
 
 ## These pages are the specification

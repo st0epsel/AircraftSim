@@ -1,6 +1,6 @@
 # Rotors and propellers
 
-Propellers and rotors are where the model is most visibly non-linear. Thrust goes with the *square* of the rotational speed, falls off with airspeed, and the speed itself comes from a balance between motor torque and propeller drag torque. This page shows each of those curves for our models, then the quad's flight controller and mixer, and then what we still leave out.
+Propellers and rotors are where the model is most visibly non-linear. Thrust goes with the *square* of the rotational speed, falls off with airspeed, and the speed itself comes from a balance between motor torque and propeller drag torque. This page shows each of those curves for our models, then the quad's flight controller and mixer and how to design its values, and then what we still leave out.
 
 Code: `ElectricPropulsion`, `PistonPropulsion` in [fixed_wing.py](../../src/aircraftsim/fdm/models/fixed_wing.py); [multirotor.py](../../src/aircraftsim/fdm/models/multirotor.py); parameters in [aircraft/](../../src/aircraftsim/aircraft/).
 
@@ -90,12 +90,53 @@ The controller runs once per physics step at 480 Hz, in JAX.
 - **Acro** (`mode` 0). Sticks command body rates through an RC rate curve, `rate = s (c + (r_max − c)|s|³)`.
 - **Angle** (`mode` 1). Roll and pitch sticks command a tilt of up to `tilt_max`. The tilt *error vector* between the current and the desired body z axis becomes roll and pitch rate setpoints. There are no Euler angles, so it recovers from inverted. Yaw stays a rate command.
 - **`mode_lock`.** `quad_x250_acro` and `quad_x250_angle` ignore the transmitter's mode switch, like a flight controller configured without one. The HUD shows the effective mode.
-- **Rate loop.** A PI controller on body rates. Its output is multiplied by the controller's **own inertia estimate** `J_est`, with gyroscopic feed-forward, so randomising the plant doesn't retune the controller. Integrators reset at zero throttle.
+- **Rate loop.** A PI controller on body rates, optionally with D on the low-passed measured rate. Its output is multiplied by the controller's **own inertia estimate** `J_est`, with gyroscopic feed-forward, so randomising the plant doesn't retune the controller. Integrators reset at zero throttle.
 - **Airmode** (bottom left). When a rotor would hit its maximum or drop below idle (4 %), the collective is shifted smoothly so that the torque commands keep priority. In the figure, at full throttle the collective (dashed) gives way and stays below 1, so the roll differential survives. Near idle the collective is lifted. Airmode is active above 3 % throttle, so an armed quad on the ground doesn't hop.
 
 All saturations are smooth (softplus, soft-clip, log-sum-exp min/max), so the step stays differentiable.
 
-## 6. What is not modelled (yet)
+## 6. Designing the controller
+
+The structure of section 5 is fixed. Its values are a **design**: a small file that can be edited in the viewer and used on any quad.
+
+| Value | Unit | What it does |
+|---|---|---|
+| P (roll, pitch, yaw) | 1/s | angular acceleration per rate error; sets how quickly the quad follows |
+| I | 1/s² | removes a lasting error, for example from an off-centre battery |
+| D | – | brakes a fast rotation. Works on the *measured* rate through a low-pass, so a stick movement gives no kick. Off by default |
+| Angle strength | 1/s | Angle mode: rate command per tilt error |
+| Largest tilt | ° | Angle mode: tilt at full stick |
+| Stick rates | °/s | rate per stick around the centre, and at full stick |
+| Mode | | switchable, only Acro or only Angle |
+
+**Why one design fits many quads.** P, I and D command angular *accelerations*. The mixer turns them into motor thrust with the quad's own inertia. A design therefore flies the same on a small and a large quad, as long as the motors react equally fast. The motor lag τ is what limits it.
+
+**The rate loop.** With the inertia divided out, a rate axis is an integrator behind the motor lag. The controller holds its output for one step of Δt, which on average costs half a step of delay:
+
+```
+L(s) = (P + I/s + D s/(1 + T_D s)) · 1/(s (1 + τ s)) · e^(−0.5 Δt s)
+```
+
+- The **crossover** ω_c, where |L| = 1, is the speed of the loop.
+- The **phase margin** is what is left to −180° at ω_c. Around 60° settles without swinging. Below about 35° it visibly rings, at 0° it oscillates by itself.
+- The **gain margin** says by which factor P, I and D could all be raised until that happens.
+- With P alone, 60° needs ω_c τ = tan 30° ≈ 0.58. A quad with 30 ms motors gets about 19 rad/s. D adds phase and allows more.
+
+The designer doesn't use this formula for its numbers. It takes the linearised **simulation model** at hover, cuts the loop at the gyro and evaluates it frequency by frequency. Discrete steps, idle limits, rotor inertia (yaw) and off-centre weights are therefore included. The damping comes from the closed loop: eigenvalues λ of one physics step, `s = ln λ / Δt`, damping `ζ = −Re s / |s|` of the least damped oscillation.
+
+**Step responses** are flights of the real model from hover, once with a small step and once with full stick. The small one shows the linear behaviour, the large one what remains when motors reach their limits.
+
+**Suggested values** (only on request) follow from one choice between gentle and quick:
+
+1. The slider sets ω_c between 0.25/τ and 1/τ.
+2. I = P ω_c/15, which costs 4° of phase.
+3. D is the smallest value that leaves 60° of phase margin. If the gain margin would fall below 2.5, ω_c is lowered instead.
+4. Yaw is set for 0.6 of that speed, with I = P ω_c/5 and no D. The propellers' drag torque is weak, so its motors reach their limits early. The reaction to the rotors' own spin-up answers much faster than that torque and would hide it, so P is calculated from the motor lag alone and then checked with the real loop.
+5. The angle strength is the largest one for which the outer loop keeps 65°.
+
+**Limits.** The simulated gyro has no noise. On a real quad, D amplifies noise and heats the motors, so large D looks better here than it is.
+
+## 7. What is not modelled (yet)
 
 At a fixed rotor speed, real rotor thrust depends on the inflow through the disc. Momentum theory gives `T = 2ρA v_i (V_c + v_i)`, and for our 5″ props the hover induced velocity is `v_h = √(T/2ρA)` ≈ 6.9 m/s. Bottom right of the figure:
 
@@ -105,7 +146,7 @@ At a fixed rotor speed, real rotor thrust depends on the inflow through the disc
 | Fast descent, 0.5–1.5 v_h (≈ 3.5–10 m/s) | **vortex ring state**: thrust fluctuates and drops; a known cause of quad "wobble" and crashes in steep descents | not modelled |
 | Forward flight | translational lift: more thrust per ω at a moderate edgewise speed | not modelled; only rotor drag |
 | Ground effect | Cheeseman–Bennett: `T_IGE/T_OGE = 1/(1 − (R/4z)²)`, +7 % at z = R | not modelled |
-| Battery | voltage sag under load lowers ω_max | constant ω_max |
+| Battery | voltage sag under load lowers ω_max | own quads: [battery model](electric-power.md); built-in quads: constant ω_max |
 | Motor, ESC | current limit, non-linear ESC response | first-order lag |
 
 Fixed-wing propellers already have the inflow dependence through `C_T(J)`. For the quad, the natural next step is to reuse that: a `C_T(J_axial)` correction, or blade-element momentum with an inflow state, plus a VRS-region thrust loss. Each is a smooth function and fits the differentiable core.
@@ -114,9 +155,10 @@ Fixed-wing propellers already have the inflow dependence through `C_T(J)`. For t
 
 | Concept | Code today | Target / open |
 |---|---|---|
-| Electric prop: quadratic C_T(J), C_Q(J), DC motor, prop-speed state | done (Aerosonde, flying wing) | measured props (UIUC database) per aircraft |
+| Electric prop: quadratic C_T(J), C_Q(J), DC motor, prop-speed state | done (Aerosonde, flying wing) | — (own aircraft use measured props from the UIUC database) |
 | Piston engine + JSBSim C_T/C_P tables | done (C172) | — |
 | Quad: T = k_T ω², Q = k_Q ω², motor lag, rotor inertia, rotor drag | done | — |
 | Thrust-linear mixer, airmode, Acro/Angle, mode lock | done | — |
+| Controller designs, margins, step responses, suggested values | done ([controllers.py](../../src/aircraftsim/hangar/controllers.py), [tuning.py](../../src/aircraftsim/hangar/tuning.py)) | self-written controllers, fixed-wing designs |
 | Quad inflow (axial, VRS, translational lift), rotor ground effect | **not modelled** | planned next for multirotors |
-| Battery sag, motor current limit | not modelled | with the inflow model |
+| Battery sag, motor current limit | done for own aircraft ([power.py](../../src/aircraftsim/fdm/power.py)); built-in quads have an ideal supply | — |

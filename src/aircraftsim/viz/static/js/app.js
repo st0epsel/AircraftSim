@@ -12,6 +12,9 @@ import { FpvHud } from "./hud/fpv.js";
 import { LightHud } from "./hud/light.js";
 import { LiveView } from "./views/live.js";
 import { Analyze } from "./analyze.js";
+import { Editor } from "./editor/editor.js";
+import { Controllers } from "./controllers.js";
+import { api } from "./api.js";
 
 const $ = (id) => document.getElementById(id);
 const link = new Link();
@@ -31,10 +34,48 @@ const menu = new Menu({
   controls: () => openWindow("controls"),
   ghosts: () => ghosts.refresh(), // new runs may have been stored
   analyze: () => openAnalyze(),
+  edit: (name, step) => openEditor(name, step),
+  copied: (from, to) => input.keepRoutes(to, input.profile.own[from]),
+  deleted: (name) => input.keepRoutes(name, null),
+  controllers: () => openControllers(hello && hello.current),
+  refresh: () => link.send({ type: "hangar" }),
 });
+const editor = new Editor(input, {
+  controls: () => openWindow("controls"),
+  close: (name, changed) => { leaveEditor(name, changed); menu.show("aircraft"); },
+  fly: async (name) => {
+    try { menu.own = (await api("/hangar")).aircraft; } catch { /* only the picture on the card */ }
+    setTab("home"); menu.show("start"); flyNext = true; selectVehicle(name);
+  },
+  controllers: (name, design) => openControllers(name, design, () => openEditor(name, "controller")),
+});
+// Quad controllers: a page of its own, or a panel beside the flight ("Tune").
+let designerBack = null;
+const designer = new Controllers({
+  close: () => { if (designerBack) designerBack(); else { setTab("home"); menu.show("aircraft"); } },
+  fly: (name) => { setTab("home"); menu.show("start"); if (hello.current === name) return toStart(); flyNext = true; selectVehicle(name); },
+  changed: () => link.send({ type: "hangar" }),
+  full: () => { designer.dock(false); pause(); setTab("controllers"); designerBack = () => { setTab("live"); tune(); }; designer.analyse(true); },
+});
+async function openControllers(name, design, back = null) {
+  designerBack = back;
+  try {
+    designer.dock(false);
+    setTab("controllers");
+    await designer.open(name, design);
+  } catch (e) { setTab("home"); menu.message(e.message); }
+}
+async function tune() {
+  if (designer.docked) return designer.dock(false);
+  pause(); // the hands are off the sticks, and the first analysis takes some seconds
+  designer.dock(true);
+  try { await designer.open(hello.current); } catch (e) { designer.dock(false); toast(e.message); }
+}
+$("btn-tune").addEventListener("click", (e) => { e.target.blur(); tune(); });
 const ghosts = new Ghosts(live.ghosts);
 const results = new ResultWindow({ again: () => restart(), menu: () => goHome() });
 const controls = new ControlsWindow(input);
+controls.title = () => ((hello && hello.vehicles.find((v) => v.name === input.aircraft)) || { title: input.aircraft }).title;
 const startWindow = new StartWindow({
   start: () => go(), reset: () => restart(), menu: () => goHome(),
   controls: () => openWindow("controls"), settings: () => openWindow("settings"),
@@ -66,6 +107,21 @@ function openAnalyze() {
   analyze.open(hello && hello.world && hello.world.name, hello && hello.current);
 }
 $("an-back").addEventListener("click", () => goHome());
+
+// ---------------------------------------------------------------- aircraft editor
+async function openEditor(name, step) {
+  try {
+    setTab("editor"); // the 3D view needs its size
+    await editor.open(name, step);
+  } catch (e) { setTab("home"); menu.message(e.message); }
+}
+function leaveEditor(name, changed) {
+  setTab("home");
+  // An aircraft that is loaded has to be built again. Otherwise only the menus are out of date.
+  if (changed && hello && hello.current === name) selectVehicle(name);
+  else link.send({ type: "hangar" });
+}
+let flyNext = false; // from the editor straight to the start position
 
 // ---------------------------------------------------------------- start, pause and countdown
 let countdown = null;
@@ -137,11 +193,12 @@ function openWindow(id) {
   if (id === "controls") controls.open();
   else if (!$(id).open) $(id).showModal();
 }
+let loading = null; // the aircraft that was asked for
 let relaunch = false; // the aircraft was changed on the game screen: wait at the start with the new one
 function selectVehicle(name) {
   relaunch = phase !== "menu";
-  const v = hello.vehicles.find((x) => x.name === name);
-  menu.setLoading(`Loading ${v ? v.title : name}. The first time takes a few seconds.`);
+  menu.setLoading(hello.vehicles.find((x) => x.name === name) || menu.own.find((x) => x.name === name) || { title: name });
+  loading = name;
   toast(`loading ${name} (first time compiles, a few seconds)…`);
   link.send({ type: "vehicle", name, spawn: $("spawn").value });
 }
@@ -151,6 +208,10 @@ bindSelect(settings, "hud", $("sel-hud"));
 bindSelect(settings, "camera", $("sel-camera"));
 buildChoices(settings, "hud", $("set-hud"));
 buildChoices(settings, "camera", $("set-camera"));
+buildChoices(settings, "battery", $("set-battery"));
+function sendBattery() { link.send({ type: "battery", endless: settings.battery === "endless" }); }
+let sentBattery = settings.battery;
+settings.on(() => { if (settings.battery !== sentBattery) { sentBattery = settings.battery; sendBattery(); } });
 $("btn-settings").addEventListener("click", () => openWindow("settings"));
 $("btn-controls").addEventListener("click", () => openWindow("controls"));
 settings.on(() => {
@@ -173,11 +234,11 @@ ghosts.onChange(() => {
 // The ghost flies on the race clock; without a course on the time since the reset. Before the
 // clock starts (practice) it waits in the start gate.
 let clockStart = 0;
-function ghostTime(f) {
-  if (f.race && f.race.clock === null) return 0;
+function ghostStart(f) {
+  if (f.race && f.race.clock === null) return Infinity;
   if (!f.race) clockStart = 0;
   else if (!f.race.result) clockStart = f.t - f.race.clock;
-  return f.t - clockStart;
+  return clockStart;
 }
 
 function toast(msg) {
@@ -201,8 +262,14 @@ link.on("hello", (m) => {
   }
   if (m.current) sel.value = m.current;
   sel.disabled = !(m.vehicles || []).length;
+  const quad = !!m.info && m.info.kind === "multirotor";
+  $("btn-tune").classList.toggle("hidden", !quad);
+  if (designer.docked && !(quad && designer.quad === m.current)) designer.dock(false);
   updateSpawns(m.info, m.spawn);
-  menu.setLoading("");
+  const arrived = loading !== null && m.current === loading;
+  if (!loading || arrived || m.failed === loading) { menu.setLoading(null); loading = null; }
+  if (m.failed) { toast(`${m.failed} can't be loaded: ${m.reason}`); flyNext = false; }
+  if (!!m.endless !== (settings.battery === "endless")) sendBattery();
   $("chk-record").checked = !!m.recording;
   analyze.worlds = m.worlds || [];
   if (m.info) live.setVehicle(m.info.visual);
@@ -219,7 +286,7 @@ link.on("hello", (m) => {
     if (m.info) ghosts.refresh(m.world.name, m.current);
     if (phase === "menu") analyze.card(m.world);
   }
-  if (relaunch && phase !== "menu") toStart();
+  if ((relaunch && phase !== "menu") || (flyNext && arrived)) { flyNext = false; toStart(); }
   relaunch = false;
   resetDisplays();
 });
@@ -251,7 +318,7 @@ link.on("frame", (f) => {
   $("st-gates").textContent = raceText(race);
   $("st-gates").className = `pill race${!race ? " hidden" : race.valid ? "" : " bad"}`;
   live.setRace(race);
-  live.ghostTime = ghostTime(f);
+  live.ghostStart = ghostStart(f);
   live.update(f);
 });
 function raceText(race) {
@@ -299,7 +366,8 @@ keys.on(() => { // the keys named on the screen
 });
 
 // ---------------------------------------------------------------- HUD
-function updateHUD(f, c) {
+function updateHUD(c) {
+  const f = live.shown();
   // Mode the flight controller actually uses (a vehicle may lock it), else the switch.
   const mode = f.controls && f.controls.mode !== undefined && !f.hold ? f.controls.mode : c.mode;
   const multirotor = hello && hello.info && hello.info.kind === "multirotor";
@@ -328,18 +396,20 @@ let tPrev = performance.now();
 function loop(now) {
   const dt = Math.min(0.1, (now - tPrev) / 1000);
   tPrev = now;
+  input.aircraft = tab === "editor" && editor.isOpen ? editor.name : hello && hello.current; // whose channels count
   const c = input.poll(dt);
   if (phase === "flying") link.send({ type: "controls", ...c, seq: seq++ });
   $("st-input").textContent = input.label();
   $("st-input").className = input.pad ? "pill good" : "pill";
-  if (tab === "live") { live.render(dt); if (lastFrame) updateHUD(lastFrame, c); }
-  else if (tab === "home") { if (hello) { live.render(dt); analyze.mini.render(); } }
+  if (tab === "live") { live.render(dt, now); if (lastFrame) updateHUD(c); }
+  else if (tab === "home") { if (hello) { live.render(dt, now); analyze.mini.render(); } }
   else if (tab === "analyze") analyze.render(dt);
+  else if (tab === "editor") editor.frame(dt, c);
   if (phase === "ready" || phase === "paused") { if (tab === "live" && !windowOpen()) startWindow.update(c.sticks[3]); }
   if (controls.isOpen) controls.update(c);
   requestAnimationFrame(loop);
 }
 setPhase("menu");
-window.aircraftsim = { link, input, live, analyze, settings, keys, controls, menu, fpv, ghosts, results, phase: () => phase }; // for the console
+window.aircraftsim = { editor, designer, link, input, live, analyze, settings, keys, controls, menu, fpv, ghosts, results, phase: () => phase }; // for the console
 requestAnimationFrame(loop);
 addEventListener("gamepadconnected", (e) => { toast(`Controller: ${e.gamepad.id}`); });

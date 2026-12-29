@@ -2,7 +2,7 @@
 // The picture behind it is never darkened; a thin dark rim keeps the lines readable.
 // The horizon, the ladder and the flight-path marker use the camera's focal length, so they
 // lie exactly on the scene in the cockpit camera. In other cameras they are an instrument.
-import { heading, heading3, signed } from "./classic.js";
+import { battery, heading, heading3, signed } from "./classic.js";
 
 const GREEN = "#2dff55", MAGENTA = "#ff4df0", ALERT = "#ff5a4a";
 const FONT = '"Roboto Condensed", "Bahnschrift", "DIN Alternate", "Arial Narrow", sans-serif';
@@ -97,7 +97,7 @@ export class FpvHud {
 
   // Horizon with compass points and the pitch ladder, both rolled with the bank angle.
   _horizon(f) {
-    const { g, k, focal } = this, [phi, theta, psi] = f.euler, R = Math.hypot(this.w, this.h);
+    const { g, k, focal } = this, [phi, theta, psi] = f.view || f.euler, R = Math.hypot(this.w, this.h);
     const y = (el) => -focal * Math.tan(el * RAD - theta); // elevation above the horizon [deg]
     g.save();
     g.rotate(-phi);
@@ -142,7 +142,7 @@ export class FpvHud {
     for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) this.line([x * r, y * r], [x * r * 2.1, y * r * 2.1]);
     this.text(`Pitch ${(f.euler[1] / RAD).toFixed(0)} >`, -168 * k, 0, 21, "right");
     // Flight-path marker: where the aircraft is actually going.
-    const v = toBody(f.quat, f.vel_ned);
+    const v = toBody(f.look || f.quat, f.vel_ned);
     if (Math.hypot(...v) > 1.5 && v[0] > 0.2) {
       const lim = Math.min(this.w, this.h) * 0.42;
       const x = (focal * v[1]) / v[0], y = (focal * v[2]) / v[0], over = Math.max(1, Math.hypot(x, y) / lim);
@@ -235,6 +235,12 @@ export class FpvHud {
     this.text(`VS: ${signed(-f.vel_ned[2])} m/s`, -x, -y + 2 * dy, 19, "left");
     this.text(`Camera: ${s.camera}`, x, -y, 19, "right");
     this.text(`Thr: ${(s.throttle * 100).toFixed(0)}%`, -x, y - dy, 26, "left", 700);
+    const b = battery(f);
+    if (b) {
+      this.pen(b.level === "empty" ? ALERT : b.level === "low" ? "#ffd23e" : GREEN);
+      this.text(`Bat: ${b.percent}`, -x, y - 2.2 * dy, 26, "left", 700);
+      this.text(b.detail, -x + 118 * k, y - 2.2 * dy, 19, "left");
+    }
     this.pen(lost ? ALERT : GREEN);
     this.text(`Link: ${lost ? "lost" : s.waiting ? "waiting" : "strong"}`, -x, y, 19, "left");
     this.pen(GREEN);

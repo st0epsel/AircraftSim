@@ -1,0 +1,31 @@
+"""Virtual wind tunnel (docs/concepts/wind-tunnel.md): ``base`` what a flow solver has to do,
+``openfoam`` the first one, ``sweep`` which points are computed, ``picture`` what the flow
+looks like there, ``fit`` the aerodynamic table."""
+
+from __future__ import annotations
+
+import argparse
+
+
+def options(p: argparse.ArgumentParser):
+    p.add_argument("name", help="folder name of the aircraft (aircraftsim list)")
+    p.add_argument("--mesh", choices=("coarse", "medium", "fine", "own"),
+                   default="medium", help="own: as set in the editor")  # fmt: skip
+    p.add_argument(
+        "--full",
+        action="store_true",
+        help="a full table for every control surface, instead of one run each",
+    )
+    p.add_argument("--alpha", type=float, help="only one test at this angle of attack")
+    p.add_argument("--beta", type=float, default=0.0, help="its sideslip (default 0)")
+    p.add_argument(
+        "--deflect",
+        nargs="*",
+        default=[],
+        metavar="ID=DEG",
+        help="its control surfaces: s1=10 s2=10",
+    )
+    p.add_argument(
+        "--mesh-only", action="store_true", help="only build the mesh (with --deflect, --beta)"
+    )
+    p.add_argument("--cores", type=int, help="processes (default: all real cores)")

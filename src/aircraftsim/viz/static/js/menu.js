@@ -1,4 +1,5 @@
 // Start screen: four cards (aircraft, map, fly, analyze) and the pages behind the first two.
+import { api } from "./api.js";
 import { aircraftPicture, worldPicture } from "./pictures.js";
 
 const $ = (id) => document.getElementById(id);
@@ -14,16 +15,18 @@ export const spawnName = (s) => (SPAWNS[s] || [s])[0];
 const mass = (kg) => (kg < 1 ? `${(kg * 1000).toFixed(0)} g` : `${kg.toFixed(kg < 100 ? 1 : 0)} kg`);
 const size = (m) => (m < 1 ? `${(m * 100).toFixed(0)} cm` : `${m.toFixed(2)} m`);
 
+const minutes = (s) => (s.endurance ? [["Battery lasts", `${(s.endurance / 60).toFixed(0)} min`]] : []);
 // Basic characteristics as [label, value]; the first three go on the start screen.
 function facts(v) {
-  const s = v.stats || {};
+  if (!v.stats) return [];
+  const s = v.stats;
   if (v.kind === "multirotor") {
     return [["Weight", mass(s.mass)], ["Motor to motor", size(s.diagonal)], ["Thrust / weight", s.thrust_to_weight.toFixed(1)],
-      ["Rotors", `${s.rotors} × ${size(s.rotor_diameter)}`]];
+      ["Rotors", `${s.rotors} × ${size(s.rotor_diameter)}`], ...(v.controller ? [["Controller", v.controller]] : []), ...minutes(s)];
   }
   return [["Weight", mass(s.mass)], ["Wing span", size(s.span)], ["Cruise speed", `${s.cruise_speed.toFixed(0)} m/s`],
     ["Length", size(s.length)], ["Wing area", `${s.wing_area.toFixed(s.wing_area < 10 ? 2 : 1)} m²`],
-    ["Wing loading", `${s.wing_loading.toFixed(1)} kg/m²`], ["Aspect ratio", s.aspect_ratio.toFixed(1)]];
+    ["Wing loading", `${s.wing_loading.toFixed(1)} kg/m²`], ["Aspect ratio", s.aspect_ratio.toFixed(1)], ...minutes(s)];
 }
 
 function el(tag, cls, text) {
@@ -45,26 +48,32 @@ const queue = [];
 function picture(img, make) {
   if (queue.push([img, make]) === 1) setTimeout(drain, 0);
 }
-function drain() {
+async function drain() {
   const [img, make] = queue[0];
-  try { img.src = make(); } catch (e) { console.warn("picture failed", e); }
+  try { img.src = await make(); } catch (e) { console.warn("picture failed", e); }
   queue.shift();
   if (queue.length) setTimeout(drain, 0);
 }
 
 export class Menu {
-  // actions: aircraft(name), world(name), spawn(name), fly(), settings(), controls(), ghosts(), analyze()
+  // actions: aircraft(name), world(name), spawn(name), fly(), settings(), controls(), ghosts(), analyze(), edit(name), controllers()
   constructor(actions) {
     this.actions = actions;
     this.hello = null;
     this.loading = false;
+    this.own = []; // aircraft of the hangar, finished or not
+    document.querySelectorAll("#new-aircraft [data-kind]").forEach((b) => b.addEventListener("click", () => this._create(b.dataset.kind)));
     $("card-aircraft").addEventListener("click", () => this.show("aircraft"));
     $("card-map").addEventListener("click", () => this.show("map"));
     $("card-fly").addEventListener("click", () => actions.fly());
     $("card-analyze").addEventListener("click", () => actions.analyze());
+    $("menu-controllers").addEventListener("click", () => actions.controllers());
     $("menu-ghosts").addEventListener("click", () => this.show("ghosts"));
     $("menu-settings").addEventListener("click", () => actions.settings());
     $("menu-controls").addEventListener("click", () => actions.controls());
+    let later = null; // the card's picture has the shape of the card
+    new ResizeObserver(() => { clearTimeout(later); later = setTimeout(() => this.shown && $("aircraft-img").parentElement.clientWidth && this._aircraftCard(this.shown), 250); })
+      .observe($("aircraft-img").parentElement);
     document.querySelectorAll("#tab-home .back").forEach((b) => b.addEventListener("click", () => this.show("start")));
   }
 
@@ -83,11 +92,20 @@ export class Menu {
     return [...new Set(names)].join(", ");
   }
 
-  setLoading(text) {
-    this.loading = !!text;
-    $("menu-loading").classList.toggle("hidden", !text);
-    $("menu-loading-text").textContent = text || "";
-    $("card-fly").disabled = !!text;
+  // While an aircraft is being loaded: the note covers its picture, which is already the new one.
+  setLoading(vehicle) {
+    this.loading = !!vehicle;
+    $("menu-loading").classList.toggle("hidden", !vehicle);
+    $("card-aircraft").classList.toggle("loading", !!vehicle);
+    $("card-fly").disabled = !!vehicle;
+    if (vehicle) this._aircraftCard(vehicle);
+  }
+  _aircraftCard(v) {
+    $("aircraft-name").textContent = v.title;
+    fillFacts($("aircraft-facts"), facts(v).slice(0, 3));
+    this.shown = v;
+    const box = $("aircraft-img").parentElement;
+    if (v.visual) picture($("aircraft-img"), () => aircraftPicture(v.visual, box.clientHeight ? box.clientWidth / box.clientHeight : 1));
   }
 
   // Take over what the server says is selected.
@@ -96,9 +114,7 @@ export class Menu {
     this.spawn = spawn;
     const v = hello.vehicles.find((x) => x.name === hello.current), w = hello.world;
     if (!v || !w) return;
-    $("aircraft-name").textContent = v.title;
-    fillFacts($("aircraft-facts"), facts(v).slice(0, 3));
-    picture($("aircraft-img"), () => aircraftPicture(v.visual));
+    this._aircraftCard(v);
     $("map-name").textContent = w.title;
     $("map-facts").replaceChildren(el("span", "wide", w.description));
     picture($("map-img"), () => worldPicture(w));
@@ -128,9 +144,53 @@ export class Menu {
     return b;
   }
 
+  // Your own aircraft: also those that can't fly yet, with buttons to change them.
+  async _ownAircraft() {
+    try { this.own = (await api("/hangar")).aircraft; } catch (e) { return this.message(e.message); }
+    const h = this.hello, add = el("button", "option new");
+    add.append(el("span", "plus", "+"), el("span", "card-name", "New aircraft"), el("p", "", "Import your own model, or start from a quad."));
+    add.addEventListener("click", () => { $("new-name").value = ""; $("new-message").textContent = ""; $("new-aircraft").showModal(); });
+    $("own-grid").replaceChildren(...this.own.map((a) => {
+      const v = h.vehicles.find((x) => x.name === a.name), box = el("div", `option own${a.name === h.current ? " active" : ""}`), main = el("button", "option-main");
+      const pic = el("span", "picture"), img = el("img"), f = el("span", "facts");
+      img.alt = ""; pic.append(img);
+      if (a.visual) picture(img, () => aircraftPicture(a.visual));
+      main.append(pic, el("span", "card-name", a.title), el("p", a.ready ? "" : "warn", a.ready ? a.description || "Your own aircraft." : `Not finished: ${a.problems[0] || ""}`), f);
+      if (v) fillFacts(f, facts(v));
+      main.addEventListener("click", () => { if (!v || this.loading) return this._edit(a); this.show("start"); if (a.name !== h.current) this.actions.aircraft(a.name); });
+      const button = (text, go, cls = "") => { const b = el("button", `ed-button ${cls}`, text); b.addEventListener("click", () => go(b)); return b; };
+      const row = el("div", "btnrow");
+      row.append(button("Edit", () => this._edit(a)), button("Controls", () => this._edit(a, "controls")), button("Copy", () => this._change(async () => {
+        this.actions.copied(a.name, (await api(`/hangar/${a.name}/duplicate`, { method: "POST", json: {} })).name);
+      })), button("Delete", (b) => {
+        if (b.dataset.sure) return this._change(async () => { await api(`/hangar/${a.name}`, { method: "DELETE" }); this.actions.deleted(a.name); if (a.name === h.current) this.actions.aircraft(h.vehicles.find((x) => !x.own).name); });
+        b.dataset.sure = "1"; b.textContent = "Delete for good?";
+        setTimeout(() => { delete b.dataset.sure; b.textContent = "Delete"; }, 4000);
+      }, "danger"));
+      box.append(main, row);
+      return box;
+    }), add);
+  }
+  _edit(a, step) { if (a.damaged) this.message(a.problems[0]); else if (!this.loading) this.actions.edit(a.name, step); }
+  async _change(fn) {
+    this.message("");
+    try { await fn(); } catch (e) { this.message(e.message); }
+    this.actions.refresh();
+    this._ownAircraft();
+  }
+  async _create(kind) {
+    try {
+      const a = await api("/hangar", { method: "POST", json: { title: $("new-name").value.trim() || (kind === "multirotor" ? "My quad" : "My aircraft"), kind } });
+      $("new-aircraft").close();
+      this.actions.edit(a.name);
+    } catch (e) { $("new-message").textContent = e.message; }
+  }
+  message(text) { $("menu-message").textContent = text; }
+
   _aircraftPage() {
     const h = this.hello;
-    $("aircraft-grid").replaceChildren(...h.vehicles.map((v) =>
+    this._ownAircraft();
+    $("aircraft-grid").replaceChildren(...h.vehicles.filter((v) => !v.own).map((v) =>
       this._option(v.name === h.current, () => aircraftPicture(v.visual), v.title, v.description || "", facts(v), () => {
         if (this.loading) return;
         this.show("start");

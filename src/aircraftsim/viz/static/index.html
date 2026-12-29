@@ -8,7 +8,8 @@
 <script type="importmap">
 { "imports": {
     "three": "/static/vendor/three/three.module.js",
-    "three/OrbitControls": "/static/vendor/three/OrbitControls.js"
+    "three/OrbitControls": "/static/vendor/three/OrbitControls.js",
+    "three/TransformControls": "/static/vendor/three/TransformControls.js"
 } }
 </script>
 </head>
@@ -27,6 +28,7 @@
     <label class="chk" title="Show a recorded aircraft to race against. Choose it on the start screen under Ghost and lines."><input type="checkbox" id="chk-ghost"> Include ghost</label>
     <label class="chk" title="Telemetry display"><span class="lbl">HUD</span> <select id="sel-hud"></select></label>
     <label class="chk" id="lbl-camera"><span class="lbl">Camera</span> <select id="sel-camera"></select></label>
+    <button id="btn-tune" class="hidden" title="Change the flight controller of the quad while it flies">Tune</button>
     <button id="btn-controls" title="Controls: keys, RC transmitter">Controls</button>
     <button id="btn-settings" title="Settings: telemetry display, camera, recording">⚙ Settings</button>
   </div>
@@ -42,7 +44,8 @@
       <div class="menu-cards">
         <button class="big-card" id="card-aircraft">
           <span class="card-title">Aircraft</span>
-          <span class="picture"><img id="aircraft-img" alt=""></span>
+          <span class="picture"><img id="aircraft-img" alt="">
+            <span id="menu-loading" class="hidden" role="status"><span class="spinner"></span><b>Loading aircraft…</b><small>The first time takes a few seconds.</small></span></span>
           <span class="card-name" id="aircraft-name">–</span>
           <span class="facts" id="aircraft-facts"></span>
           <span class="card-action">Change aircraft</span>
@@ -83,7 +86,10 @@
       <table id="ghost-table"></table>
     </div>
     <div id="menu-aircraft" class="menu-page hidden">
-      <div class="menu-head"><button class="menu-button back">← Back</button><h2>Choose an aircraft</h2></div>
+      <div class="menu-head"><button class="menu-button back">← Back</button><h2>Choose an aircraft</h2><button class="menu-button" id="menu-controllers">Quad flight controllers</button><span class="warn" id="menu-message" role="status"></span></div>
+      <h2 id="own-title">Your aircraft</h2>
+      <div class="option-grid" id="own-grid"></div>
+      <h2>Built in</h2>
       <div class="option-grid" id="aircraft-grid"></div>
     </div>
     <div id="menu-map" class="menu-page hidden">
@@ -92,7 +98,6 @@
       <h2>Start</h2>
       <div class="start-row" id="spawn-row"></div>
     </div>
-    <div id="menu-loading" class="hidden"><span class="spinner"></span><span id="menu-loading-text"></span></div>
   </section>
 
   <section id="tab-live" class="tab">
@@ -112,6 +117,7 @@
       <canvas class="compass"></canvas>
       <canvas class="adi" width="220" height="220"></canvas>
       <div class="hud-bottom">
+        <div class="hud-battery hidden"><span class="cell"><i></i></span><b></b><small></small></div>
         <canvas id="hud-sticks" width="260" height="110"></canvas>
         <div class="hud-row"><span id="hud-mode">MANUAL</span> · t=<span id="hud-t">0</span>s · <span id="hud-cam"></span> (<span data-key="camera">C</span>)</div>
       </div>
@@ -137,6 +143,7 @@
         <button id="start-menu" class="menu-button">Menu</button>
       </div>
     </div>
+    <aside id="tune-dock"></aside>
     <div id="live-msg" class="toast hidden"></div>
     <div id="crash-banner" class="hidden"><b>CRASH</b><span id="crash-msg"></span><small id="crash-note"></small></div>
     <div id="result" class="hidden">
@@ -148,6 +155,69 @@
       <small id="result-note"></small>
       <div class="menu-row"><button id="result-again" class="menu-button go">Try again (<span data-key="reset">R</span>)</button><button id="result-menu" class="menu-button">Menu</button></div>
     </div>
+  </section>
+
+  <section id="tab-editor" class="tab">
+    <aside id="ed-left">
+      <button class="menu-button" id="ed-back">← Back</button>
+      <h2 id="ed-title"></h2>
+      <nav id="ed-steps"></nav>
+      <div id="ed-notes"></div>
+    </aside>
+    <div id="ed-stage">
+      <canvas id="ed-canvas"></canvas>
+      <div id="ed-tools">
+        <div id="ed-views" class="segments"><button data-view="3d">3D</button><button data-view="front">Front</button><button data-view="side">Side</button><button data-view="top">Top</button></div>
+        <div id="ed-tool" class="segments hidden"><button data-tool="translate" class="active" title="Drag the arrows (R changes between both)">Move</button><button data-tool="rotate" title="Drag the rings (R changes between both)">Rotate</button></div>
+        <label class="chk"><input type="checkbox" id="ed-xray"> See through</label>
+        <button class="ed-button" id="ed-undo" title="Ctrl+Z">Undo</button><button class="ed-button" id="ed-redo" title="Ctrl+Y">Redo</button>
+        <span id="ed-status" role="status"></span>
+      </div>
+      <div id="ed-inset" class="hidden"><span>What this camera sees</span></div>
+      <div id="ed-flow" class="hidden">
+        <div class="fl-head"><b id="fl-title"></b><span id="fl-values"></span><button id="fl-close" title="Back to the model">✕</button></div>
+        <div class="fl-tools">
+          <button class="ed-button" id="fl-prev" title="Previous angle">◀</button><button class="ed-button" id="fl-play">▶ Play the angles</button><button class="ed-button" id="fl-next" title="Next angle">▶</button>
+          <label>Cuts <select id="fl-cuts"><option value="speed">speed</option><option value="cp">pressure</option><option value="off">off</option></select></label>
+          <label class="chk"><input type="checkbox" id="fl-lines" checked> Streamlines</label>
+          <label class="chk"><input type="checkbox" id="fl-skin" checked> Pressure on the skin</label>
+          <button class="ed-button" id="fl-mesh" title="The mesh this was computed on">Show its mesh</button>
+        </div>
+        <div id="fl-legend"></div>
+      </div>
+      <div id="ed-grid" class="hidden">
+        <div class="fl-head"><b id="gr-title"></b><span id="gr-values"></span><button id="gr-close" title="Back to the model">✕</button></div>
+        <div id="gr-planes"></div>
+        <div class="fl-tools"><label class="chk" id="gr-cells"><input type="checkbox" id="gr-skin" checked> Cells on the skin</label>
+          <label class="chk"><input type="checkbox" id="gr-found"> What was refined</label><span id="gr-found-key"></span></div>
+        <div id="gr-facts"></div>
+        <div id="gr-legend"></div>
+      </div>
+      <div id="ed-hover"></div>
+      <div id="ed-key"><span><i class="cg"></i> centre of gravity</span><span><i class="np"></i> neutral point</span></div>
+    </div>
+    <div id="ed-panel" class="ed-form"></div>
+  </section>
+
+  <section id="tab-controllers" class="tab">
+    <aside id="ct-left">
+      <button class="menu-button" id="ct-back">← Back</button>
+      <h2>Flight controllers</h2>
+      <nav id="ct-list"></nav>
+      <button class="ed-button" id="ct-new" title="A new design with the values of the one shown">+ Copy of this one</button>
+    </aside>
+    <div id="ct-stage">
+      <div id="ct-tools">
+        <label>Shown on <select id="ct-quad"></select></label>
+        <div id="ct-size" class="segments"><button data-size="small">Small step</button><button data-size="full">Full stick</button></div>
+        <label>Compare with <select id="ct-compare"></select></label>
+        <button class="ed-button" id="ct-undo" title="Ctrl+Z">Undo</button><button class="ed-button" id="ct-redo" title="Ctrl+Y">Redo</button>
+        <p class="ct-status" role="status"></p>
+      </div>
+      <div id="ct-wait" role="status"><span class="spinner"></span> Flying test steps … the first time takes a few seconds.</div>
+      <div id="ct-charts"></div>
+    </div>
+    <div id="ct-slot"><div id="ct-panel" class="ed-form"></div></div>
   </section>
 
   <section id="tab-analyze" class="tab">
@@ -221,6 +291,7 @@
         </div>
       </div>
       <div>
+        <p class="hint" id="pad-own"></p>
         <div class="card" id="pad-channels"></div>
         <div class="card">
           <h3>Response of pitch, roll and yaw</h3>
@@ -232,12 +303,25 @@
   </div>
 </dialog>
 
+<dialog id="new-aircraft">
+  <h2>New aircraft</h2>
+  <label class="field"><span>Name</span><input type="text" id="new-name" maxlength="80" placeholder="My aircraft"></label>
+  <div class="choices">
+    <button class="choice" data-kind="fixed_wing"><b>Aeroplane</b><span>Starts with your model as STL files. Any number of motors.</span></button>
+    <button class="choice" data-kind="multirotor"><b>Quad</b><span>Starts as a 5-inch quad that flies at once. Change what you like.</span></button>
+  </div>
+  <p class="hint warn" id="new-message"></p>
+  <form method="dialog"><button class="menu-button">Cancel</button></form>
+</dialog>
+
 <dialog id="settings">
   <h2>Settings</h2>
   <h3>Telemetry display</h3>
   <div class="choices" id="set-hud"></div>
   <h3>Camera</h3>
   <div class="choices" id="set-camera"></div>
+  <h3>Battery (aircraft that have one)</h3>
+  <div class="choices" id="set-battery"></div>
   <h3>Recording</h3>
   <label class="chk"><input type="checkbox" id="chk-record"> Record every flight in the logs folder</label>
   <form method="dialog"><button class="menu-button">Done</button></form>

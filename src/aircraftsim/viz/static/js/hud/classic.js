@@ -107,6 +107,15 @@ export function drawCompass(canvas, psi) {
   g.fillText(heading3(psi), c, s + 21.5);
 }
 
+// Battery of the aircraft, or null if it has none. level: "" | "low" (< 30 %) | "empty" (< 15 %)
+export function battery(f) {
+  const b = f.extra && f.extra.battery;
+  if (!b) return null;
+  const [charge, volts, amps] = b;
+  return { charge, volts, amps, endless: !!f.extra.endless, level: f.extra.endless || charge >= 0.3 ? "" : charge >= 0.15 ? "low" : "empty",
+    percent: f.extra.endless ? "∞" : `${Math.max(0, charge * 100).toFixed(0)} %`, detail: `${volts.toFixed(1)} V · ${amps.toFixed(amps < 9.95 ? 1 : 0)} A` };
+}
+
 export class ClassicHud {
   constructor(root) {
     this.root = root;
@@ -117,12 +126,20 @@ export class ClassicHud {
     this.adi = q(".adi");
     this.left = q(".row-left");
     this.right = q(".row-right");
+    this.battery = q(".hud-battery");
   }
   draw({ f }) {
     this.speed.draw(f.airspeed);
     this.height.draw(f.height_agl);
     this.left.textContent = `α ${signed(deg(f.alpha))}°  β ${signed(deg(f.beta))}°`;
     this.right.textContent = `climb ${signed(-f.vel_ned[2])} m/s`;
+    const b = battery(f);
+    this.battery.className = `hud-battery ${b ? b.level : "hidden"}`;
+    if (b) {
+      this.battery.querySelector("i").style.width = `${b.endless ? 100 : Math.max(0, 100 * b.charge)}%`;
+      this.battery.querySelector("b").textContent = b.percent;
+      this.battery.querySelector("small").textContent = b.detail;
+    }
     drawCompass(this.compass, f.euler[2]);
     drawADI(this.adi, f.euler);
   }

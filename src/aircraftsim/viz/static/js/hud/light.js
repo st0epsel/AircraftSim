@@ -1,7 +1,7 @@
 // FPV light: an open head-up display in soft green like the one of a camera drone, without
 // darkening the picture. Bank scale on top, speed and height tapes, radar with the course at
 // the bottom left, compass and throttle gauge at the bottom centre. SI units.
-import { heading, signed } from "./classic.js";
+import { battery, heading, signed } from "./classic.js";
 import { FpvHud } from "./fpv.js";
 
 const SOFT = "#b4f5bd", WHITE = "#ffffff", RED = "#ff3b3b", PLATE = "rgba(24,52,44,.38)";
@@ -23,6 +23,7 @@ export class LightHud extends FpvHud {
     this._heightTape(s.f);
     this._compass(s.f);
     this._throttle(s);
+    this._battery(s.f);
     this._radar(s);
     this._bar(s);
     g.shadowBlur = 0;
@@ -43,7 +44,7 @@ export class LightHud extends FpvHud {
 
   // Pitch ladder and horizon on the scene, sight in the middle of the screen.
   _ladder(f) {
-    const { g, k, focal } = this, [phi, theta] = f.euler, pitch = theta / RAD;
+    const { g, k, focal } = this, [phi, theta] = f.view || f.euler, pitch = theta / RAD;
     g.save();
     g.rotate(-phi);
     this.pen();
@@ -147,6 +148,21 @@ export class LightHud extends FpvHud {
     this.text(armed ? `${(throttle * 100).toFixed(0)}%` : "OFF", 0, y0 - 16 * k, 24);
     this.pen(WHITE);
     this.text("THR", 0, y0 + 9 * k, 14);
+  }
+
+  // Beside the throttle: a battery that empties, with the figures below.
+  _battery(f) {
+    const b = battery(f);
+    if (!b) return;
+    const { g, k } = this, x = 172 * k, y = this.gaugeAt() - 44 * k, w = 58 * k, h = 26 * k;
+    const color = b.level === "empty" ? RED : b.level === "low" ? "#ffd23e" : SOFT;
+    this.pen(color, 2);
+    g.beginPath(); g.roundRect(x, y, w, h, 5 * k); g.fillStyle = PLATE; g.fill(); g.stroke();
+    g.fillStyle = color;
+    g.fillRect(x + w + 2 * k, y + 8 * k, 4 * k, h - 16 * k);
+    g.fillRect(x + 4 * k, y + 4 * k, (w - 8 * k) * (b.endless ? 1 : Math.max(0, b.charge)), h - 8 * k);
+    this.text(b.percent, x + w + 14 * k, y + h / 2, 22, "left");
+    this.text(b.detail, x, y + h + 17 * k, 16, "left");
   }
 
   // Map around the aircraft, heading up: course line, gates (next one large), start point.

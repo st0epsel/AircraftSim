@@ -5,14 +5,14 @@ const STORE_KEY = "aircraftsim.keys.v1";
 
 // id: [group, name, default key]. Mode 2: left stick = throttle and yaw, right stick = pitch and roll.
 export const ACTIONS = {
-  throttle_up: ["left", "Throttle up", "ArrowUp"],
-  throttle_down: ["left", "Throttle down", "ArrowDown"],
-  yaw_left: ["left", "Yaw left", "ArrowLeft"],
-  yaw_right: ["left", "Yaw right", "ArrowRight"],
-  pitch_down: ["right", "Nose down", "KeyW"],
-  pitch_up: ["right", "Nose up", "KeyS"],
-  roll_left: ["right", "Roll left", "KeyA"],
-  roll_right: ["right", "Roll right", "KeyD"],
+  throttle_up: ["left", "Throttle up", "KeyW"],
+  throttle_down: ["left", "Throttle down", "KeyS"],
+  yaw_left: ["left", "Yaw left", "KeyA"],
+  yaw_right: ["left", "Yaw right", "KeyD"],
+  pitch_down: ["right", "Nose down", "ArrowUp"],
+  pitch_up: ["right", "Nose up", "ArrowDown"],
+  roll_left: ["right", "Roll left", "ArrowLeft"],
+  roll_right: ["right", "Roll right", "ArrowRight"],
   start: ["game", "Start / continue", "Enter"],
   pause: ["game", "Pause", "Escape"],
   reset: ["game", "Reset (back to the start)", "KeyR"],
@@ -24,6 +24,12 @@ export const ACTIONS = {
   flaps: ["aircraft", "Flaps", "KeyF"],
   brake: ["aircraft", "Brake (hold)", "KeyB"],
   arm: ["aircraft", "Arm / disarm", "KeyX"],
+};
+// The flying keys were the other way round at first (arrows = left stick). A map that still has
+// all of them gets the new ones; a map the pilot changed stays as it is.
+const FIRST = {
+  throttle_up: "ArrowUp", throttle_down: "ArrowDown", yaw_left: "ArrowLeft", yaw_right: "ArrowRight",
+  pitch_down: "KeyW", pitch_up: "KeyS", roll_left: "KeyA", roll_right: "KeyD",
 };
 // Slider settings: [default, min, max, step].
 export const FEEL = {
@@ -43,7 +49,9 @@ export class KeyMap {
     this.layout = null;
     let saved = {};
     try { saved = JSON.parse(localStorage.getItem(STORE_KEY)) || {}; } catch { /* ignore */ }
-    this._fill(saved.map || {}, saved.feel || {});
+    const map = { ...(saved.map || {}) };
+    if (!saved.sticks && Object.entries(FIRST).every(([id, code]) => map[id] === code)) for (const id of Object.keys(FIRST)) delete map[id];
+    this._fill(map, saved.feel || {});
     // Chrome and Edge know the letters of the keyboard layout (Z and Y are swapped on QWERTZ).
     const kb = navigator.keyboard;
     if (kb && kb.getLayoutMap) kb.getLayoutMap().then((m) => { this.layout = m; this._tell(); }).catch(() => {});
@@ -59,10 +67,19 @@ export class KeyMap {
   }
   _tell() { this.listeners.forEach((fn) => fn(this)); }
   _save() {
-    try { localStorage.setItem(STORE_KEY, JSON.stringify({ map: this.map, feel: this.feel })); } catch { /* ignore */ }
+    try { localStorage.setItem(STORE_KEY, JSON.stringify({ sticks: 2, map: this.map, feel: this.feel })); } catch { /* ignore */ }
     this._tell();
   }
   on(fn) { this.listeners.push(fn); fn(this); }
+
+  // The place of a pressed key. Some programs and add-ons send letters without it: take the letter.
+  static code(e) {
+    if (e.code && e.code !== "Unidentified") return e.code;
+    const k = e.key || "";
+    if (/^[a-z]$/i.test(k)) return `Key${k.toUpperCase()}`;
+    if (/^[0-9]$/.test(k)) return `Digit${k}`;
+    return /^(Arrow(Up|Down|Left|Right)|Enter|Escape|Tab|Backspace|Delete|Insert|Home|End|Page(Up|Down)|F\d+)$/.test(k) ? k : k === " " ? "Space" : null;
+  }
 
   action(code) { return Object.keys(this.map).find((id) => this.map[id] === code) || null; }
   // The number pad's Enter works like Enter, unless it has a function of its own.

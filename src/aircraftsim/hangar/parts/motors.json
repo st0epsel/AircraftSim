@@ -1,0 +1,157 @@
+{
+ "entries": [
+  {
+   "name": "T-Motor V2306 V2 KV2400",
+   "mass": 0.032,
+   "size": [
+    0.031,
+    0.0285,
+    0.0285
+   ],
+   "data": {
+    "kv": 2400,
+    "R": 0.049,
+    "i0": 1.85,
+    "i_max": 34.1,
+    "diameter": 0.0285
+   },
+   "source": "ligpower.com data sheet; resistance and weight: getfpv.com"
+  },
+  {
+   "name": "T-Motor V2306 V2 KV1950",
+   "mass": 0.032,
+   "size": [
+    0.031,
+    0.0285,
+    0.0285
+   ],
+   "data": {
+    "kv": 1950,
+    "R": 0.06,
+    "i0": 1.35,
+    "i_max": 38.1,
+    "diameter": 0.0285
+   },
+   "source": "ligpower.com data sheet; resistance: estimate"
+  },
+  {
+   "name": "T-Motor AT2308 KV2600",
+   "mass": 0.048,
+   "size": [
+    0.0405,
+    0.0288,
+    0.0288
+   ],
+   "data": {
+    "kv": 2600,
+    "R": 0.028,
+    "i0": 1.8,
+    "i_max": 28,
+    "diameter": 0.0288
+   },
+   "source": "store.tmotor.com data sheet"
+  },
+  {
+   "name": "T-Motor AT2308 KV1450",
+   "mass": 0.047,
+   "size": [
+    0.0405,
+    0.0288,
+    0.0288
+   ],
+   "data": {
+    "kv": 1450,
+    "R": 0.09,
+    "i0": 0.8,
+    "i_max": 23,
+    "diameter": 0.0288
+   },
+   "source": "store.tmotor.com data sheet"
+  },
+  {
+   "name": "T-Motor AT2312 KV1400",
+   "mass": 0.06,
+   "size": [
+    0.0445,
+    0.028399999999999998,
+    0.028399999999999998
+   ],
+   "data": {
+    "kv": 1400,
+    "R": 0.055,
+    "i0": 1.1,
+    "i_max": 30,
+    "diameter": 0.028399999999999998
+   },
+   "source": "store.tmotor.com data sheet"
+  },
+  {
+   "name": "T-Motor AT2312 KV1150",
+   "mass": 0.06,
+   "size": [
+    0.0445,
+    0.028399999999999998,
+    0.028399999999999998
+   ],
+   "data": {
+    "kv": 1150,
+    "R": 0.075,
+    "i0": 0.85,
+    "i_max": 25,
+    "diameter": 0.028399999999999998
+   },
+   "source": "store.tmotor.com data sheet"
+  },
+  {
+   "name": "T-Motor AT2814 KV1200",
+   "mass": 0.108,
+   "size": [
+    0.0545,
+    0.0352,
+    0.0352
+   ],
+   "data": {
+    "kv": 1200,
+    "R": 0.026,
+    "i0": 1.8,
+    "i_max": 55,
+    "diameter": 0.0352
+   },
+   "source": "store.tmotor.com data sheet"
+  },
+  {
+   "name": "T-Motor AT2814 KV1050",
+   "mass": 0.107,
+   "size": [
+    0.0545,
+    0.0352,
+    0.0352
+   ],
+   "data": {
+    "kv": 1050,
+    "R": 0.035,
+    "i0": 1.5,
+    "i_max": 50,
+    "diameter": 0.0352
+   },
+   "source": "store.tmotor.com data sheet"
+  },
+  {
+   "name": "T-Motor AT2814 KV900",
+   "mass": 0.108,
+   "size": [
+    0.0545,
+    0.0352,
+    0.0352
+   ],
+   "data": {
+    "kv": 900,
+    "R": 0.082,
+    "i0": 1.2,
+    "i_max": 45,
+    "diameter": 0.0352
+   },
+   "source": "store.tmotor.com data sheet"
+  }
+ ]
+}

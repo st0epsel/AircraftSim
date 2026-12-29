@@ -22,7 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..aircraft import REGISTRY
+from ..aircraft import AircraftEntry, lookup
 from ..sim.race import guide_run
 from ..sim.worlds import DEFAULT_WORLD, WORLDS
 from .recorder import list_logs, load_log
@@ -138,7 +138,7 @@ class RunStore:
         """Everything that can be shown in a world, the guide for ``vehicle`` first."""
         out = []
         if (w := WORLDS.get(world)) and w.course and (e := _entry(vehicle)):
-            g = _guide(world, e.name)
+            g = _guide(world, e)
             out.append({"id": "guide", "kind": "guide", "vehicle": vehicle, "title": e.title,
                         "time": g["time"], "created": ""})  # fmt: skip
         return out + self.runs(world) + self.flights(world)
@@ -150,7 +150,7 @@ class RunStore:
             if w is None or not w.course or e is None:
                 return None
             return {"id": ident, "vehicle": vehicle, "title": e.title, "visual": e.visual,
-                    **_guide(world, e.name)}  # fmt: skip
+                    **_guide(world, e)}  # fmt: skip
         kind, _, name = ident.partition("/")
         folder = {"run": self.dir, "flight": self.log_dir}.get(kind)
         if folder is None:
@@ -176,12 +176,14 @@ class RunStore:
 
 def _entry(vehicle: str):
     """Registry entry; the JSBSim reference uses that of our own C172P."""
-    return REGISTRY.get(vehicle) or (REGISTRY.get("c172p") if "c172p" in vehicle else None)
+    try:
+        return lookup(vehicle)
+    except (KeyError, ValueError, OSError):  # deleted, or an own aircraft that is unfinished
+        return lookup("c172p") if "c172p" in vehicle else None
 
 
 @lru_cache(maxsize=64)
-def _guide(world: str, vehicle: str) -> dict:
-    e = REGISTRY[vehicle]
+def _guide(world: str, e: AircraftEntry) -> dict:
     return guide_run(WORLDS[world].gates, e.kind, e.cruise_speed)
 
 

@@ -17,6 +17,7 @@ dependencies = [
 [project.optional-dependencies]
 cuda = ["jax[cuda12]>=0.4.30"]   # Linux / WSL2 with an NVIDIA GPU
 tools = ["aerosandbox>=4.2"]     # offline aero-table generation (tools/)
+editor = ["aerosandbox>=4.2"]    # quick aerodynamics estimate in the aircraft editor
 
 [project.scripts]
 aircraftsim = "aircraftsim.app.cli:main"

@@ -5,12 +5,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from functools import cache
+from functools import lru_cache
 
 from ..sim.crash import CrashLimits
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)  # hashed by identity
 class AircraftEntry:
     name: str
     title: str
@@ -136,10 +136,45 @@ def _registry() -> dict[str, AircraftEntry]:
 REGISTRY = _registry()
 
 
-@cache
+@lru_cache(maxsize=8)
+def _own(name: str, version: tuple) -> AircraftEntry:
+    from ..hangar.build import entry
+
+    return entry(name)
+
+
+def lookup(name: str) -> AircraftEntry:
+    """A built-in aircraft or one from the hangar (built again when its files have changed).
+    ``KeyError`` if there is none, ``hangar.build.BuildError`` if it can't fly yet."""
+    if name in REGISTRY:
+        return REGISTRY[name]
+    from ..hangar import spec
+
+    if not spec.valid_name(name) or name not in spec.names():
+        raise KeyError(name)
+    return _own(name, spec.version(name))
+
+
+def entries() -> list[AircraftEntry]:
+    """All aircraft that can fly."""
+    from ..hangar import spec
+
+    out = list(REGISTRY.values())
+    for name in spec.names():
+        try:
+            out.append(lookup(name))
+        except (ValueError, KeyError, OSError):  # unfinished, or a damaged file
+            continue
+    return out
+
+
 def stats(name: str) -> dict:
     """Basic characteristics from the built model, in SI units (None where not applicable)."""
-    e = REGISTRY[name]
+    return entry_stats(lookup(name))
+
+
+@lru_cache(maxsize=64)
+def entry_stats(e: AircraftEntry) -> dict:
     v = e.build()
     out = {"mass": float(v.mass)}
     if e.kind == "multirotor":
@@ -160,4 +195,6 @@ def stats(name: str) -> dict:
             "aspect_ratio": span**2 / area,
             "cruise_speed": e.cruise_speed,
         }
+    if e.extra.get("endurance"):
+        out["endurance"] = 60 * e.extra["endurance"]
     return out

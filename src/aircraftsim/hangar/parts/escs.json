@@ -1,0 +1,74 @@
+{
+ "entries": [
+  {
+   "name": "Hobbywing Skywalker 20A V2",
+   "mass": 0.02,
+   "size": [
+    0.045,
+    0.023,
+    0.008
+   ],
+   "data": {
+    "i_max": 20,
+    "R": 0.01
+   },
+   "source": "Hobbywing Skywalker V2 manual; resistance: estimate"
+  },
+  {
+   "name": "Hobbywing Skywalker 30A V2",
+   "mass": 0.033,
+   "size": [
+    0.06,
+    0.025,
+    0.008
+   ],
+   "data": {
+    "i_max": 30,
+    "R": 0.0067
+   },
+   "source": "Hobbywing Skywalker V2 manual; resistance: estimate"
+  },
+  {
+   "name": "Hobbywing Skywalker 40A V2",
+   "mass": 0.036,
+   "size": [
+    0.06,
+    0.025,
+    0.008
+   ],
+   "data": {
+    "i_max": 40,
+    "R": 0.005
+   },
+   "source": "Hobbywing Skywalker V2 manual; resistance: estimate"
+  },
+  {
+   "name": "Quad ESC 35 A (one motor)",
+   "mass": 0.004,
+   "size": [
+    0.03,
+    0.015,
+    0.005
+   ],
+   "data": {
+    "i_max": 35,
+    "R": 0.0057
+   },
+   "source": "typical value; resistance: estimate"
+  },
+  {
+   "name": "Quad ESC 50 A (one motor)",
+   "mass": 0.006,
+   "size": [
+    0.033,
+    0.016,
+    0.006
+   ],
+   "data": {
+    "i_max": 50,
+    "R": 0.004
+   },
+   "source": "typical value; resistance: estimate"
+  }
+ ]
+}

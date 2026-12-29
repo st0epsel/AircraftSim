@@ -2,13 +2,14 @@
 
 No CFD runs online. Every aircraft carries a **coefficient model**: a smooth function from flight state (α, β, rates, surface deflections, height) to six non-dimensional coefficients. Those are scaled by `q̄ S` (and by span `b` or chord `c` for moments) to give forces and moments. This page covers those models, where their numbers come from, and what happens near the stall and near the ground.
 
-Code: [fixed_wing.py](../../src/aircraftsim/fdm/models/fixed_wing.py) (`LinearAero`, `TableAero`), [jsbsim_aero.py](../../src/aircraftsim/fdm/models/jsbsim_aero.py) (`JSBSimAero`), [tools/gen_flying_wing_aero.py](../../tools/gen_flying_wing_aero.py).
+Code: [fixed_wing.py](../../src/aircraftsim/fdm/models/fixed_wing.py) (`LinearAero`, `TableAero`), [assembled.py](../../src/aircraftsim/fdm/models/assembled.py) (`SweepAero`), [jsbsim_aero.py](../../src/aircraftsim/fdm/models/jsbsim_aero.py) (`JSBSimAero`), [tools/gen_flying_wing_aero.py](../../tools/gen_flying_wing_aero.py).
 
 | Aircraft | Aero model | Source of the numbers |
 |---|---|---|
 | `aerosonde` | `LinearAero` | Beard & McLain, *Small Unmanned Aircraft*, App. E (2012 parameter set) |
 | `flying_wing` | `LinearAero` | Lift, drag and pitching moment fitted to the design's CFD runs (SolidWorks Flow Simulation virtual wind tunnel, [data/flying_wing_cfd.json](../../src/aircraftsim/aircraft/data/flying_wing_cfd.json)); damping, lateral and elevon derivatives from AeroSandbox 4.2 (vortex lattice + NeuralFoil). [data/flying_wing.json](../../src/aircraftsim/aircraft/data/flying_wing.json) records the method per coefficient |
 | `c172p` | `JSBSimAero` | JSBSim's c172p function trees, imported and evaluated in JAX |
+| your own (editor) | `SweepAero` | tables over α and β from the quick estimate or the [wind tunnel](wind-tunnel.md); see [aircraft editor](aircraft-editor.md#5-aerodynamics) |
 | `rc_trainer` (planned) | `TableAero` | α-scheduled tables, to be generated offline |
 
 ## 1. Coefficient build-up (`LinearAero`)
@@ -30,6 +31,18 @@ Our changes to the textbook model:
 - Lift and induced drag are multiplied by the ground-effect factors (section 4).
 
 Forces are rotated from stability axes into body axes. That is how the six coefficients become the force and moment in the [step](vehicle-dynamics.md#3-one-time-step).
+
+**`SweepAero`** (aircraft from the editor) has the same six coefficients as smooth tables:
+
+```
+C = C_static(α, β) + Σ rates · C_rate(α) + Σ surfaces C_surface(α, δ)        about a point fixed in the airframe
+```
+
+- The static table is interpolated with cubic Hermite splines in both directions, so its slope is continuous.
+- Each *physical* control surface has its own table. There is no detour over virtual ailerons and elevators.
+- The flow is evaluated at the reference point, and the moments are carried over to the centre of gravity: `M_cg = M_ref + r × F`. Moving the battery needs no new tables.
+- Outside the swept range the static table fades into three flat plates with the areas and centres of the real shape. Damping and surface effects continue at their last value.
+- Surfaces behind a propeller see its jet as extra dynamic pressure, `T / A_disc`.
 
 ## 2. Lift, stall and post-stall
 
@@ -97,13 +110,13 @@ The CFD wing has a slightly nose-down `C_m,ac` ≈ −0.02: the 4.5° washout al
 
 ## 4. Ground effect — is it respected?
 
-**Yes, for all three flying aircraft. `TableAero` doesn't have it yet.**
+**Yes, for all three flying aircraft and for aircraft from the editor. `TableAero` doesn't have it yet.**
 
 Near the ground, the ground plane blocks the downwash and the wing-tip vortices. Induced drag falls, and the effective lift slope rises, as if the wing had a larger aspect ratio. This is the "floating" in the flare.
 
 ![Ground effect on lift and induced drag](../../media/ground_effect.png)
 
-**`LinearAero`** (Aerosonde, flying wing) uses two classic results. With `h` the wing's height above ground:
+**`LinearAero`** (Aerosonde, flying wing) and **`SweepAero`** (editor) use two classic results. With `h` the wing's height above ground:
 
 ```
 induced drag × φ(h),   φ = (16 h/b)² / (1 + (16 h/b)²)        (Wieselsberger, in McCormick 1995)
@@ -129,6 +142,7 @@ The second formula means the ground acts as an increase of the effective aspect 
 | Flying-wing elevon reflex rigging | done (6.6° TE up, hands-off at 14 m/s) | — |
 | C172 JSBSim trees, α̇ filter, smooth stall hysteresis | done, matches JSBSim to 10⁻³ q̄S | — |
 | Reynolds-dependent C_D0 | constant at design Re | optional, if sys-ID shows a need |
-| Ground effect, lift and induced drag | done: `LinearAero` (formulas), `JSBSimAero` (tables) | `TableAero`: add the same factors when the RC trainer is built |
+| Smooth tables over α and β for aircraft from the editor | done (`SweepAero`) | — |
+| Ground effect, lift and induced drag | done: `LinearAero`, `SweepAero` (formulas), `JSBSimAero` (tables) | `TableAero`: add the same factors when the RC trainer is built |
 | Ground effect: bank and pitch dependence, tail downwash | not modelled | low priority |
 | Dynamic stall, wing drop, buffet | not modelled | needed only for spin or aerobatic training |

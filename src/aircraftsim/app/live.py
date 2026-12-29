@@ -13,7 +13,8 @@ from collections import deque
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
-from ..aircraft import REGISTRY, stats
+from ..aircraft import entries, entry_stats, lookup, stats
+from ..hangar import controllers
 from ..sim.crash import CrashDetector
 from ..sim.gates import GateDetector
 from ..sim.obstacles import ObstacleDetector
@@ -46,6 +47,7 @@ class LiveSession:
         self.frame_hz = frame_hz
         self.log_dir = Path(log_dir)
         self.recording = record
+        self.endless = False  # battery: never empties (aircraft with a battery)
         self.paused = False
         self.control = ControlFrame()
         self.failsafe = True
@@ -77,21 +79,30 @@ class LiveSession:
             return JSBSimSource("c172p", frame_hz=frame_hz)
         from ..sources.fdm_source import FDMSource
 
-        return FDMSource(REGISTRY[name], frame_hz=frame_hz)
+        return FDMSource(lookup(name), frame_hz=frame_hz)
+
+    @staticmethod
+    def _describe(e) -> dict:
+        quad = {}
+        if e.kind == "multirotor":
+            try:
+                quad = {"controller": controllers.design_of(e.name).title}
+            except (KeyError, ValueError, OSError):  # e.g. deleted while it is loaded
+                pass
+        return {
+            **quad,
+            "name": e.name,
+            "title": e.title,
+            "kind": e.kind,
+            "spawns": list(e.spawns),
+            "visual": e.visual,
+            "description": e.description,
+            "stats": entry_stats(e),
+            "own": bool(e.extra.get("own")),
+        }
 
     def available(self) -> list[dict]:
-        out = [
-            {
-                "name": e.name,
-                "title": e.title,
-                "kind": e.kind,
-                "spawns": list(e.spawns),
-                "visual": e.visual,
-                "description": e.description,
-                "stats": stats(e.name),
-            }
-            for e in REGISTRY.values()
-        ]
+        out = [self._describe(e) for e in entries()]
         try:
             from ..sources.jsbsim_source import JSBSIM_INFO
 
@@ -99,16 +110,45 @@ class LiveSession:
             out.append({**JSBSIM_INFO.model_dump(), "description": text, "stats": stats("c172p")})
         except ImportError:  # pragma: no cover
             pass
+        entry = getattr(self.source, "entry", None)
+        if entry and entry.extra.get("own") and all(v["name"] != entry.name for v in out):
+            # deleted or changed for the worse meanwhile: it can still be flown until the next one
+            text = "This aircraft was deleted or can't be built any more."
+            out.append({**self._describe(entry), "description": text})
         return out
 
     def get_source(self, name: str):
-        if name not in self._sources:
+        cached = self._sources.get(name)
+        entry = getattr(cached, "entry", None)
+        if cached is None or (entry and entry.extra.get("own") and lookup(name) is not entry):
             src = self._factory(name, self.frame_hz)
             t0 = time.perf_counter()
             src.warmup()
             log.info("compiled %s in %.1fs", name, time.perf_counter() - t0)
             self._sources[name] = src
+        self._apply_battery(self._sources[name])
+        self._apply_controller(self._sources[name])
         return self._sources[name]
+
+    def _apply_battery(self, src):
+        if hasattr(src, "set_endless"):
+            src.set_endless(self.endless)
+
+    @staticmethod
+    def _apply_controller(src):
+        """A quad flies with the design chosen for it (``hangar.controllers``)."""
+        entry = getattr(src, "entry", None)
+        if entry is None or entry.kind != "multirotor":
+            return
+        try:
+            src.set_controller(controllers.design_of(entry.name))
+        except (KeyError, ValueError, OSError) as e:  # e.g. deleted while it is loaded
+            log.warning("controller of %s: %s", entry.name, e)
+
+    def refresh_controllers(self):
+        """Designs were changed: the flying quad gets the new values at once."""
+        for src in list(self._sources.values()):
+            self._apply_controller(src)
 
     def select(self, name: str, spawn: str | None = None):
         src = self.get_source(name)  # may compile for seconds: outside the lock
@@ -217,6 +257,7 @@ class LiveSession:
             "world": self.world.as_dict(),
             "worlds": [w.as_dict() for w in WORLDS.values()],
             "recording": self.recording,
+            "endless": self.endless,
             "frame_hz": self.frame_hz,
         }
 
@@ -228,13 +269,24 @@ class LiveSession:
         elif typ == "reset":
             self.reset(msg.get("spawn"))
         elif typ == "vehicle":
-            self.select(msg["name"], msg.get("spawn"))
-            self._pending.append(self.hello())
+            failed = {}
+            try:
+                self.select(msg["name"], msg.get("spawn"))
+            except (KeyError, ValueError, OSError) as e:  # an own aircraft that can't fly (yet)
+                log.warning("%s can't be loaded: %s", msg["name"], e)
+                failed = {"failed": msg["name"], "reason": str(e)}
+            self._pending.append(self.hello() | failed)
         elif typ == "world":
             self.set_world(msg["name"])
             self._pending.append(self.hello())
         elif typ == "release":  # the pilot let go (start screen, countdown): HOLD at once
             self.control_time = -1e9
+        elif typ == "battery":
+            self.endless = bool(msg.get("endless"))
+            if self.source is not None:
+                self._apply_battery(self.source)
+        elif typ == "hangar":  # own aircraft were changed: new menus for everybody
+            self._pending.append(self.hello())
         elif typ == "pause":
             self.paused = bool(msg.get("value", not self.paused))
         elif typ == "record":
