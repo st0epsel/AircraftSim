@@ -62,7 +62,6 @@ On approach the gap between the aircraft and its dot shows the height directly, 
 ## 5. Extensions (not built)
 
 - **Own courses:** loaded from a JSON file or built in an editor.
-- **Laps:** see [races](races.md#status).
 - **Training use:** a gate reward needs a smooth surrogate, for example distance to the opening centre at the plane crossing, if it is ever used inside BPTT.
 
 ## Status
@@ -72,6 +71,6 @@ On approach the gap between the aircraft and its dot shows the height directly, 
 | Gate geometry, exact segment–plane passage, direction, flight order | done (`sim/gates.py`, tested) | — |
 | Flag in every frame, event and toast, pill, gates in hello and log metadata | done | — |
 | Visual: striped frame, filling that turns from red to green, course line; top-view marker | done | — |
-| Required order, split times, personal best | done ([races](races.md)) | laps |
+| Required order, split times, personal best | done, also over several laps ([races](races.md)) | — |
 | Hitting the gate frame raises the crash flag | done (`sim/obstacles.py`) | physical collision: later |
 | Shadow dot below the CG | done (viewer only) | sun direction, real shadows: optional |

@@ -31,9 +31,11 @@ def part(id, kind, entry, pos, **kw):
     return spec.Part(id=id, kind=kind, pos=pos, **e, **kw)
 
 
-def propeller(name):
+def propeller(name, **kw):
     e = _find("propellers", name)
-    return spec.Propeller(**{k: e[k] for k in ("name", "diameter", "pitch", "mass", "CT", "CP")})
+    return spec.Propeller(
+        **{k: e[k] for k in ("name", "diameter", "pitch", "mass", "CT", "CP")}, **kw
+    )
 
 
 def wing():
@@ -55,7 +57,7 @@ def wing():
         part("batt", "battery", _find("batteries", "3S 1300"), (-0.05, 0, z)),
         part("esc", "esc", _find("escs", "30A"), (-0.2, 0, z)),
         part("motor", "motor", _find("motors", "AT2308 KV1450"), (-0.39, 0, z - 0.02),
-             propeller=propeller("8x4"), reverse=True),
+             propeller=propeller("8x4", side="behind"), reverse=True),
         part("rx", "receiver", _find("other", "Receiver, small"), (-0.16, 0, z)),
         part("servo1", "servo", servo, (-0.38, -0.31, 0.05)),
         part("servo2", "servo", servo, (-0.38, 0.31, 0.05)),

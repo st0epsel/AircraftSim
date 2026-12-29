@@ -378,3 +378,96 @@ def test_folder(hangar):
             spec.folder(bad)
     with pytest.raises(ValueError):
         spec.Spec.model_validate({**s.model_dump(), "surprise": 1})
+
+
+# ----------------------------------------------------------------------------- components
+def test_propeller_beside_its_motor(hangar):
+    s, mesh = models.wing()
+    spec.save(s)
+    mesh.save(spec.folder("wing") / "mesh.npz")
+    m = s.of("motor")[0]
+    far = 0.5 * m.size[0] + spec.PROP_GAP
+    np.testing.assert_allclose(m.hub(), np.array(m.pos) - [far, 0, 0])
+    m.propeller.side, m.propeller.offset, m.tilt = "front", 0.05, 90.0
+    np.testing.assert_allclose(m.hub(), np.array(m.pos) - [0, 0, 0.05], atol=1e-9)
+    v = build.visual(s, mesh, np.zeros(3))
+    np.testing.assert_allclose(v["props"][0]["pos"], m.hub(), atol=1e-5)
+    items = dict(build.mass_items(s, mesh))
+    np.testing.assert_allclose(items[m.propeller.name].center, m.hub())
+
+
+def test_older_files_keep_the_motor_and_move_the_propeller(hangar):
+    s, mesh = models.wing()
+    s.parts[2].propeller.side = "front"
+    front = s.parts[2].model_copy(deep=True, update={"id": "nose", "pos": (0.0, 0.0, 0.07)})
+    s.parts.append(front)
+    folder = spec.folder("wing")
+    spec.save(s)
+    mesh.save(folder / "mesh.npz")
+    old = json.loads((folder / "aircraft.json").read_text()) | {"format": 2}
+    for p in old["parts"]:
+        if p["propeller"]:
+            del p["propeller"]["side"], p["propeller"]["offset"]
+    (folder / "aircraft.json").write_text(json.dumps(old))
+    new = spec.load("wing")
+    rear, nose = new.of("motor")
+    assert new.format == 3 and rear.propeller.side == "behind" and nose.propeller.side == "front"
+    assert rear.pos == s.parts[2].pos
+
+
+def test_what_counts():
+    from aircraftsim.hangar import airflow, estimate
+
+    s, mesh = models.wing()
+    even = lambda: estimate.symmetric(estimate.lifting_surfaces(s, mesh), s)
+    base, shape = build.total_mass(s, mesh).mass, estimate.fingerprint(s, mesh)
+    rx, motor = s.parts[3], s.parts[2]
+    rx.weighs = False
+    motor.propeller.weighs = False
+    s.bodies[0].weighs = False
+    gone = rx.mass + motor.propeller.mass + s.bodies[0].mass
+    assert build.total_mass(s, mesh).mass == pytest.approx(base - gone)
+    assert estimate.fingerprint(s, mesh) == shape and even()
+
+    rx.airflow = True  # in the middle: still symmetric
+    assert estimate.fingerprint(s, mesh) != shape and even()
+    whole = sum(len(mesh.triangles(i)) for i in range(len(mesh)))
+    assert len(airflow.triangles(s, mesh)) == whole + 16
+    drag = lambda: estimate.bodies_load(s, mesh, np.array([[1.0, 0, 0]]), np.zeros(3), 15.0)[0, 0]
+    rx.size, more = (0.02, 0.1, 0.05), drag()
+    assert drag() < more < 0
+    rx.pos = (-0.16, 0.2, 0.09)
+    assert not even()
+    s.parts.append(rx.model_copy(update={"id": "rx2", "pos": (-0.16, -0.2, 0.09)}))
+    assert even()
+
+    pod = next(i for i, b in enumerate(s.bodies) if b.role == "fuselage")
+    s.bodies[pod].airflow = False
+    moving = s.surfaces[0].body
+    s.bodies[moving].airflow = False  # has no effect: it moves as a control surface
+    assert pod not in airflow.bodies(s) and moving in airflow.bodies(s)
+
+
+@pytest.mark.parametrize("kind", ["motor", "battery"])
+def test_a_component_is_a_closed_solid(kind):
+    from aircraftsim.hangar.airflow import part_solid
+
+    p = spec.Part(id="p", kind=kind, name="p", size=(0.04, 0.02, 0.02), pos=(1, 2, 3),
+                  tilt=30, rot=(10, 20, 30))  # fmt: skip
+    tri = part_solid(p)
+    assert len(stl.split(tri)) == 1
+    volume = np.einsum("ij,ij->i", tri[:, 0], np.cross(tri[:, 1], tri[:, 2])).sum() / 6
+    want = 0.04 * (np.pi * 0.01**2 if kind == "motor" else 0.02**2)
+    assert volume == pytest.approx(want, rel=0.01)
+    np.testing.assert_allclose((tri.min((0, 1)) + tri.max((0, 1))) / 2, p.pos, atol=1e-6)
+
+
+def test_own_ballast(hangar):
+    e = parts.own_ballast("Glue: 5 g", 0.005)
+    assert e["size"][0] ** 3 * parts.BALLAST_DENSITY == pytest.approx(0.005, rel=0.02)
+    count = len(parts.catalogue()["other"])
+    parts.own_ballast("Glue: 5 g", 0.005, keep=True)
+    cat = parts.catalogue()
+    assert len(cat["other"]) == count + 1 and len(cat["propellers"]) == 4
+    with pytest.raises(ValueError):
+        parts.own_ballast(" ", 0.005)

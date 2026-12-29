@@ -1,4 +1,4 @@
-"""Which points the wind tunnel computes, one after the other, with stop and resume.
+"""Computes the points of the wind tunnel, one or several at a time, with stop and resume.
 
     python -m aircraftsim.hangar.tunnel.sweep <name> [hangar]      worker of the editor
     aircraftsim tunnel <name>                                      the same by hand
@@ -11,20 +11,22 @@ and mesh continues there. After each point that completes something, ``fit`` wri
 from __future__ import annotations
 
 import argparse
+import concurrent.futures as futures
 import contextlib
 import json
 import re
 import shutil
 import signal
 import sys
+import threading
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
 
-from .. import build, estimate, solids
+from .. import airflow, build, estimate, solids
 from .. import spec as store
 from ..jobs import polite
 from ..spec import Grid, Spec, Surface
@@ -76,15 +78,18 @@ def triangles(spec: Spec, mesh: Mesh, deflect=()) -> np.ndarray:
     own = {s.body: s for s in spec.surfaces if s.body is not None and deg.get(s.id)}
     try:
         cut = cuts(spec, mesh)
-        for i, b in enumerate(spec.bodies):
-            if b.role == "pin":
+        for i in airflow.bodies(spec):
+            if spec.bodies[i].role == "pin":
                 continue
             tri = cut[i].turned(deg) if i in cut else outward(mesh.triangles(i))
             if i in own:
                 tri = rotate(tri, own[i].hinge, np.radians(deg[own[i].id]))
             parts.append(tri)
+        parts += airflow.solids(spec)
     except solids.SolidError as e:
         raise SolverError(str(e)) from None
+    if not parts:
+        raise SolverError("nothing is in the airflow")
     return np.concatenate(parts)
 
 
@@ -384,7 +389,8 @@ def _setup(name: str, spec: Spec, mesh: Mesh, say) -> Setup:
                "point": [0.0, 0.0, 0.0]}  # fmt: skip
         return Setup(name, spec, mesh, None, False, ref, ())
     est = store.load_aero(name, "estimate")
-    if est is None or est["fingerprint"] != estimate.fingerprint(spec, mesh):
+    outdated = est is None or est["fingerprint"] != estimate.fingerprint(spec, mesh)
+    if outdated or "laminar" not in est:
         say(progress=0.0, text="Quick estimate first: damping and control surfaces")
         est = estimate.run(name)
     edges = tuple(s.le for s in estimate.lifting_surfaces(spec, mesh))
@@ -424,9 +430,10 @@ def _source(s: Setup, t: Task, solver: Solver, known: dict[str, Task], speed: fl
 
 
 def _point(s: Setup, t: Task, solver: Solver, settings: dict, picture: str, tell,
-           known: dict[str, Task]) -> dict:  # fmt: skip
+           known: dict[str, Task], lane: int = 0, meshed=lambda: None) -> dict:  # fmt: skip
     """Compute one point; its picture goes to ``cfd/flow/<picture>.bin``. ``known``: points whose
-    flow may still be there to start from."""
+    flow may still be there to start from. ``meshed`` is called when the mesh is ready."""
+    live = f"live{lane}" if lane else "live"
     speed, drawn = t.speed or settings["speed"], None
     shape, flow = s.shape(t), s.flow(t, settings["speed"])
     here, shown, start = s.folder / shape.key, 0, None
@@ -442,7 +449,7 @@ def _point(s: Setup, t: Task, solver: Solver, settings: dict, picture: str, tell
             "start": start and [start.flow.alpha, start.flow.speed, start.folder == here],
         }
         if picture is not None:
-            _write(s.folder / "flow/live.bin", picture.pack(**info, live=True))
+            _write(s.folder / f"flow/{live}.bin", picture.pack(**info, live=True))
             shown += 1
         if history is not None and len(history) > 1:
             cl, cd = lift_and_drag(history, shape, flow)
@@ -453,7 +460,7 @@ def _point(s: Setup, t: Task, solver: Solver, settings: dict, picture: str, tell
                 n: [float(f"{v[i]:.2e}") for i in k if i < len(v)]
                 for n, v in (residuals or {}).items()
             }
-        tell(share, text, now | {"picture": shown})
+        tell(share, text, now | {"picture": shown, "live": live})
 
     try:
         facts = solver.prepare(shape, here, progress)
@@ -462,9 +469,10 @@ def _point(s: Setup, t: Task, solver: Solver, settings: dict, picture: str, tell
     drawn = _draw_mesh(s, shape, settings)
     if drawn:  # the box of air, to show it around the flow as well
         info["box"] = grids.head_of(s.folder / f"flow/{drawn}.bin")["report"]["domain"]
+    meshed()
     t0 = time.monotonic()
     start = _source(s, t, solver, known, settings["speed"])
-    r = solver.run(shape, here, flow, progress, start)
+    r = solver.run(shape, here, flow, progress, start, lane)
     if r.picture is not None:
         _write(s.folder / f"flow/{picture}.bin", r.picture.pack(**info))
     return {
@@ -485,23 +493,72 @@ def _write(path: Path, data: bytes):
     tmp.replace(path)
 
 
+class Lanes:
+    """Which point comes next, with up to ``n`` at a time.
+
+    - The mesh of a shape is built by the first point that needs it. Others on it wait.
+    - A point waits for the one it starts from. If a lane would stand still, a point below the
+      stall starts from another flow instead: there the way doesn't count."""
+
+    def __init__(self, tasks: list[Task], state: State, n: int):
+        self.tasks, self.free = tasks, list(range(n))
+        self.waiting = {t.id: (i, t) for i, t in enumerate(tasks) if t.id not in state.points}
+        self.active: dict[str, tuple[int, Task]] = {}
+        self.meshed: set[str] = set()
+        self.lane: dict[str, int] = {}  # of the active points
+        self.finished = 0
+
+    def left(self) -> list[Task]:
+        return [t for _, t in (*self.waiting.values(), *self.active.values())]
+
+    def next(self, source) -> tuple[int, Task, int] | None:
+        """(number, point, lane), or None if nothing can start now. ``source(t)``: the point with
+        the start that is there for it."""
+        if not self.free:
+            return None
+        building = {t.shape for _, t in self.active.values()} - self.meshed
+        able = [(i, t) for i, t in self.waiting.values() if t.shape not in building]
+        busy = {*self.waiting, *self.active}
+        for i, t in able:
+            if t.start not in busy:
+                return self._begin(i, source(t))
+        for i, t in able:
+            if abs(t.alpha) <= experiments.STALL and not t.down and (other := source(t)).start:
+                return self._begin(i, other)
+        return None
+
+    def _begin(self, i: int, t: Task):
+        lane = self.free.pop(0)
+        del self.waiting[t.id]
+        self.active[t.id] = i, t
+        self.lane[t.id] = lane
+        return i, t, lane
+
+    def done(self, t: Task):
+        del self.active[t.id]
+        self.free = sorted([*self.free, self.lane.pop(t.id)])
+        self.finished += 1
+
+
 def run(
     name: str,
     solver: Solver,
     size: str = "medium",
     full: bool = False,
     say: Callable[..., None] = lambda **kw: None,
+    parallel: int = 1,
 ) -> dict:
-    """Compute everything that is missing. ``say(progress=, text=, points=, now=)`` as it goes
-    on; ``now`` is the point being computed, with its convergence so far."""
+    """Compute everything that is missing, ``parallel`` points at a time. ``say(progress=, text=,
+    points=, now=, others=)`` as it goes on; ``now`` is the point being computed, with its
+    convergence so far, ``others`` are those computed at the same time."""
     spec, mesh = store.load(name), store.load_mesh(name)
     if mesh is None:
         raise SolverError("import a model first")
     with _only_one(name):
-        return _run(name, spec, mesh, solver, size, full, say)
+        return _run(name, spec, mesh, solver, size, full, say, max(1, parallel))
 
 
-def _run(name, spec, mesh, solver, size, full, say) -> dict:
+def _run(name, spec, mesh, solver, size, full, say, parallel) -> dict:
     settings = _settings(spec, mesh, size, solver.name)
     state = _matching(name, settings)
     state.drop_failed()
@@ -515,44 +572,91 @@ def _run(name, spec, mesh, solver, size, full, say) -> dict:
     known = {t.id: t for t in tasks}
     names = {x.id: x.name for x in spec.surfaces}
     cells = grids.guess(_grid(spec, mesh, size), _body(spec, mesh))["whole"]
-    failed = 0
-    for n, t in enumerate(tasks):
-        if t.id in state.points:
-            continue
+    here = settings | {"speed": state.settings["speed"]}
+    lanes = Lanes(tasks, state, parallel)
+    lock, now, failed = threading.Lock(), {}, 0
 
-        def tell(share, text, now, n=n, t=t):
-            left = clock(remaining(tasks, state, cells))
+    def tell(share, text, at, n, t, lane):
+        with lock:  # the lanes share one line of output
+            now[lane] = at
+            share = sum(min(x["share"], 1.0) for x in now.values())
+            left = clock(remaining(tasks, state, cells) / parallel)
             where = f"Point {n + 1} of {len(tasks)}, {t.says(names)}"
+            if len(now) > 1:
+                where = f"{len(now)} points at once, {len(state.points)} of {len(tasks)} done. "
+                where += t.says(names)
+            first = min(now)
             say(
-                progress=round((n + min(share, 1)) / len(tasks), 4),
+                progress=round(min((len(state.points) + share) / len(tasks), 1.0), 4),
                 points=len(state.points),
                 text=f"{where}: {text}. About {left} left",
-                now=now,
+                now=now[first],
+                others=[now[k] for k in sorted(now) if k != first],
             )
 
+    def compute(n, t, lane):
+        return _point(
+            s, t, solver, here, slug(t.id),
+            lambda share, text, at: tell(share, text, at, n, t, lane),
+            known, lane, lambda: lanes.meshed.add(t.shape),
+        )  # fmt: skip
+
+    def finish(n, t, lane, result):
+        """``result()`` returns the point or raises what went wrong."""
+        nonlocal failed
         try:
-            here = settings | {"speed": state.settings["speed"]}
-            state.points[t.id] = _point(s, t, solver, here, slug(t.id), tell, known)
+            point = result()
         except SolverError as e:  # this point only, unless not even the first mesh works
             if isinstance(e, NoMesh) and not state.points:
                 raise
             failed += 1
-            state.points[t.id] = {"alpha": t.alpha, "beta": t.beta, "deflect": t.deflect,
-                                  "error": str(e)}  # fmt: skip
-            state.save(name)
-            if failed >= 3 and failed > n / 2:
+            point = {"alpha": t.alpha, "beta": t.beta, "deflect": t.deflect, "error": str(e)}
+            if failed >= 3 and failed > lanes.finished / 2:
+                state.points[t.id] = point
+                state.save(name)
                 raise SolverError(f"three points failed, the last with: {e}") from e
-            continue
+        with lock:
+            now.pop(lane, None)
+            state.points[t.id] = point
         state.save(name)
+        lanes.done(t)
+        if "error" in point:
+            return
         # Keep the flows that others will start from, and no more: some 100 MB each.
-        later = [o for o in tasks[n + 1 :] if o.id not in state.points]
-        needed = {slug(o.start) for o in later if o.start}
-        for shape in dict.fromkeys(o.shape for o in tasks[: n + 1]):
+        needed = {slug(o.start) for o in lanes.left() if o.start}
+        for shape in dict.fromkeys(o.shape for o in tasks if o.shape in lanes.meshed):
             mine = slug(t.id) if shape == t.shape and slug(t.id) in needed else None
-            solver.keep(s.folder / _key(shape), mine, needed)
+            solver.keep(s.folder / _key(shape), mine, needed, lane if mine else 0)
         _store(name, s.est, state, settings, s.ref)
+
+    def source(t):
+        """The start of a point is chosen when it begins, so that the flow is kept until then."""
+        start = _source(s, t, solver, known, here["speed"])
+        return replace(t, start=next((o.id for o in tasks if start and slug(o.id) == start.name),
+                                     None))  # fmt: skip
+
+    if parallel == 1:
+        while job := lanes.next(source):
+            finish(*job, lambda job=job: compute(*job))
+    else:
+        pool = futures.ThreadPoolExecutor(parallel)
+        running = {}
+        try:
+            while True:
+                while job := lanes.next(source):
+                    running[pool.submit(compute, *job)] = job
+                if not running:
+                    break
+                # Not only when a point ends: a mesh may have become ready for others.
+                for f in futures.wait(running, 1.0, futures.FIRST_COMPLETED).done:
+                    finish(*running.pop(f), f.result)
+        except BaseException:
+            getattr(solver, "stop", lambda: None)()
+            raise
+        finally:
+            pool.shutdown(cancel_futures=True)
     _store(name, s.est, state, settings, s.ref)
-    say(progress=1.0, points=len(state.points), text="Done", now=None)
+    say(progress=1.0, points=len(state.points), text="Done", now=None, others=[])
     return state.points
 
 
@@ -758,7 +862,8 @@ def work(args, say) -> int:
         elif args.alpha is not None:
             test(args.name, solver, size, args.alpha, args.beta, turn, say, args.speed)
         else:
-            run(args.name, solver, size, args.full, say)
+            many = args.parallel or lanes(args.name, size, args.cores)
+            run(args.name, solver, size, args.full, say, many)
     except ModuleNotFoundError as e:
         if e.name not in ("aerosandbox", "neuralfoil"):
             raise
@@ -773,6 +878,16 @@ def work(args, say) -> int:
     finally:
         solver.stop()
     return 0
+
+
+def lanes(name: str, size: str, n_proc: int | None) -> int:
+    """How many points to compute at the same time on this computer."""
+    from . import openfoam
+
+    spec, body = store.load(name), store.load_mesh(name)
+    if body is None:
+        return 1
+    return openfoam.lanes(grids.guess(_grid(spec, body, size), _body(spec, body))["whole"], n_proc)
 
 
 def main(argv: Iterable[str] | None = None) -> int:

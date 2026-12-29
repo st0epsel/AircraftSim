@@ -24,6 +24,7 @@ CITATION = (
     f"Engineering, retrieved from {UIUC}/propDB.html"
 )
 INCH = 0.0254
+BALLAST_DENSITY = 2000.0  # [kg/m^3] of own ballast, for its size: between batteries and steel
 
 
 @cache
@@ -35,19 +36,24 @@ def catalogue() -> dict:
     """Everything the editor offers without internet."""
     out = {k: _load(k)["entries"] for k in ("motors", "escs", "batteries", "servos", "other",
                                          "materials")}  # fmt: skip
-    out["propellers"] = [*_load("propellers")["entries"], *_own_propellers()]
+    own = _own()
+    out["other"] = [*out["other"], *(d for d in own if d.get("kind") == "ballast")]
+    out["propellers"] = [
+        *_load("propellers")["entries"], *(d for d in own if "CT" in d and "CP" in d)
+    ]  # fmt: skip
     out["citation"] = CITATION
     return out
 
 
-def _own_propellers() -> list[dict]:
+def _own() -> list[dict]:
+    """What the user has kept in ``hangar/parts/``."""
     out = []
     for p in sorted((store.root() / "parts").glob("*.json")):
         try:
             d = json.loads(p.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if isinstance(d, dict) and "CT" in d and "CP" in d:
+        if isinstance(d, dict) and "name" in d:
             out.append(d)
     return out
 
@@ -201,6 +207,20 @@ def own_propeller(name: str, diameter: float, pitch: float, points: list) -> dic
             "rms": [f["rms_CT"], f["rms_CP"]], "J": points, "static": [], "source": "own data",
         }
     )  # fmt: skip
+
+
+def own_ballast(name: str, mass: float, keep: bool = False) -> dict:
+    """A weight with a name. ``keep``: offer it for other aircraft, too."""
+    name = name.strip()[:60]
+    if not name or not 0 < mass <= 100:
+        raise ValueError("a name and a weight are needed")
+    size = round((mass / BALLAST_DENSITY) ** (1 / 3), 4)
+    out = {"kind": "ballast", "name": name, "mass": mass, "size": [size] * 3, "data": {},
+           "source": "own"}  # fmt: skip
+    if keep:
+        file = re.sub(r"[^A-Za-z0-9.-]+", "_", name).strip("._")[:50] or "weight"
+        store.write_text(store.root() / "parts" / f"ballast_{file}.json", json.dumps(out))
+    return out
 
 
 # --------------------------------------------------------------------- derived quantities

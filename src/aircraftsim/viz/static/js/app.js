@@ -83,7 +83,8 @@ const startWindow = new StartWindow({
 
 // "menu": start screen, the sim is on HOLD at the start position. "ready": game screen, still on
 // HOLD, waiting for the start key or the throttle gesture. "countdown": 3 s. "flying": controls
-// are sent, the sim runs. "paused": frozen in flight; goes on through the countdown.
+// are sent, the sim runs. "paused": frozen in flight; goes on through the countdown. "over": some
+// seconds after a crash or the finish everything stands still until the reset.
 let phase = "menu";
 let tab = "home";
 let hello = null;
@@ -135,7 +136,10 @@ function setPhase(p) {
   $("tab-live").classList.toggle("waiting", waiting);
   startWindow.show(waiting ? p : null);
   $("btn-pause").textContent = p === "paused" ? "Resume" : "Pause";
-  $("btn-pause").disabled = p === "ready";
+  $("btn-pause").disabled = p === "ready" || p === "over";
+  if (p !== "over") results.hide();
+  const focus = document.activeElement; // the keys belong to the game
+  if (p !== "menu" && focus && focus !== document.body && !focus.closest("dialog, #tune-dock")) focus.blur();
   const slot = $(p === "menu" ? "preview-slot" : "live-slot"), canvas = $("live-canvas");
   if (canvas.parentElement === slot && live.showcase === (p === "menu")) return;
   slot.appendChild(canvas); // one 3D view for the preview and the flight
@@ -309,16 +313,21 @@ link.on("frame", (f) => {
   lastFrame = f;
   $("st-failsafe").classList.toggle("hidden", !f.failsafe || f.hold || phase !== "flying");
   $("st-hold").classList.toggle("hidden", !f.hold || phase !== "flying");
-  // Contact / crash flags: display only, the simulation carries on.
+  const end = f.end || null, over = !!end && end.over;
+  if (over && phase === "flying") { setPhase("over"); results.show(f.race, f.crash); }
+  else if (!over && phase === "over") setPhase("flying"); // a reset
   const onGround = !!(f.contact && f.contact.on_ground);
   $("st-ground").classList.toggle("hidden", !onGround);
   $("st-crash").classList.toggle("hidden", !f.crash);
-  $("crash-banner").classList.toggle("hidden", !f.crash);
-  const race = f.race || null;
-  $("crash-note").textContent = race && !race.valid ? `the run no longer counts · ${keys.name("reset")} = try again` : `display only · ${keys.name("reset")} = reset`;
-  if (phase !== "menu") results.update(race);
-  if (results.open) $("crash-banner").classList.add("hidden"); // the result says it, too
-  if (f.crash) { $("crash-msg").textContent = f.crash.msg.replace(/^CRASH:\s*/, ""); $("st-crash").title = f.crash.msg; }
+  const race = f.race || null, result = race && race.result;
+  $("end-banner").classList.toggle("hidden", !end || over);
+  if (end && !over) {
+    $("end-banner").classList.toggle("good", !f.crash && result.ok);
+    $("end-title").textContent = f.crash ? "CRASH" : result.ok ? "FINISH" : "RUN FAILED";
+    $("end-msg").textContent = f.crash ? f.crash.msg.replace(/^CRASH:\s*/, "") : result.ok ? formatTime(result.time) : result.problems[0];
+    $("end-note").textContent = `the flight ends in ${Math.ceil(end.left)} s · ${keys.name("reset")} = reset`;
+  }
+  if (f.crash) $("st-crash").title = f.crash.msg;
   $("st-gates").textContent = raceText(race);
   $("st-gates").className = `pill race${!race ? " hidden" : race.valid ? "" : " bad"}`;
   live.setRace(race);
@@ -329,10 +338,11 @@ function raceText(race) {
   if (!race) return "";
   if (race.clock === null) return "practice: fly through the start gate";
   const n = race.splits.length, total = courseGates().length - 1;
-  return `${formatTime(race.clock)} · gate ${n}/${total}${race.standing ? "" : " · practice"}`;
+  const lap = race.laps ? ` · lap ${race.lap}/${race.laps}` : "", gate = race.laps ? race.gate : n;
+  return `${formatTime(race.clock)}${lap}${gate === null ? "" : ` · gate ${gate}/${total}`}${race.standing ? "" : " · practice"}`;
 }
 link.on("event", (m) => {
-  // Crashes have the banner, a finished run the result window.
+  // A crash and the finish have the banner.
   if (m.kind === "run") ghosts.stale = true;
   else if (m.kind !== "crash") toast(m.kind === "gate" ? `${m.ok === false ? "✗" : "✓"} ${m.msg}` : m.msg);
   if (m.kind === "gate" && m.ok !== false) live.flashGate(m.gate);
@@ -353,7 +363,11 @@ function doReset() {
 }
 function resetDisplays() { for (const d of Object.values(fpv)) d.reset(); } // greatest height, start point
 // A race goes back to its start gate and waits there. Any other flight starts again at once.
-function restart() { if (phase === "flying" && $("spawn").value !== "gate") doReset(); else toStart(); }
+function restart() {
+  if ((phase !== "flying" && phase !== "over") || $("spawn").value === "gate") return toStart();
+  if (phase === "over") setPhase("flying");
+  doReset();
+}
 input.active = () => phase !== "menu" && !windowOpen();
 input.onAction = (id) => {
   if (id === "start") { if (tab === "live") go(); }
@@ -380,9 +394,9 @@ function updateHUD(c) {
   if (settings.hud !== "classic") {
     const g = f.race && f.race.next !== null ? courseGates()[f.race.next] : null;
     fpv[settings.hud].draw({
-      f, armed, waiting: phase !== "flying", mode: modeName, throttle: c.sticks[3], camera: settings.label("camera"),
+      f, armed, waiting: phase !== "flying" && phase !== "over", mode: modeName, throttle: c.sticks[3], camera: settings.label("camera"),
       title: hello && hello.info ? hello.info.title.replace(/\s*[(,].*$/, "") : "",
-      world: hello && hello.world, next: f.race ? f.race.next : null, trim: c.trim[1],
+      world: hello && hello.world, next: f.race ? f.race.next : null, passed: f.race ? f.race.passed : [], trim: c.trim[1],
       fov: settings.camera === "cockpit" ? live.camera.fov : 60,
       race: raceText(f.race),
       gate: g && { name: g.name, distance: Math.hypot(...g.center.map((x, i) => x - f.pos[i])) },

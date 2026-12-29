@@ -6,7 +6,7 @@ import { Form, h } from "./forms.js";
 import { KINDS, STEPS } from "./panels.js";
 import { motorShare } from "./sticks.js";
 import { forgetFlows } from "./flow.js";
-import { FlowPanel } from "./tunnel.js";
+import { FlowPanel, isLive, watched } from "./tunnel.js";
 import { GridPanel } from "./grid.js";
 import { EditorView } from "./view.js";
 
@@ -54,7 +54,7 @@ export class Editor {
       const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) && document.activeElement.type !== "range";
       const key = e.key.toLowerCase();
       if ((e.ctrlKey || e.metaKey) && !typing && (key === "z" || key === "y")) { e.preventDefault(); if (key === "y" || e.shiftKey) this.redo(); else this.undo(); }
-      else if (!typing && (key === "delete" || key === "backspace") && this.sel) { if (this.sel.type === "part") this.removePart(this.sel.id); else if (this.sel.type === "surface") this.removeSurface(this.sel.id); }
+      else if (!typing && (key === "delete" || key === "backspace") && this.sel) { if (this.sel.type === "part") this.removePart(this.sel.id); else if (this.sel.type === "surface") this.removeSurface(this.sel.id); else if (this.sel.type === "prop") this.removePropeller(this.sel.id); }
       else if (!typing && key === "escape") this.select(null);
       else if (!typing && key === "r" && this.step === "parts") this.setTool(this.view.tool === "rotate" ? "translate" : "rotate");
     });
@@ -171,6 +171,7 @@ export class Editor {
   }
   _exists(sel) {
     if (sel.type === "body") return sel.id < this.doc.bodies.length;
+    if (sel.type === "prop") return this.doc.parts.some((x) => x.id === sel.id && x.propeller);
     return this.doc[sel.type === "part" ? "parts" : "surfaces"].some((x) => x.id === sel.id);
   }
   _after(render) {
@@ -222,7 +223,7 @@ export class Editor {
   steps() { return STEPS.filter((s) => !s.show || s.show(this)); }
   go(id) {
     this.step = id;
-    const s = STEPS.find((x) => x.id === id), kinds = { body: ["body"], part: ["part"], surface: ["surface"] }[s.focus];
+    const s = STEPS.find((x) => x.id === id), kinds = { body: ["body"], part: ["part", "prop"], surface: ["surface"] }[s.focus];
     if (this.sel && !kinds.includes(this.sel.type)) this.sel = null;
     if (!WIND.includes(id)) { this.showFlow(null); this.showGrid(null); }
     if (id === "bodies" && this.doc.bodies.length === 1) this.sel = { type: "body", id: 0 };
@@ -255,6 +256,7 @@ export class Editor {
   // --------------------------------------------------------------------------- selection
   isSelected(type, id) { return !!this.sel && this.sel.type === type && this.sel.id === id; }
   part() { return this.sel && this.sel.type === "part" ? this.doc.parts.find((p) => p.id === this.sel.id) : null; }
+  motorOfProp() { return this.sel && this.sel.type === "prop" ? this.doc.parts.find((p) => p.id === this.sel.id && p.propeller) : null; }
   surface() { return this.sel && this.sel.type === "surface" ? this.doc.surfaces.find((s) => s.id === this.sel.id) : null; }
   select(sel) {
     if (JSON.stringify(sel) === JSON.stringify(this.sel)) return;
@@ -278,6 +280,7 @@ export class Editor {
     if (sel && sel.surface) text = (this.doc.surfaces.find((s) => s.id === sel.surface) || {}).name;
     else if (sel && sel.type === "body") text = (this.doc.bodies[sel.id] || {}).name;
     else if (sel && sel.type === "part") text = (this.doc.parts.find((p) => p.id === sel.id) || {}).name;
+    else if (sel && sel.type === "prop") text = ((this.doc.parts.find((p) => p.id === sel.id) || {}).propeller || {}).name;
     else if (sel && sel.type === "hinge") text = "End of the hinge line: click to move it";
     $("ed-hover").textContent = text || "";
     $("ed-canvas").style.cursor = text ? "pointer" : "";
@@ -339,16 +342,17 @@ export class Editor {
   }
   upright(i) { const b = this.state.bodies[i]; return !!b && b.max[2] - b.min[2] > b.max[1] - b.min[1]; }
 
-  // ------------------------------------------------------------------------- electronics
+  // -------------------------------------------------------------------------- components
   _id(prefix) { let k = 1; const used = new Set([...this.doc.parts, ...this.doc.surfaces].map((x) => x.id)); while (used.has(`${prefix}${k}`)) k++; return `${prefix}${k}`; }
-  addPart(kind) {
+  // entry: something that isn't the first choice of the catalogue
+  addPart(kind, entry = null) {
     const there = this.doc.parts.find((p) => p.kind === kind);
     if (there && ["camera", "chase"].includes(kind)) return this.select({ type: "part", id: there.id }); // one of each
-    const list = this.catalogue[KINDS[kind][1]].filter((e) => !e.kind || e.kind === kind), e = copy(list.find((x) => x.name.includes(FIRST[kind])) || list[0]), size = this.size();
+    const list = this.catalogue[KINDS[kind][1]].filter((e) => !e.kind || e.kind === kind), e = copy(entry || list.find((x) => x.name.includes(FIRST[kind])) || list[0]), size = this.size();
     const same = this.doc.parts.filter((p) => p.kind === kind), id = this._id(kind);
-    if (same.length) Object.assign(e, copy({ name: same[0].name, mass: same[0].mass, size: same[0].size, data: same[0].data, color: same[0].color, source: same[0].source }));
-    const p = { id, kind, name: e.name, mass: e.mass, size: e.size, data: e.data || {}, color: e.color || "", rot: [0, 0, 0], source: e.source || "", pos: [size && kind !== "motor" ? -0.35 * size[0] : 0, 0, 0], propeller: null, tilt: 0, toe: 0, reverse: false };
-    if (kind === "motor") { const q = same.length ? same[0].propeller : this.catalogue.propellers[1]; if (q) p.propeller = { name: q.name, diameter: q.diameter, pitch: q.pitch, mass: q.mass, CT: q.CT, CP: q.CP, source: q.source || "" }; }
+    if (same.length && !entry) Object.assign(e, copy({ name: same[0].name, mass: same[0].mass, size: same[0].size, data: same[0].data, color: same[0].color, source: same[0].source }));
+    const p = { id, kind, name: e.name, mass: e.mass, size: e.size, data: e.data || {}, color: e.color || "", rot: [0, 0, 0], source: e.source || "", pos: [size && !["motor", "thruster"].includes(kind) ? -0.35 * size[0] : 0, 0, 0], propeller: null, tilt: 0, toe: 0, reverse: false, weighs: true, airflow: false };
+    if (kind === "motor") { const q = same.length ? same[0].propeller : this.catalogue.propellers[1]; if (q) p.propeller = { name: q.name, diameter: q.diameter, pitch: q.pitch, mass: q.mass, CT: q.CT, CP: q.CP, source: q.source || "", side: q.side || "front", offset: q.offset ?? null, weighs: q.weighs ?? true }; }
     // The cameras start where the views look from without them.
     if (kind === "camera") p.pos = size ? [-0.03 * size[0], 0, -0.03 * size[0]].map((v) => +v.toFixed(4)) : [0.05, 0, -0.02];
     if (kind === "chase") {
@@ -371,6 +375,34 @@ export class Editor {
     this.edit(`add ${p.id}`, (d) => d.parts.push(p), { render: true });
   }
   mirrorPart(id) { this.copyPart(id, (p) => { p.pos[1] = -p.pos[1]; p.toe = -p.toe; p.rot = [-p.rot[0], p.rot[1], -p.rot[2]]; p.reverse = p.kind === "motor" ? !p.reverse : p.reverse; }); }
+  removePropeller(id) { this.sel = { type: "part", id }; this.edit(`remove ${id} prop`, (d) => { d.parts.find((p) => p.id === id).propeller = null; }, { render: true }); }
+  // ids: all components in their new order
+  orderParts(ids) {
+    if (ids.join() === this.doc.parts.map((p) => p.id).join()) return;
+    this.lastKey = null;
+    this.edit("order", (d) => d.parts.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)), { render: true });
+    this.lastKey = null; // every move is an undo step of its own
+  }
+  async addBallast(name, mass, keep) {
+    const e = await api("/parts/ballast", { method: "POST", json: { name, mass, keep } });
+    if (keep) await this.loadCatalogue();
+    this.customOpen = false;
+    this.addPart("ballast", e);
+  }
+  // The deflections with centred sticks become the surfaces' own angles.
+  async takeZero() {
+    await this.flush();
+    const { angles } = this.state.report.zero || {};
+    if (!angles) return this._status("It can't fly level at this speed: no angles to take over.", true);
+    this.edit("zero", (d) => { d.control.trim = "own"; for (const s of d.surfaces) s.neutral = +(angles[s.id] || 0).toFixed(1); }, { render: true });
+  }
+  // Where a surface stands with centred sticks [deg].
+  neutral(s) { return this.doc.control.trim === "own" ? s.neutral || 0 : (((this.state.report.zero || {}).angles || {})[s.id] || 0); }
+  // An angle typed in: from now on all surfaces keep the angles they have.
+  setNeutral(d, id, angle) {
+    if (d.control.trim !== "own") { for (const q of d.surfaces) q.neutral = +this.neutral(q).toFixed(1); d.control.trim = "own"; }
+    d.surfaces.find((x) => x.id === id).neutral = angle;
+  }
   removePart(id) { this.sel = null; this.edit(`remove ${id}`, (d) => { d.parts = d.parts.filter((p) => p.id !== id); }, { render: true }); }
 
   // --------------------------------------------------------------------- control surfaces
@@ -401,21 +433,34 @@ export class Editor {
       this.edit(`${id} suggest`, (d) => { d.surfaces.find((x) => x.id === id).hinge = hinge; }, { render: true });
     } catch (e) { this._status(e.message, true); }
   }
-  mirrorSurface(id) {
+  async mirrorSurface(id) {
     const s = copy(this.doc.surfaces.find((x) => x.id === id)), swap = (t) => t.replace(/\b(left|right)\b/i, (w) => (w.toLowerCase() === "left" ? "right" : "left"));
     s.id = this._id("s"); s.name = swap(s.name);
     for (const p of s.hinge) p[1] = -p[1];
+    const [a, b] = s.hinge, gap = (p, q) => Math.hypot(...p.map((v, i) => v - q[i])), apart = (h) => Math.min(Math.max(gap(a, h[0]), gap(b, h[1])), Math.max(gap(a, h[1]), gap(b, h[0])));
+    if (Math.abs(a[1] + b[1]) < 0.004) return this._status("It is in the middle: there is no other side.", true);
+    if (this.doc.surfaces.some((x) => apart(x.hinge) < 0.02)) return this._status("There is a control surface on the other side already.", true);
+    // A surface with a body of its own needs the matching body on the other side.
+    if (s.body !== null) {
+      const used = new Set(this.doc.surfaces.map((x) => x.body)), free = this.doc.bodies.map((_, i) => i).filter((i) => this.doc.bodies[i].role === "surface" && !used.has(i));
+      let best = null;
+      try {
+        for (const i of free) { const q = await this._suggest({ body: i }), d = apart(q.hinge); if (d < 0.05 && (!best || d < best.d)) best = { d, i, wing: q.wing }; }
+      } catch (e) { return this._status(e.message, true); }
+      if (!best) return this._status("The model has no separate body for it on the other side. Draw one on the wing instead.", true);
+      s.body = best.i; s.wing = best.wing; s.name = this.doc.bodies[best.i].name;
+    }
     this.sel = { type: "surface", id: s.id };
     this.edit(`add ${s.id}`, (d) => d.surfaces.push(s), { render: true });
   }
   removeSurface(id) { this.sel = null; this.edit(`remove ${id}`, (d) => { d.surfaces = d.surfaces.filter((s) => s.id !== id); }, { render: true }); }
   moveEnd(end) { this.view.selectEnd(this.view.end === end ? undefined : end); }
-  // Surface id -> degrees at the present commands.
+  // Surface id -> degrees at the present commands. (The wind tunnel starts from the model.)
   deflect() {
-    const out = {}, k = this.live;
+    const out = {}, k = this.live, on = TRYING.includes(this.step);
     for (const s of this.doc.surfaces) {
       const m = this.state.moves[s.id];
-      if (m) out[s.id] = Math.max(-s.up, Math.min(s.down, m[0] * k.roll + m[1] * k.pitch + m[2] * k.yaw + m[3] * k.flaps));
+      if (m) out[s.id] = Math.max(-s.up, Math.min(s.down, (on ? this.neutral(s) : 0) + m[0] * k.roll + m[1] * k.pitch + m[2] * k.yaw + m[3] * k.flaps));
     }
     return out;
   }
@@ -452,17 +497,17 @@ export class Editor {
   }
   showFlow(point, playing = false) {
     if (point && this.gridPanel.point) this.gridPanel.show(null);
-    if (!playing) { this.follow = point === "live"; this.flowPanel.play(false); }
+    if (!playing) { this.follow = isLive(point); this.following = point; this.flowPanel.play(false); }
     return this.flowPanel.show(point).then(() => { if (this.doc && this.form) this.form.refresh(); });
   }
   // While computing: the newest picture, unless the user looks at something else.
   _live() {
-    const now = this.job && this.job.running && this.job.now;
+    const now = watched(this, this.following);
     if (!now || !this.follow || !WIND.includes(this.step)) return;
     // A new shape: first its mesh, until there is something to see of the flow.
     if (now.grid && now.grid !== this.seenGrid && !now.picture) { this.seenGrid = now.grid; if (this.flow) this.flowPanel.show(null); this.gridPanel.show(now.grid); return; }
     const key = `${now.id} ${now.picture}`;
-    if (now.picture && key !== this.seenLive) { this.seenLive = key; if (this.gridPanel.point) this.gridPanel.show(null); this.flowPanel.show("live"); }
+    if (now.picture && key !== this.seenLive) { this.seenLive = key; if (this.gridPanel.point) this.gridPanel.show(null); this.flowPanel.show(now.live || "live"); }
   }
   async startJob(options) {
     await this.flush();
@@ -507,7 +552,7 @@ export class Editor {
         if (!job.running) {
           if (this.showMesh && job.drawn) this.showGrid(job.drawn);
           this.showMesh = false;
-          if (this.flow && this.flow.point === "live") { // the finished point instead
+          if (this.flow && isLive(this.flow.point)) { // the finished point instead
             const s = this.sweep || {}, p = [...(s.tests || []).slice().reverse(), ...(s.points || [])].find((q) => q.id === this.flow.head.id && q.flow);
             this.showFlow(p ? p.flow : null);
           }

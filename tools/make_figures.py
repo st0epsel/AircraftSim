@@ -1197,7 +1197,34 @@ def fig_quad_rotor():
     save(fig, "quad_rotor")
 
 
+def fig_airfoil_benchmark():
+    """Measured / computed for three airfoils (tools/airfoil_benchmark.py report)."""
+    path = ROOT / "src/aircraftsim/hangar/benchmark.json"
+    table = json.loads(path.read_text(encoding="utf-8"))["all"]
+    fig, ax = plt.subplots(1, 2, figsize=(10.5, 3.7), sharex=True)
+    rows = (
+        ("neuralfoil", "quick estimate (NeuralFoil)", "o", C[0]),
+        ("openfoam_tunnel", "wind tunnel as computed, y⁺ ≈ 8", "s", C[1]),
+        ("openfoam_tunnel_laminar", "wind tunnel with laminar correction", "D", C[2]),
+        ("openfoam_fine", "wall mesh y⁺ ≈ 1", "^", C[4]),
+    )
+    for i, (key, label, mark, color) in enumerate(rows):
+        for a, what in zip(ax, ("drag", "lift"), strict=True):
+            x = np.array([r["re"] / 1e3 for r in table[key]]) + 5 * (i - 1.5)
+            y, e = np.array([r[what] for r in table[key]]).T
+            a.errorbar(x, y, e, fmt=mark, color=color, ms=5, capsize=2, lw=1.2, label=label)
+    for a, title in zip(ax, ("Drag, lift 0.1 to 0.95", "Highest lift"), strict=True):
+        a.axhline(1, color="#444", lw=1)
+        a.set_title(title)
+        a.set_xlabel("Reynolds number [thousands]")
+    ax[0].set_ylabel("measured / computed")
+    ax[1].legend(fontsize=7.5)
+    fig.tight_layout()
+    save(fig, "airfoil_benchmark")
+
+
 FIGURES = {
+    "airfoil_benchmark": fig_airfoil_benchmark,
     "frames": fig_frames,
     "force_flow": fig_force_flow,
     "modes": fig_modes,

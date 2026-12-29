@@ -15,7 +15,7 @@ import numpy as np
 
 from .gates import Gate
 from .obstacles import Box, Cylinder
-from .race import course_id, course_line, curvature, is_course
+from .race import course_id, course_line, curvature, flown, is_course
 
 
 @dataclass(frozen=True)
@@ -43,6 +43,7 @@ class World:
     description: str
     obstacles: tuple[Box | Cylinder, ...] = ()
     gates: tuple[Gate, ...] = ()  # a course: start gate, gates in order, finish gate
+    laps: int = 0  # > 0: a closed course without a finish gate, flown this many times
     flags: tuple[Flag, ...] = ()
     suits: tuple[str, ...] = ()  # aircraft the course is made for (registry names)
     ground: str = "grass"  # appearance: "grass" | "sand" | "concrete" | "water"
@@ -61,12 +62,17 @@ class World:
     @cached_property
     def course(self) -> str | None:
         """Fingerprint of the course, None if the world has none."""
-        return course_id(self.gates) if is_course(self.gates) else None
+        return course_id(self.gates, self.laps) if is_course(self.gates, self.laps) else None
 
     @cached_property
     def start(self) -> tuple[tuple[float, float, float], float] | None:
         """Position and heading of an aircraft placed in the start gate."""
         return (self.gates[0].center, self.gates[0].heading) if self.course else None
+
+    @property
+    def loop(self) -> tuple[Gate, ...]:
+        """The gates in the order they are flown through, on a closed course for one lap."""
+        return flown(self.gates, min(self.laps, 1))
 
     def shapes(self) -> tuple[Box | Cylinder, ...]:
         """Everything that can be hit: obstacles and gate frames."""
@@ -77,7 +83,7 @@ class World:
         line = []
         if self.course:
             step = min(3.0, 0.25 * self.gates[0].width)
-            line = course_line(self.gates, step).round(2).tolist()
+            line = course_line(self.loop, step).round(2).tolist()
         return {
             "name": self.name,
             "title": self.title,
@@ -86,6 +92,7 @@ class World:
             "gates": [g.as_dict() for g in self.gates],
             "flags": [asdict(f) for f in self.flags],
             "course": self.course,
+            "laps": self.laps,
             "line": line,
             "suits": self.suits,
             "ground": self.ground,
@@ -101,14 +108,16 @@ class World:
         return dict(self._dict)
 
 
-def make_course(rows, width: float, height: float) -> tuple[Gate, ...]:
-    """Gates from rows ``(north, east, altitude, heading in degrees)``."""
+def make_course(rows, width: float, height: float, closed=False) -> tuple[Gate, ...]:
+    """Gates from rows ``(north, east, altitude, heading in degrees)``. ``closed``: a loop, for
+    laps, without a finish gate."""
     last = len(rows) - 1
-    names = ["start", *(f"gate {i}" for i in range(1, last)), "finish"]
+    end = f"gate {last}" if closed else "finish"
+    names = ["start", *(f"gate {i}" for i in range(1, last)), end]
     return tuple(
         Gate(name, (n, e, -alt), math.radians(hdg), width, height, role=role)
         for name, (n, e, alt, hdg), role in zip(
-            names, rows, ["start", *["gate"] * (last - 1), "finish"], strict=True
+            names, rows, ["start", *["gate"] * (last - 1), end.split()[0]], strict=True
         )
     )
 
@@ -242,20 +251,57 @@ def _beside(line, right) -> list[tuple[float, float]]:
 COAST = make_course(
     [(0, 0, 16, 0), (150, -40, 10, 325), (255, -165, 20, 315), (410, -240, 12, 5),
      (550, -170, 24, 45), (650, -50, 12, 50), (770, 30, 22, 20), (915, 20, 12, 340),
-     (1050, -20, 18, 0)],
+     (1050, -20, 18, 0),
+     # a climbing turn over the bay to the terrace on top of the lower cliffs, and back
+     (1172, 102, 31, 90), (1050, 224, 44, 180), (840, 190, 46, 195), (620, 95, 41, 205),
+     (420, 60, 47, 175), (210, 170, 42, 155), (0, 244, 30, 180), (-122, 122, 21, 270)],
     9.0,
     6.0,
+    closed=True,
 )  # fmt: skip
+TERRACE = 30.0  # [m] height of the lower cliffs
+
+
+def _clear_of(boxes, line, room: float, below: float = 7.0):
+    """Only the boxes that leave ``room`` beside the line, or stay ``below`` metres under it."""
+    out, line = [], line[::4]
+    for b in boxes:
+        d = line[:, :2] - np.array(b.center[:2])
+        c, s = math.cos(b.yaw), math.sin(b.yaw)
+        along, across = d[:, 0] * c + d[:, 1] * s, d[:, 1] * c - d[:, 0] * s
+        gap = np.hypot(np.maximum(np.abs(along) - b.size[0] / 2, 0),
+                       np.maximum(np.abs(across) - b.size[1] / 2, 0))  # fmt: skip
+        if not np.any((gap < room) & (-line[:, 2] - b.size[2] < below)):
+            out.append(b)
+    return out
+
+
+def _terrace(out, back, loop):
+    """The top of the lower cliffs, from their edge to the higher cliffs behind the way back."""
+    boxes, step = [], 24.0
+    for n in np.arange(130.0, 1000.0, step):
+        beside = [line[np.abs(line[:, 0] - n) < step, 1] for line in (out, back)]
+        e0, e1 = beside[0].max() + 26.0, beside[1].min() + 34.0
+        center = (float(n), float(e0 + e1) / 2, -TERRACE / 2)
+        boxes.append(Box("terrace", center, (step + 0.5, float(e1 - e0), TERRACE), kind="cliff"))
+    return _clear_of(boxes, loop, 18.5)
 
 
 def _coast():
-    """Cliffs on the right, the open sea with its rocks on the left."""
-    g = COAST
+    """Outbound: cliffs on the right, the open sea with its rocks on the left. The way back runs
+    on top of these cliffs, with higher ones on its left."""
+    g, loop = COAST[:9], course_line(flown(COAST, 1), step=1.0)
     stack = lambda i, f, right, r, height: Cylinder(
         "sea stack", (*_across(g[i], g[i + 1], f, right)[:2], 0.0), r, height, kind="stack"
     )
-    out = [*_walls(g, half=20.0, thick=26.0, step=19.0, heights=(24.0, 44.0), sides=(1,), seed=8,
-                   name="cliff", kind="cliff")]  # fmt: skip
+    cliffs = [
+        *_walls(g, half=20.0, thick=26.0, step=19.0, heights=(TERRACE - 5, TERRACE), sides=(1,),
+                seed=8, name="cliff", kind="cliff"),
+        *_walls(COAST[10:16], half=20.0, thick=30.0, step=21.0, heights=(66.0, 96.0), sides=(-1,),
+                seed=9, name="cliff", kind="cliff"),
+    ]  # fmt: skip
+    out = _clear_of(cliffs, loop, 18.5)
+    out += _terrace(course_line(g), course_line(COAST[10:16]), loop)
     out += [
         stack(0, 0.6, -10.0, 3.0, 27.0), stack(1, 0.45, -22.0, 7.0, 34.0),
         stack(2, 0.5, 9.5, 2.8, 33.0), stack(2, 0.7, -26.0, 9.0, 40.0),
@@ -281,7 +327,7 @@ def _coast():
 
 def _shore():
     """The land: from the foot of the cliffs to far inland, with a beach at the start."""
-    line = _extended(COAST, 400, 1500)[::6]
+    line = _extended(COAST[:9], 400, 1500)[::6]
     near = np.full(len(line), 16.0)
     near[line[:, 0] < 60] = -45.0  # the beach, where the pilot stands
     edge = _beside(line, near)
@@ -472,9 +518,10 @@ WORLDS: dict[str, World] = {
         World(
             "coast",
             "Coast",
-            "Along the cliffs and between sea stacks, through a natural arch, past a lighthouse "
-            "and a ship at anchor.",
+            "Two laps: along the cliffs and between sea stacks, through a natural arch, past a "
+            "lighthouse and a ship at anchor, and back on top of the cliffs.",
             gates=COAST,
+            laps=2,
             obstacles=_coast(),
             suits=(*SMALL_WINGS, *QUADS),
             ground="water",

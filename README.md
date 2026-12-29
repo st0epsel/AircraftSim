@@ -22,7 +22,7 @@ What the models compute and why (dynamics, aerodynamics and ground effect, turbu
 
 **Your own aircraft** come from the built-in editor: import a CAD model as STL, enter weights, add motors, propellers, battery and control surfaces, and fly it ([section below](#your-own-aircraft)). Quads get a flight controller you can design yourself. *Copy to My Aircraft* below some built-in aircraft makes a copy you can take apart and change.
 
-All vehicles report touchdowns and show a **CRASH** banner on a hard landing, a structure strike or when they touch an obstacle. It is display only for now: the simulation carries on (see [ground contact and crashes](docs/concepts/ground-contact-and-crashes.md)). Fixed-wing ground effect is modelled for all three aircraft.
+All vehicles report touchdowns and show a **CRASH** banner on a hard landing, a structure strike or when they touch an obstacle. The flight ends 5 s after a crash or the finish of a race; R starts again (see [ground contact and crashes](docs/concepts/ground-contact-and-crashes.md)). Fixed-wing ground effect is modelled for all three aircraft.
 
 There are eight **worlds** ([worlds and obstacles](docs/concepts/worlds.md)): a flat field with a small building and a flagpole for scale, the same field with a loop of gates, a canyon, a rocky coast, an alpine valley, a city, a warehouse for small quads and a wide air race for the Cessna. All but the first have a **race course** ([races, ghosts and lines](docs/concepts/races.md)): start in the start gate, follow the violet line through all gates in order without touching anything, and finish against the clock. Your best runs are saved, and you can race them as a half-transparent **ghost**. A **shadow dot** below the aircraft helps judge height on approach.
 
@@ -60,7 +60,7 @@ The **start screen** has four cards: *Aircraft* and *Map* to choose what and whe
 
 **Analyze** shows recorded flights of one map in the 3D cube and the top view, side by side or one at a time. Choose the map and one or more aircraft at the top of the panel; the list below is grouped by aircraft and shows when, how long and how each flight ended, with the reason of a crash. A red cross marks where it happened. The map stands half transparent in the 3D cube; a slider makes it more or less opaque. **Select finished** picks the races flown from start to finish. The slider moves all of them through time.
 
-The sim freezes ("HOLD") until a browser is connected and sending controls. If controls stop for more than 0.25 s, the failsafe engages: neutral sticks, stabilized/angle mode, throttle cut. After 1 s without controls the sim freezes again. Every flight is recorded to `logs/` up to its end or a crash and appears on the Analyze page. On a course the recording starts at the start gate.
+The sim freezes ("HOLD") until a browser is connected and sending controls. If controls stop for more than 0.25 s, the failsafe engages: neutral sticks, stabilized/angle mode, throttle cut. After 1 s without controls the sim freezes again. Every flight is recorded to `logs/` up to 5 s after a crash or the finish and appears on the Analyze page. On a course the recording starts at the start gate.
 
 **Headless server:** run `aircraftsim fly` on the server and tunnel the port with `ssh -L 8000:localhost:8000 <server>`. Alternatively, write logs there and view them later with `uv run aircraftsim view logs/`.
 
@@ -69,9 +69,9 @@ The sim freezes ("HOLD") until a browser is connected and sending controls. If c
 **Aircraft → + New aircraft** opens the editor. It saves by itself and has undo.
 
 1. **Model.** Drop one or more STL files. The editor suggests unit and direction; check the size it shows. Control surfaces work best as separate bodies. In SolidWorks, save the assembly with one file per component, and the file names become the names of the parts. A quad doesn't need a model.
-2. **Bodies and weights.** Name each body and say what it is. Give its weight, its material, or both: without a weight, the material and the shape decide. Centre of gravity and inertia follow.
-3. **Electronics.** Battery, ESC, motors with propellers, servos, receiver, lights, FPV camera and following camera. Drag them into place; **Rotate** above the picture turns them. A small picture shows what the chosen camera sees, and the views *Cockpit* and *Follow* use them in flight. Propellers have measured data: four are included, others are downloaded one by one from the [UIUC database](https://m-selig.ae.illinois.edu/props/propDB.html) when you choose them.
-4. **Control surfaces.** Hinge line, travel, and what they do. For a model in one piece, draw them on the wing.
+2. **Airframe.** Name each body and say what it is. Give its weight, its material, or both: without a weight, the material and the shape decide. Centre of gravity and inertia follow.
+3. **Components.** Battery, ESC, motors with propellers (or a simple thrust unit for a first try), servos, receiver, lights, ballast, FPV camera and following camera. Drag them into place; **Rotate** above the picture turns them. A small picture shows what the chosen camera sees, and the views *Cockpit* and *Follow* use them in flight. Propellers have measured data: four are included, others are downloaded one by one from the [UIUC database](https://m-selig.ae.illinois.edu/props/propDB.html) when you choose them.
+4. **Control surfaces.** Hinge line, travel, what they do, and where they stand with the sticks centred. For a model in one piece, draw them on the wing.
 5. **Aerodynamics.** The quick estimate takes seconds.
 6. **Wind tunnel** (optional). Build the mesh and look at it, choose the points in a table (angles, sideslip, deflections, speeds), then start. It takes hours and runs beside everything else.
 7. **Controls.** Which channel of the transmitter moves what on this aircraft, with a live picture. The button *Controls* on the aircraft page leads straight here.
@@ -93,7 +93,7 @@ sudo add-apt-repository http://dl.openfoam.org/ubuntu
 sudo apt update && sudo apt -y install openfoam14
 ```
 
-Nothing has to be added to `~/.bashrc`; AircraftSim finds it in `/opt`. Start it in the editor under *Wind tunnel*, or with `aircraftsim tunnel <name>`, for example on a bigger machine: copy `hangar/<name>/` there and back. A sweep can be stopped at any time and continues where it was.
+Nothing has to be added to `~/.bashrc`; AircraftSim finds it in `/opt`. Start it in the editor under *Wind tunnel*, or with `aircraftsim tunnel <name>`, for example on a bigger machine: copy `hangar/<name>/` there and back. A sweep can be stopped at any time and continues where it was. It computes several points at once if cores and memory allow it (`--parallel N` to choose).
 
 The map of points shows what is done and what is running. Click a point to see its flow: pressure on the skin, speed on cuts, streamlines. The arrows step through the angles. While a point is computed, the picture follows it live. **Test of your own** computes the flow at any angle of attack, sideslip and deflection; by command: `aircraftsim tunnel <name> --alpha 6 --beta 5 --deflect s1=10 s2=-10`. **Mesh: look at it and change it** sets a memory limit, the global mesh, the steps down to the surface, and finer cells for faces towards and away from the wind. *Show what gets refined* marks the chosen faces, *Build the mesh* shows the real cells, cut along movable planes through the centre of gravity. **Look inside** shows OpenFOAM's own settings files and logs. What it computes and how far to trust it: [docs/concepts/wind-tunnel.md](docs/concepts/wind-tunnel.md).
 
@@ -105,7 +105,7 @@ The map of points shows what is done and what is running. Click a point to see i
 
 ### Keyboard
 
-**Controls → Keyboard** shows all keys and changes them: click a key, then press the new one. The defaults:
+**Controls → Keyboard** shows all keys and changes them: click a key, then press the new one, alone or together with Ctrl, Shift, Alt or Meta (such as Ctrl + R). The defaults:
 
 | Keys | Function |
 |---|---|

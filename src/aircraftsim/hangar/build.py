@@ -14,10 +14,20 @@ from ..fdm.ground import MU_ROLL_GRASS, concat_contacts, make_contacts
 from ..fdm.models.assembled import AssembledAircraft, PlateBody, SweepAero
 from ..fdm.models.fixed_wing import FixedWing, FixedWingGains
 from ..fdm.models.multirotor import Multirotor
-from ..fdm.power import LIPO_CHARGE, LIPO_VOLTS, Battery, ElectricDrive, RotorSupply, motor_lag
+from ..fdm.power import (
+    LIPO_CHARGE,
+    LIPO_VOLTS,
+    Battery,
+    ElectricDrive,
+    LinearDrive,
+    RotorSupply,
+    motor_lag,
+)
 from ..sim.crash import CrashLimits
+from . import airflow, ranges
 from . import mass as masses
 from . import spec as store
+from .airflow import UP
 from .parts import rotor_inertia
 from .spec import Part, Spec, Surface
 from .stl import Mesh
@@ -40,16 +50,15 @@ def f(x):
 def mass_items(spec: Spec, mesh: Mesh | None) -> list[tuple[str, masses.MassItem]]:
     out = []
     for i, b in enumerate(spec.bodies if mesh is not None else []):
-        if b.mass > 0 or b.computed:
+        if b.weighs and (b.mass > 0 or b.computed):
             out.append((b.name, masses.body_item(b, *mesh.body(i))))
     for p in spec.parts:
-        if p.mass > 0:
+        if p.weighs and p.mass > 0:
             out.append((p.name, masses.box(p.mass, p.pos, p.size, p.turned)))
-        if p.propeller and p.propeller.mass > 0:
+        if p.propeller and p.propeller.weighs and p.propeller.mass > 0:
             d = p.propeller.diameter
-            out.append(
-                (p.propeller.name, masses.box(p.propeller.mass, p.pos, (0.01, d / 2, d / 2)))
-            )
+            at = p.hub(thrust_axis(p, spec))
+            out.append((p.propeller.name, masses.box(p.propeller.mass, at, (0.01, d / 2, d / 2))))
     return out
 
 
@@ -98,9 +107,19 @@ def motors(spec: Spec) -> list[dict]:
     ]
 
 
-def thrust_axis(p: Part) -> np.ndarray:
-    t, y = p.tilt * RAD, p.toe * RAD
-    return np.array([np.cos(t) * np.cos(y), np.cos(t) * np.sin(y), -np.sin(t)])
+def thrust_axis(p: Part, spec: Spec | None = None) -> np.ndarray:
+    """A quad's motors all point up."""
+    return UP if spec is not None and spec.kind == "multirotor" else p.axis
+
+
+def engines(spec: Spec) -> list[Part]:
+    """Everything that pulls or pushes: motors, or simple thrust units instead."""
+    ms, simple = spec.of("motor"), spec.of("thruster")
+    if ms and simple:
+        raise BuildError("use either motors or simple thrust units, not both")
+    if simple and spec.kind == "multirotor":
+        raise BuildError("a quad needs real motors, not simple thrust units")
+    return ms or simple
 
 
 def battery(spec: Spec) -> Battery | None:
@@ -117,7 +136,13 @@ def aux_current(spec: Spec) -> float:
     return 0.2 + 0.1 * len(spec.of("servo"))
 
 
-def drive(spec: Spec, cg: np.ndarray, with_battery: bool = True) -> ElectricDrive:
+def drive(spec: Spec, cg: np.ndarray, with_battery: bool = True) -> ElectricDrive | LinearDrive:
+    if simple := engines(spec) if spec.of("thruster") else []:
+        get = lambda k, other: f([p.data.get(k, other) for p in simple])
+        return LinearDrive(
+            pos=f([p.hub() - cg for p in simple]), axis=f([p.axis for p in simple]),
+            T0=get("t0", 0.0), T1=get("t1", 10.0), tau=get("lag", 0.05), D=get("diameter", 0.2),
+        )  # fmt: skip
     ms, parts = motors(spec), spec.of("motor")
     batt = battery(spec)
     if not ms:
@@ -126,7 +151,7 @@ def drive(spec: Spec, cg: np.ndarray, with_battery: bool = True) -> ElectricDriv
         raise BuildError("the aircraft has no battery")
     col = lambda k: f([m[k] for m in ms])
     return ElectricDrive(
-        pos=f([np.array(p.pos) - cg for p in parts]),
+        pos=f([p.hub() - cg for p in parts]),
         axis=f([thrust_axis(p) for p in parts]),
         spin=f([-1.0 if p.reverse else 1.0 for p in parts]),
         D=col("D"), CT=col("CT"), CQ=col("CQ"), K=col("K"), R=col("R"), i0=col("i0"),
@@ -156,6 +181,9 @@ def operating_point(m: dict, volts: float, throttle: float, speed: float = 0.0) 
 
 def full_throttle(spec: Spec, throttle: float = 1.0, speed: float = 0.0, charge=0.8) -> dict:
     """All motors together on the sagging battery."""
+    if simple := engines(spec) if spec.of("thruster") else []:
+        a, b = (sum(p.data.get(k, d) for p in simple) for k, d in (("t0", 0.0), ("t1", 10.0)))
+        return {"thrust": a + throttle * (b - a)}
     b, ms = battery(spec), motors(spec)
     if b is None or not ms:
         return {}
@@ -198,24 +226,26 @@ def mixer(spec: Spec, cg: np.ndarray) -> np.ndarray:
 
 def wash(spec: Spec) -> np.ndarray:
     """Share of each surface (along its hinge) in the jet behind each propeller."""
-    out = np.zeros((len(spec.surfaces), len(spec.of("motor"))))
+    found = engines(spec)
+    out = np.zeros((len(spec.surfaces), len(found)))
     for i, s in enumerate(spec.surfaces):
         a, b = np.array(s.hinge)
         pts = a + np.linspace(0, 1, 41)[:, None] * (b - a)
-        for j, m in enumerate(spec.of("motor")):
-            if m.propeller:
+        for j, m in enumerate(found):
+            d = m.propeller.diameter if m.propeller else m.data.get("diameter", 0.0)
+            if d:
                 ax = thrust_axis(m)
-                r = pts - np.array(m.pos)
+                r = pts - m.hub()
                 back = -(r @ ax)
                 off = np.linalg.norm(r + back[:, None] * ax, axis=1)
-                out[i, j] = np.mean((back > 0) & (off < 0.42 * m.propeller.diameter))
+                out[i, j] = np.mean((back > 0) & (off < 0.42 * d))
     return out
 
 
 def motor_moves(spec: Spec) -> list[dict]:
     """How each motor answers the sticks, for showing it: name of its place, sense of rotation
     about the thrust line, and whether roll right, pitch back and yaw right speed it up."""
-    ms = spec.of("motor")
+    ms = spec.of("motor") or spec.of("thruster")
     if spec.kind == "multirotor":
         try:
             ms = quad_motors(spec)
@@ -332,8 +362,8 @@ def level_flight(spec: Spec, aero: dict, m: masses.MassItem, speed: float) -> di
 
 def _thrust_arm(spec: Spec, cg) -> float:
     """Nose-up moment per newton of thrust shared by all motors [m]."""
-    ms = spec.of("motor")
-    return sum(np.cross(np.array(p.pos) - cg, thrust_axis(p))[1] for p in ms) / max(len(ms), 1)
+    ms = spec.of("motor") or spec.of("thruster")
+    return sum(np.cross(p.hub() - cg, thrust_axis(p))[1] for p in ms) / max(len(ms), 1)
 
 
 # ------------------------------------------------------------------------------- contacts
@@ -430,6 +460,7 @@ def fixed_wing(spec: Spec, mesh: Mesh, aero: dict, with_battery: bool = True):
         ),
         prop_axis_offset=f([0, 0, 0]), prop_spin=f(1.0), name=spec.name,
         surface_mix=f(mixer(spec, m.center)),
+        surface_zero=f([s.neutral * RAD for s in surf]) if k.trim == "own" else None,
     )  # fmt: skip
     return vehicle, crash
 
@@ -462,7 +493,9 @@ def drag_areas(spec: Spec, mesh: Mesh | None, aero: dict | None) -> np.ndarray:
     if mesh is None or not len(mesh):
         arm = np.linalg.norm(ms[:, :2] - ms[:, :2].mean(0), axis=1).mean()
         return np.array([0.012, 0.012, 0.025]) * (arm / 0.125) ** 2
-    tri = np.concatenate([mesh.triangles(i) for i in range(len(mesh))])
+    tri = airflow.triangles(spec, mesh)
+    if not len(tri):
+        raise BuildError("nothing is in the airflow")
     return silhouettes(tri, 100)[0] * np.array([1.0, 1.0, 1.1])
 
 
@@ -566,8 +599,8 @@ def visual(spec: Spec, mesh: Mesh | None, cg: np.ndarray) -> dict:
             for s in spec.surfaces
         ],
         "props": [
-            {"pos": p.pos, "axis": [0, 0, -1] if quad_ else thrust_axis(p).tolist(),
-             "diameter": p.propeller.diameter}
+            {"pos": p.hub(thrust_axis(p, spec)).round(5).tolist(),
+             "axis": thrust_axis(p, spec).tolist(), "diameter": p.propeller.diameter}
             for p in motors_ if p.propeller
         ],
     }  # fmt: skip
@@ -606,7 +639,26 @@ def cut_version(spec: Spec, mesh: Mesh | None) -> str:
 
 def table(spec: Spec) -> dict | None:
     """The aerodynamics the user has chosen; the estimate if there is no tunnel result."""
-    return store.load_aero(spec.name, spec.aero) or store.load_aero(spec.name, "estimate")
+    aero = expected(spec)
+    if spec.fly_as == "expected" or aero is None or "static" not in aero:
+        return aero
+    limit = ranges.limits(spec.name, aero, spec.laminar)
+    return ranges.changed(aero, limit, ranges.FLY[spec.fly_as])
+
+
+def expected(spec: Spec) -> dict | None:
+    aero = store.load_aero(spec.name, spec.aero) or store.load_aero(spec.name, "estimate")
+    return with_laminar(aero) if spec.laminar and aero is not None else aero
+
+
+def with_laminar(aero: dict) -> dict:
+    """Wind tunnel: its boundary layer is turbulent everywhere. Add what the sections' laminar part
+    changes in the drag (``estimate.laminar_change``). The estimate has it already."""
+    if aero["source"] != "tunnel" or "laminar" not in aero:
+        return aero
+    k = np.array(aero["static"])
+    k[:, :, 0] += np.array(aero["laminar"])[:, None]
+    return aero | {"static": k.tolist()}
 
 
 def flight_speeds(spec: Spec, mass: float, aero: dict) -> dict:
@@ -614,6 +666,10 @@ def flight_speeds(spec: Spec, mass: float, aero: dict) -> dict:
     stall = math.sqrt(2 * mass * G0 / (RHO * s * max(row[2] for row in _straight(aero))))
     cruise = spec.cruise_speed or max(math.sqrt(2 * mass * G0 / (RHO * s * 0.4)), 1.3 * stall)
     return {"stall": stall, "cruise": cruise, "launch": min(1.35 * stall, cruise)}
+
+
+def trim_speed(spec: Spec, cruise: float) -> float:
+    return spec.control.trim_speed or cruise
 
 
 def make(spec: Spec, with_battery: bool = True) -> tuple[FixedWing | Multirotor, CrashLimits]:
@@ -653,7 +709,7 @@ def entry(name: str) -> AircraftEntry:
         **common, cruise_speed=v["cruise"], spawn_altitude=60.0 if m.mass < 5 else 150.0,
         physics_hz=240.0 if m.mass > 0.3 else 480.0,
         spawns=("air", "runway") if wheels else ("air", "launch", "ground"),
-        launch_speed=v["launch"],
+        launch_speed=v["launch"], trim_speed=trim_speed(spec, v["cruise"]),
     )  # fmt: skip
 
 
@@ -671,7 +727,7 @@ def endurance(spec: Spec, m: masses.MassItem, aero: dict | None) -> float | None
     """Minutes of cruise or hover until 20 % charge are left."""
     b = battery(spec)
     try:
-        if b is None:
+        if b is None or spec.of("thruster"):
             return None
         if spec.kind == "multirotor":
             need, speed = m.mass * G0, 0.0
@@ -711,29 +767,30 @@ def report(spec: Spec, mesh: Mesh | None) -> dict:
         problems.append("Give the bodies and parts their weights.")
         m = None
     if mesh is not None:
-        bare = [b.name for b in spec.bodies if b.mass == 0 and b.role != "pin"]
+        bare = [b.name for b in spec.bodies if b.weighs and b.mass == 0 and b.role != "pin"]
         if bare:
             some = ", ".join(bare[:3]) + (f" and {len(bare) - 3} more" if len(bare) > 3 else "")
             warnings.append(f"No weight entered: {some}.")
     try:
-        full = full_throttle(spec)
-        if not spec.of("motor"):
-            problems.append("Add a motor with a propeller.")
-        if not spec.of("battery"):
+        full, simple = full_throttle(spec), spec.of("thruster")
+        if not engines(spec):
+            problems.append("Add a motor with a propeller, or a simple thrust unit.")
+        if not spec.of("battery") and not simple:
             problems.append("Add a battery.")
         if full:
             out["power"] = {k: v for k, v in full.items() if k != "speeds"}
+            share = full["thrust"] / (m.mass * G0) if m else 1.0
+        if full and not simple:
             b = spec.of("battery")[0].data
-            limit = b.get("c_rating", 0) * b["capacity"]
-            amps, share = full["current"], full["thrust"] / (m.mass * G0) if m else 1.0
+            limit, amps = b.get("c_rating", 0) * b["capacity"], full["current"]
             if limit and amps > limit:
                 warnings.append(
                     f"Full throttle draws {amps:.0f} A, the battery is rated for {limit:.0f} A."
                 )
             if min(x["I_max"] for x in motors(spec)) * 0.98 < full["motor_current"]:
                 warnings.append("At full throttle the ESC or the motor reaches its current limit.")
-            if share < 1 / 3:
-                warnings.append(f"Thrust is only {share:.0%} of the weight: hard to take off.")
+        if full and share < 1 / 3:
+            warnings.append(f"Thrust is only {share:.0%} of the weight: hard to take off.")
     except (BuildError, KeyError) as e:
         problems.append(f"{str(e)[:1].upper()}{str(e)[1:]}.")
     if spec.kind == "fixed_wing" and mesh is not None:
@@ -814,3 +871,49 @@ def _check_wing(spec, mesh, aero, m, problems, warnings, out):
             )
         else:
             out["trim"] = lf
+        _check_zero(spec, aero, m, warnings, out)
+    _spread(spec, m, out)
+
+
+def _spread(spec, m, out):
+    """How uncertain stall and glide are (``ranges``). Flown as one end, the range stays."""
+    aero = expected(spec)
+    limit = ranges.limits(spec.name, aero, spec.laminar)
+    out["ranges"] = limit | {"stall": [], "glide": []}
+    cruise = out["speeds"]["cruise"]
+    for where in (-1.0, 1.0):
+        end = ranges.changed(aero, limit, where)
+        out["ranges"]["stall"].append(flight_speeds(spec, m.mass, end)["stall"])
+        lf = level_flight(spec, end, m, cruise) if "trim" in out else None
+        out["ranges"]["glide"].append(lf and float(m.mass * G0 / lf["drag"]))
+
+
+def _check_zero(spec, aero, m, warnings, out):
+    """The zero-points that level flight at the trim speed needs, and with own ones the speed they
+    belong to."""
+    v = out["speeds"]
+    speed = trim_speed(spec, v["cruise"])
+    out["zero"] = {"speed": speed, "angles": None, "hands_off": None}
+    lf = level_flight(spec, aero, m, speed)
+    pitch = mixer(spec, m.center)[:, 1]
+    if lf is not None:
+        angles = [float(np.clip(k * lf["elevator"], -s.up, s.down))
+                  for s, k in zip(spec.surfaces, pitch, strict=True)]  # fmt: skip
+        ids = [s.id for s in spec.surfaces]
+        out["zero"]["angles"] = dict(zip(ids, (round(a, 2) for a in angles), strict=True))
+    if spec.control.trim == "own":
+        now = float(pitch @ [s.neutral for s in spec.surfaces] / (pitch @ pitch))
+        found = [(level_flight(spec, aero, m, x), x)
+                 for x in np.linspace(1.05 * v["stall"], 3 * v["cruise"], 24)]  # fmt: skip
+        found = [(r["elevator"], x) for r, x in found if r is not None]
+        for (e0, x0), (e1, x1) in zip(found[:-1], found[1:], strict=True):
+            if e0 != e1 and min(e0, e1) <= now <= max(e0, e1):
+                out["zero"]["hands_off"] = float(x0 + (now - e0) / (e1 - e0) * (x1 - x0))
+                break
+    elif lf is not None and abs(lf["elevator"]) > 0.5 * spec.control.pitch:
+        warnings.append(
+            f"To fly level at {speed:.0f} m/s the elevator stands {abs(lf['elevator']):.0f}° "
+            f"{'up' if lf['elevator'] < 0 else 'down'} without any stick. Faster than that, the "
+            f"nose {'rises' if lf['elevator'] < 0 else 'drops'} strongly. Another trim speed or "
+            "centre of gravity helps (Control surfaces, Zero-points)."
+        )

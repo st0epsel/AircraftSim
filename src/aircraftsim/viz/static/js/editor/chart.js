@@ -25,7 +25,7 @@ export function lineChart({ title, xLabel, series, digits = 3, height = 150, zer
   const H = height, all = series.filter((q) => q.x.length);
   const box = h("figure", { class: "chart" }, h("figcaption", { text: title }));
   if (!all.length) return box;
-  const xs = all.flatMap((q) => q.x), ys = [...all.flatMap((q) => q.y), ...all.flatMap((q) => (q.dots || []).map((d) => d[1])), ...limits.map((l) => l.y)].filter(Number.isFinite);
+  const xs = all.flatMap((q) => q.x), ys = [...all.flatMap((q) => q.y), ...all.flatMap((q) => (q.dots || []).map((d) => d[1])), ...all.flatMap((q) => (q.band || []).flat()), ...limits.map((l) => l.y)].filter(Number.isFinite);
   const x0 = Math.min(...xs), x1 = Math.max(...xs);
   let y0 = Math.min(...ys, zero ? 0 : Infinity), y1 = Math.max(...ys, zero ? 0 : -Infinity);
   if (y1 - y0 < 1e-9) { y0 -= 0.5; y1 += 0.5; }
@@ -43,6 +43,10 @@ export function lineChart({ title, xLabel, series, digits = 3, height = 150, zer
   for (const l of limits) {
     svg.append(s("line", { x1: L, x2: W - R, y1: Y(l.y), y2: Y(l.y), class: "limit" }));
     svg.append(s("text", { x: W - R, y: Y(l.y) - 4, "text-anchor": "end" }, l.name));
+  }
+  for (const q of all) if (q.band) { // how wrong it may be: [one end, the other end]
+    const at = (y, x) => `${X(x).toFixed(1)} ${Y(y).toFixed(1)}`, [a, b] = q.band;
+    svg.append(s("path", { d: `M${[...q.x.map((x, i) => at(a[i], x)), ...q.x.map((x, i) => at(b[i], x)).reverse()].join("L")}Z`, fill: q.color, class: "band" }));
   }
   for (const q of all) {
     let d = "", pen = false;

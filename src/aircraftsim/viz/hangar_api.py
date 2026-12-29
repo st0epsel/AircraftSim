@@ -19,6 +19,7 @@ GET    /api/hangar/{name}/flow/{point}     picture of the flow at one point
 GET    /api/parts                          catalogue
 GET    /api/parts/uiuc                     names of all propellers in the UIUC database
 POST   /api/parts/uiuc/{name}              download one of them
+POST   /api/parts/ballast                  own weight {name, mass, keep}
 POST   /api/parts/propeller                own propeller {name, diameter, pitch, text | points}
 GET    /api/controllers                    all designs, and the quads with the one each uses
 POST   /api/controllers                    new one {title, from}: a copy of another design
@@ -46,7 +47,7 @@ from fastapi.responses import Response
 from pydantic import ValidationError
 
 from ..aircraft import REGISTRY, lookup
-from ..hangar import build, controllers, importer, jobs, parts, tuning
+from ..hangar import build, controllers, importer, jobs, parts, ranges, tuning
 from ..hangar import spec as store
 from ..hangar.mass import body_properties
 from ..hangar.stl import Mesh, render_buffers
@@ -128,15 +129,23 @@ def _cut_file(name: str, version: str) -> bytes:
     return struct.pack("<I", len(info)) + info + render_buffers(out)
 
 
-def _curves(name: str, cg) -> dict:
+def _curves(name: str, cg, laminar: bool = True) -> dict:
     out = {}
     for source in ("estimate", "tunnel"):
         aero = store.load_aero(name, source)
         if aero and "static" in aero and cg is not None:
+            raw, aero = aero, build.with_laminar(aero) if laminar else aero
             lon = build.longitudinal(aero, np.asarray(cg))
             out[source] = {
                 k: v.tolist() if isinstance(v, np.ndarray) else v for k, v in lon.items()
             }
+            if raw is not aero:  # as the wind tunnel computed it
+                out[source]["turbulent"] = build.longitudinal(raw, np.asarray(cg))["CD"].tolist()
+            out[source]["laminar"] = source == "tunnel" and "laminar" in raw
+            limit = ranges.limits(name, aero, laminar)
+            for end, where in (("worst", -1.0), ("best", 1.0)):
+                e = build.longitudinal(ranges.changed(aero, limit, where), np.asarray(cg))
+                out[source][end] = {k: e[k].tolist() for k in ("CL", "CD")}
             out[source] |= {"S": aero["reference"]["S"], "b": aero["reference"]["b"],
                             "c": aero["reference"]["c"]}  # fmt: skip
             if "points" in aero:  # the computed points, their moments about the CG as well
@@ -207,7 +216,7 @@ def state(name: str, spec=None) -> dict:
         "mesh": version,
         "bodies": _bodies(name, version) if version else [],
         "report": report,
-        "curves": _curves(name, cg),
+        "curves": _curves(name, cg, spec.laminar),
         # (Before the bodies have weights, the centre of gravity says nothing about directions.)
         "moves": _stick_moves(spec, cg if cg and any(b.mass for b in spec.bodies) else (0, 0, 0)),
         "hosts": {s.id: build.host(spec, mesh, s) for s in spec.surfaces if s.body is None}
@@ -388,7 +397,8 @@ def create_router(session=None) -> APIRouter:
         return out | {
             "installed": openfoam.find() is not None,
             "cores": openfoam.cores(),
-            "memory": _free_memory(),
+            "parallel": openfoam.lanes(out["grid"]["split"]["whole"]),
+            "memory": openfoam.free_memory(),
         }
 
     @api.get("/hangar/{name}/flow/{point}")
@@ -495,6 +505,14 @@ def create_router(session=None) -> APIRouter:
             float(data.get("pitch", 0)), points,
         )  # fmt: skip
 
+    @api.post("/parts/ballast")
+    @guarded
+    def ballast(request: Request, data: Json):
+        may_write(request)
+        return parts.own_ballast(
+            str(data.get("name", "")), float(data.get("mass", 0)), bool(data.get("keep"))
+        )
+
     # ------------------------------------------------------------------ quad controllers
     def apply():
         if session is not None:
@@ -573,15 +591,6 @@ def create_router(session=None) -> APIRouter:
     return api
 
 
-def _free_memory() -> float | None:
-    """[GB]"""
-    try:
-        m = re.search(r"MemAvailable:\s+(\d+)", Path("/proc/meminfo").read_text())
-        return round(int(m[1]) / 1e6, 1) if m else None
-    except OSError:
-        return None
-
-
 def _case_files(root: Path) -> list[Path]:
     """What can be read as text: settings, start values and logs of each shape."""
     names = ("system/*", "constant/physicalProperties", "constant/momentumTransport",
@@ -614,4 +623,6 @@ def _job_args(data: dict) -> list[str]:
         out += ["--deflect", *(f"{i}={d:g}" for i, d in turn.items())]
     if isinstance(data.get("cores"), int) and 1 <= data["cores"] <= 256:
         out += ["--cores", str(data["cores"])]
+    if isinstance(data.get("parallel"), int) and 1 <= data["parallel"] <= 64:
+        out += ["--parallel", str(data["parallel"])]
     return out

@@ -1,6 +1,6 @@
 // Which key does what, and how fast the keys move the sticks. Kept in the browser.
 // Keys are stored by their place on the keyboard (KeyboardEvent.code) and shown with the letter
-// of the pilot's layout.
+// of the pilot's layout. A combination is the held modifiers and the key: "Ctrl+Shift+KeyR".
 const STORE_KEY = "aircraftsim.keys.v1";
 
 // id: [group, name, default key]. Mode 2: left stick = throttle and yaw, right stick = pitch and roll.
@@ -43,6 +43,11 @@ const NAMES = {
   AltLeft: "Alt", AltRight: "Alt Gr", CapsLock: "Caps Lock", PageUp: "Page ↑", PageDown: "Page ↓",
 };
 
+const MODIFIERS = { Ctrl: "ctrlKey", Shift: "shiftKey", Alt: "altKey", Meta: "metaKey" };
+const HELD = { Control: "Ctrl", Shift: "Shift", Alt: "Alt", Meta: "Meta" };
+// Browsers keep these for themselves; a page never sees them.
+const RESERVED = /^(Ctrl|Meta)\+(Shift\+)?Key[WTN]$/;
+
 export class KeyMap {
   constructor() {
     this.listeners = [];
@@ -51,6 +56,7 @@ export class KeyMap {
     try { saved = JSON.parse(localStorage.getItem(STORE_KEY)) || {}; } catch { /* ignore */ }
     const map = { ...(saved.map || {}) };
     if (!saved.sticks && Object.entries(FIRST).every(([id, code]) => map[id] === code)) for (const id of Object.keys(FIRST)) delete map[id];
+    if (map.reset === null) delete map.reset; // a flight ends with a reset: it gets R back if that is free
     this._fill(map, saved.feel || {});
     // Chrome and Edge know the letters of the keyboard layout (Z and Y are swapped on QWERTZ).
     const kb = navigator.keyboard;
@@ -81,9 +87,27 @@ export class KeyMap {
     return /^(Arrow(Up|Down|Left|Right)|Enter|Escape|Tab|Backspace|Delete|Insert|Home|End|Page(Up|Down)|F\d+)$/.test(k) ? k : k === " " ? "Space" : null;
   }
 
+  // "Ctrl", "Shift", ... if the key is a modifier, else null.
+  static modifier(code) { const m = /^(Control|Shift|Alt|Meta)(Left|Right)$/.exec(code || ""); return m && HELD[m[1]]; }
+  // The pressed key with the modifiers that are held. A modifier by itself is a key like others.
+  static combo(e) {
+    const code = KeyMap.code(e);
+    if (!code || KeyMap.modifier(code)) return code;
+    const gr = !!e.getModifierState && e.getModifierState("AltGraph"); // Windows sends Ctrl + Alt with it
+    const mods = Object.keys(MODIFIERS).filter((m) => e[MODIFIERS[m]] && !(gr && (m === "Ctrl" || m === "Alt")));
+    return [...mods, code].join("+");
+  }
+  static reserved(combo) { return RESERVED.test(combo); }
+  // Is this modifier part of an assigned combination?
+  uses(modifier) { return Object.values(this.map).some((c) => c && c.split("+").slice(0, -1).includes(modifier)); }
+
   action(code) { return Object.keys(this.map).find((id) => this.map[id] === code) || null; }
-  // The number pad's Enter works like Enter, unless it has a function of its own.
-  find(code) { return this.action(code) || (code === "NumpadEnter" ? this.action("Enter") : null); }
+  // The number pad's Enter works like Enter, unless it has a function of its own. Shift makes no
+  // difference to a key, unless the combination has a function of its own.
+  find(combo) {
+    const plain = combo.replace(/^Shift\+/, "");
+    return this.action(combo) || this.action(plain) || (plain === "NumpadEnter" ? this.action("Enter") : null);
+  }
   // Give a key to a function. Returns the function that had it and has no key now.
   assign(id, code) {
     const before = this.action(code);
@@ -96,9 +120,12 @@ export class KeyMap {
   setFeel(key, value) { this.feel[key] = value; this._save(); }
   reset() { this._fill({}, {}); this._save(); }
 
-  name(id) {
-    const code = this.map[id];
-    if (!code) return "–";
+  name(id) { return this.map[id] ? this.label(this.map[id]) : "–"; }
+  label(combo) {
+    const keys = combo.split("+"), code = keys.pop();
+    return [...keys, this._label(code)].join(" + ");
+  }
+  _label(code) {
     if (NAMES[code]) return NAMES[code];
     const letter = this.layout && this.layout.get(code);
     if (letter && letter.trim()) return letter.length === 1 ? letter.toUpperCase() : letter;

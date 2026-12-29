@@ -2,15 +2,16 @@
 import { api } from "../api.js";
 import { COLORS, legend, lineChart, table } from "./chart.js";
 import { Form, button, gram, h, metre, section } from "./forms.js";
+import { icon } from "./icons.js";
 import { sticks } from "./sticks.js";
 import { jobNote } from "./tunnel.js";
-import { dragStep, tunnelStep } from "./wind.js";
+import { dragStep, laminarSwitch, tunnelStep } from "./wind.js";
 
 const ROLES = [["wing", "Wing"], ["tail", "Horizontal tail"], ["fin", "Fin, winglet"], ["surface", "Control surface"], ["fuselage", "Fuselage"],
   ["wheel", "Wheel"], ["skid", "Skid"], ["pin", "Hinge pin (no weight)"], ["other", "Other"]];
 const AXES = [["+x", "+X"], ["-x", "−X"], ["+y", "+Y"], ["-y", "−Y"], ["+z", "+Z"], ["-z", "−Z"]];
-const KINDS = { battery: ["Battery", "batteries"], esc: ["ESC", "escs"], motor: ["Motor", "motors"], servo: ["Servo", "servos"], receiver: ["Receiver", "other"], light: ["Light", "other"],
-  camera: ["FPV camera", "other"], chase: ["Following camera", "other"], ballast: ["Ballast", "other"] };
+const KINDS = { battery: ["Battery", "batteries"], esc: ["ESC", "escs"], motor: ["Motor", "motors"], thruster: ["Thrust unit", "other"], servo: ["Servo", "servos"], receiver: ["Receiver", "other"],
+  light: ["Light", "other"], camera: ["FPV camera", "other"], chase: ["Following camera", "other"], ballast: ["Ballast", "other"] };
 const pct = (x) => `${(100 * x).toFixed(0)} %`;
 
 // ------------------------------------------------------------------------------- 1 import
@@ -78,7 +79,7 @@ function bodyStep(ed, f) {
   });
   return [
     section(null, h("p", { class: "hint", text: "Name each body, say what it is, and give its material, its weight, or both. A weight you type in counts; without one it follows from the material." }), list,
-      f.output("All bodies", () => gram(ed.doc.bodies.reduce((a, b) => a + b.mass, 0)))),
+      f.output("All bodies", () => gram(ed.doc.bodies.reduce((a, b) => a + (b.weighs === false ? 0 : b.mass), 0)))),
     details,
   ];
 }
@@ -91,6 +92,7 @@ function bodyDetails(ed, f, i) {
     b.computed ? f.number({ label: "Solid skin", unit: "mm", key: `wall ${i}`, scale: 1000, digits: 2, min: 0, max: 100, step: 0.1, get: () => now().wall, set: set("wall"), hint: "For prints: number of walls times nozzle width. 0 for foam, wood and metal." }) : null,
     b.computed ? f.number({ label: "Inside filled", unit: "%", key: `fill ${i}`, scale: 100, digits: 0, min: 0, max: 100, step: 5, get: () => now().fill, set: set("fill"), hint: "100 % is solid, 0 % hollow." }) : null,
     b.computed ? null : f.check({ label: "Hollow: all the weight is in the skin", key: `hollow ${i}`, get: () => now().hollow, set: set("hollow") }),
+    ...counts(f, `body ${i}`, now, (d) => d.bodies[i], !ed.doc.surfaces.some((q) => q.body === i)),
     f.output("Weight", () => gram(now().mass)),
     f.output(b.density ? "If it were solid" : "Average density", () => (b.density ? solid() && gram(solid()) : now().mass && g.volume ? `${((now().mass / g.volume) / 1000).toFixed(3)} g/cm³` : null)),
     f.output("Volume, skin", () => `${(g.volume * 1e6).toFixed(g.volume < 1e-5 ? 1 : 0)} cm³, ${(g.area * 100).toFixed(g.area < 0.1 ? 2 : 1)} dm²`),
@@ -99,28 +101,83 @@ function bodyDetails(ed, f, i) {
     g.closed ? null : h("p", { class: "hint warn", text: "This body has gaps in its surface, so it has no exact volume. Its outer hull is used instead." }));
 }
 
-// -------------------------------------------------------------------------- 3 electronics
+// -------------------------------------------------------------------------- 3 components
 function partStep(ed, f) {
-  const quad = ed.doc.kind === "multirotor", p = ed.part();
-  const list = h("div", { class: "ed-list" }, ...ed.doc.parts.map((q) => {
-    const row = h("div", { class: "ed-item part", onclick: () => ed.select({ type: "part", id: q.id }) }, h("i", { class: `dot ${q.kind}` }), h("b", { text: q.name }), h("span", { text: q.kind === "chase" ? "" : gram(q.mass + (q.propeller ? q.propeller.mass : 0)) }));
-    if (q.color) row.firstChild.style.background = q.color;
-    f.live(() => row.classList.toggle("active", ed.isSelected("part", q.id)));
-    return row;
+  const quad = ed.doc.kind === "multirotor", p = ed.part(), m = ed.motorOfProp(), power = () => ed.state.report.power;
+  const row = (sel, kind, name, mass, color, more = null) => {
+    const e = h("div", { class: `ed-item part${sel.type === "prop" ? " child" : ""}`, onclick: () => ed.select(sel) }, icon(kind, color), h("b", { text: name }), h("span", { text: mass }), more);
+    f.live(() => e.classList.toggle("active", ed.isSelected(sel.type, sel.id)));
+    return e;
+  };
+  const list = h("div", { class: "ed-list" });
+  list.append(...ed.doc.parts.map((q) => {
+    const weight = (x) => (x.weighs === false ? "not counted" : gram(x.mass)), group = h("div", { class: "ed-group" });
+    group.dataset.id = q.id;
+    group.append(row({ type: "part", id: q.id }, q.kind, q.name, q.kind === "chase" ? "" : weight(q), q.color, ed.readonly ? null : grip(ed, list, group)));
+    if (q.propeller) group.append(row({ type: "prop", id: q.id }, "propeller", q.propeller.name, weight(q.propeller), ""));
+    return group;
   }));
-  const add = h("div", { class: "ed-adds" }, ...Object.entries(KINDS).map(([kind, [name]]) => button(`+ ${name}`, () => ed.addPart(kind), { disabled: ed.readonly })));
-  const power = () => ed.state.report.power;
+  const kinds = Object.entries(KINDS).filter(([kind]) => !(quad && kind === "thruster"));
+  const add = h("div", { class: "ed-adds" }, ...kinds.map(([kind, [name]]) => button(`+ ${name}`, () => ed.addPart(kind), { disabled: ed.readonly })),
+    button("+ Custom", () => { ed.customOpen = !ed.customOpen; ed.render(); }, { disabled: ed.readonly, title: "A weight with a name of your own" }));
+  const escs = ed.doc.parts.filter((q) => q.kind === "esc"), motors = ed.doc.parts.filter((q) => q.kind === "motor");
+  const paired = escs.length > 1 && motors.length > 1 && new Set(escs.map((q) => JSON.stringify(q.data))).size > 1;
+  const now = (key, text) => () => (power() && power()[key] !== undefined ? text(power()[key]) : null); // a thrust unit has no current
   return [
-    section(null, h("p", { class: "hint", text: "Add the electronics and drag them into place; “Rotate” above the picture turns them. The weights shift the centre of gravity (black and white ball)." }), add, list),
+    section(null, h("p", { class: "hint", text: "Add the components and drag them into place; “Rotate” above the picture turns them. Their weights shift the centre of gravity (black and white ball)." }), add, ed.customOpen ? customBallast(ed) : null, list,
+      paired ? h("p", { class: "hint", text: "Your ESCs differ, so their order counts: the first one feeds the first motor in the list, the second one the second." }) : null),
     p && partDetails(ed, f, p, quad),
+    m && propellerDetails(ed, f, m, quad),
     section("Full throttle, standing still",
-      f.output("Thrust", () => power() && `${power().thrust.toFixed(1)} N = ${gram(power().thrust / 9.80665)}`),
+      f.output("Thrust", now("thrust", (v) => `${v.toFixed(1)} N = ${gram(v / 9.80665)}`)),
       f.output("Thrust / weight", () => power() && ed.state.report.mass ? (power().thrust / 9.80665 / ed.state.report.mass).toFixed(2) : null),
-      f.output("Battery current", () => power() && `${power().current.toFixed(0)} A`),
-      f.output("Battery voltage", () => power() && `${power().voltage.toFixed(1)} V`),
-      f.output("Propeller speed", () => power() && `${Math.round(power().rpm / 10) * 10} rpm`),
+      f.output("Battery current", now("current", (v) => `${v.toFixed(0)} A`)),
+      f.output("Battery voltage", now("voltage", (v) => `${v.toFixed(1)} V`)),
+      f.output("Propeller speed", now("rpm", (v) => `${Math.round(v / 10) * 10} rpm`)),
       f.output("Flight time", () => ed.state.report.endurance ? `about ${ed.state.report.endurance.toFixed(0)} min (${quad ? "hovering" : "cruising"})` : null)),
   ];
+}
+// Three lines to drag a row by; with the keyboard: arrow up and down.
+function grip(ed, list, group) {
+  const g = h("button", { type: "button", class: "ed-grip", title: "Drag to sort", "aria-label": "Move up or down in the list", text: "≡", onclick: (e) => e.stopPropagation() });
+  const order = () => ed.orderParts([...list.children].map((x) => x.dataset.id));
+  let held = false;
+  g.addEventListener("pointerdown", (e) => { if (e.button) return; e.preventDefault(); held = true; g.setPointerCapture(e.pointerId); group.classList.add("held"); });
+  g.addEventListener("pointermove", (e) => {
+    if (!held) return;
+    const box = list.getBoundingClientRect();
+    if (e.clientY < box.top + 20) list.scrollTop -= 8; else if (e.clientY > box.bottom - 20) list.scrollTop += 8;
+    const before = [...list.children].find((x) => { const r = x.getBoundingClientRect(); return x !== group && e.clientY < r.top + r.height / 2; }) || null;
+    if (before !== group.nextElementSibling) { list.insertBefore(group, before); if (!g.hasPointerCapture(e.pointerId)) g.setPointerCapture(e.pointerId); }
+  });
+  const drop = () => { if (held) { held = false; group.classList.remove("held"); order(); } };
+  for (const t of ["pointerup", "pointercancel"]) g.addEventListener(t, drop);
+  g.addEventListener("keydown", (e) => {
+    const other = { ArrowUp: group.previousElementSibling, ArrowDown: group.nextElementSibling }[e.key];
+    if (!other) return;
+    e.preventDefault();
+    if (e.key === "ArrowUp") other.before(group); else other.after(group);
+    const { id } = group.dataset;
+    order();
+    const again = [...document.querySelectorAll("#ed-panel .ed-group")].find((x) => x.dataset.id === id);
+    if (again) again.querySelector(".ed-grip").focus();
+  });
+  return g;
+}
+function customBallast(ed) {
+  const name = h("input", { type: "text", placeholder: "Name, for example: glue", maxLength: 60, "aria-label": "Name" }), mass = h("input", { type: "number", min: 0.1, step: 0.1, placeholder: "g", "aria-label": "Weight in grams" });
+  const keep = h("input", { type: "checkbox" }), message = h("p", { class: "hint warn" });
+  const add = async () => {
+    if (!name.value.trim() || !(+mass.value > 0)) { message.textContent = "Enter a name and a weight."; return; }
+    try { await ed.addBallast(name.value.trim(), mass.value / 1000, keep.checked); } catch (e) { message.textContent = e.message; }
+  };
+  for (const i of [name, mass]) i.addEventListener("keydown", (e) => { if (e.key === "Enter") add(); });
+  return h("div", { class: "ed-custom" }, name, mass, button("Add", add), h("label", { class: "chk" }, keep, " Keep for other aircraft"), message);
+}
+// The two switches that every component has.
+function counts(f, id, now, inDoc, airflow = true) {
+  const c = (label, key, hint) => f.check({ label, key: `${id} ${key}`, hint, get: () => now()[key], set: (v, d) => { inDoc(d)[key] = v; } });
+  return [c("Weight counts", "weighs", "For the total weight, the centre of gravity and the inertia"), airflow ? c("In the airflow", "airflow", "Its shape takes part in the quick estimate and in the wind tunnel. Leave it off for what sits inside") : null];
 }
 const byName = (a, b) => (a.name < b.name ? -1 : 1);
 function partDetails(ed, f, p, quad) {
@@ -130,23 +187,30 @@ function partDetails(ed, f, p, quad) {
   const data = (label, key, unit, digits, min, scale = 1) => f.number({ label, unit, key: `${id} ${key}`, digits, min, scale, get: () => now().data[key], set: (v, d) => { inDoc(d).data[key] = v; } });
   const own = { battery: [data("Cells", "cells", "S", 0, 1), data("Capacity", "capacity", "mAh", 0, 10, 1000), data("Resistance", "R", "mΩ", 1, 0.1, 1000), data("Rating", "c_rating", "C", 0, 1), data("Cut-off per cell", "v_cut", "V", 2, 2.5)],
     esc: [data("Largest current", "i_max", "A", 0, 1), data("Resistance", "R", "mΩ", 1, 0, 1000)],
-    motor: [data("Kv", "kv", "rpm/V", 0, 10), data("Resistance", "R", "mΩ", 1, 1, 1000), data("No-load current", "i0", "A", 2, 0), data("Largest current", "i_max", "A", 0, 1), data("Diameter", "diameter", "mm", 1, 1, 1000)] }[p.kind] || [];
+    motor: [data("Kv", "kv", "rpm/V", 0, 10), data("Resistance", "R", "mΩ", 1, 1, 1000), data("No-load current", "i0", "A", 2, 0), data("Largest current", "i_max", "A", 0, 1), data("Diameter", "diameter", "mm", 1, 1, 1000)],
+    thruster: [data("Delay", "lag", "ms", 0, 5, 1000), data("Diameter of the jet", "diameter", "mm", 0, 0, 1000)] }[p.kind] || [];
   const axis = (label, i, sign) => f.number({ label, unit: "mm", key: `${id} pos`, scale: 1000 * sign, digits: 1, get: () => now().pos[i], set: (v, d) => { inDoc(d).pos[i] = v; } });
   const box = section(KINDS[p.kind][0],
     f.select({ label: "Type", key: `${id} type`, options: () => (names.some(([v]) => v === now().name) ? names : [[now().name, `${now().name} (own)`], ...names]), get: () => now().name,
       set: (v, d) => { const e = kinds.find((x) => x.name === v); if (e) Object.assign(inDoc(d), JSON.parse(JSON.stringify({ name: e.name, mass: e.mass, size: e.size, data: e.data || {}, color: e.color || "", source: e.source || "" }))); } }),
     p.kind === "chase" ? null : f.number({ label: "Weight", unit: "g", key: `${id} mass`, scale: 1000, digits: 1, min: 0, get: () => now().mass, set: (v, d) => { inDoc(d).mass = v; } }),
-    axis("Behind the nose", 0, -1), axis("To the right", 1, 1), axis("Up", 2, -1));
-  if (p.kind === "motor") {
-    box.append(propellerRow(ed, f, id, now, inDoc));
+    p.kind === "ballast" ? f.text({ label: "Name", key: `${id} name`, max: 60, get: () => now().name, set: (v, d) => { inDoc(d).name = v; } }) : null,
+    axis("Behind the nose", 0, -1), axis("To the right", 1, 1), axis("Up", 2, -1),
+    ...(p.kind === "chase" ? [] : counts(f, id, now, inDoc)));
+  const sizes = h("div", {}, h("h4", { text: "Size" }), ...[["Length", 0], ["Width", 1], ["Height", 2]].map(([label, i]) => f.number({ label, unit: "mm", key: `${id} size`, scale: 1000, digits: 1, min: 0.1, get: () => now().size[i], set: (v, d) => { inDoc(d).size[i] = v; } })));
+  if (p.kind !== "chase") { box.append(sizes); f.live(() => sizes.classList.toggle("hidden", !now().airflow && !["ballast", "thruster"].includes(p.kind))); }
+  if (p.kind === "thruster") box.append(h("h4", { text: "Thrust" }), data("At 0 % throttle", "t0", "N", 2, 0), data("At 100 % throttle", "t1", "N", 2, 0),
+    h("p", { class: "hint", text: "A straight line in between, at any airspeed. For early designs: replace it by a motor and a propeller once you know which." }));
+  if (["motor", "thruster"].includes(p.kind)) {
+    if (p.kind === "motor" && !p.propeller) box.append(propellerRow(ed, f, id, now, inDoc));
     if (!quad) {
       box.append(
         f.number({ label: "Thrust line up", unit: "°", key: `${id} tilt`, digits: 1, min: -180, max: 180, get: () => now().tilt, set: (v, d) => { inDoc(d).tilt = v; }, hint: "0: straight ahead. 90: straight up." }),
         f.number({ label: "Thrust line right", unit: "°", key: `${id} toe`, digits: 1, min: -90, max: 90, get: () => now().toe, set: (v, d) => { inDoc(d).toe = v; } }),
-        f.check({ label: "Propeller turns the other way round", key: `${id} rev`, get: () => now().reverse, set: (v, d) => { inDoc(d).reverse = v; } }));
+        p.kind === "thruster" ? "" : f.check({ label: "Propeller turns the other way round", key: `${id} rev`, get: () => now().reverse, set: (v, d) => { inDoc(d).reverse = v; } }));
     }
   }
-  if (p.kind !== "motor") {
+  if (!["motor", "thruster"].includes(p.kind)) {
     const turn = (label, i, hint) => f.number({ label, unit: "°", key: `${id} rot`, digits: 1, min: -180, max: 180, step: 5, hint, get: () => (ed.view ? ed.view._rot(now())[i] : 0), set: (v, d) => { const q = inDoc(d), all = [...ed.view._rot(q)]; all[i] = v; q.rot = all; if (q.data.aim) q.data.aim = 0; } });
     box.append(h("h4", { text: "Rotation" }), turn("Roll", 0, "To the right"), turn("Pitch", 1, "Front up"), turn("Yaw", 2, "Front to the right"));
   }
@@ -161,11 +225,22 @@ function partDetails(ed, f, p, quad) {
   box.append(h("div", { class: "btnrow" }, single ? null : mirror, single ? null : button("Copy", () => ed.copyPart(id), { disabled: ed.readonly }), button("Remove", () => ed.removePart(id), { disabled: ed.readonly, class: "ed-button danger" })));
   return box;
 }
+function propellerDetails(ed, f, p, quad) {
+  const id = p.id, now = () => ed.doc.parts.find((x) => x.id === id) || p, inDoc = (d) => d.parts.find((x) => x.id === id), prop = () => now().propeller || p.propeller, usual = () => 1000 * (now().size[0] / 2 + 0.006);
+  return section("Propeller", propellerRow(ed, f, id, now, inDoc),
+    f.number({ label: "Weight", unit: "g", key: `${id} prop mass`, scale: 1000, digits: 1, min: 0, get: () => prop().mass, set: (v, d) => { inDoc(d).propeller.mass = v; } }),
+    f.select({ label: "Place", key: `${id} prop side`, options: quad ? [["front", "On top of the motor"], ["behind", "Below the motor"]] : [["front", "In front of the motor"], ["behind", "Behind the motor"]], hint: "Seen in the direction of the thrust", get: () => prop().side, set: (v, d) => { inDoc(d).propeller.side = v; } }),
+    f.number({ label: "Distance", unit: "mm", key: `${id} prop offset`, scale: 1000, digits: 1, min: 0, max: 2000, empty: null, placeholder: `${usual().toFixed(1)} (automatic)`, hint: "From the middle of the motor to the propeller", get: () => prop().offset, set: (v, d) => { inDoc(d).propeller.offset = v; } }),
+    f.output("Diameter × pitch", () => `${(prop().diameter / 0.0254).toFixed(1)} × ${(prop().pitch / 0.0254).toFixed(1)} in`),
+    ...counts(f, `${id} prop`, prop, (d) => inDoc(d).propeller, false),
+    prop().source ? h("p", { class: "hint", text: `Source: ${prop().source}` }) : null,
+    h("div", { class: "btnrow" }, button("To the motor", () => ed.select({ type: "part", id })), button("Remove", () => ed.removePropeller(id), { disabled: ed.readonly, class: "ed-button danger" })));
+}
 function propellerRow(ed, f, id, now, inDoc) {
-  const stored = () => [...ed.catalogue.propellers].sort(byName), copy = (e) => ({ name: e.name, diameter: e.diameter, pitch: e.pitch, mass: e.mass, CT: e.CT, CP: e.CP, source: e.source || "" });
+  const stored = () => [...ed.catalogue.propellers].sort(byName), copy = (e) => ({ name: e.name, diameter: e.diameter, pitch: e.pitch, mass: e.mass, CT: e.CT, CP: e.CP, source: e.source || "" }), put = (d, e) => { const q = inDoc(d); q.propeller = { side: "front", offset: null, weighs: true, ...q.propeller, ...copy(e) }; };
   const options = () => { const n = stored().map((e) => [e.name, e.name]), p = now().propeller; return [...(p ? [] : [["", "choose…"]]), ...(p && !n.some(([v]) => v === p.name) ? [[p.name, p.name]] : []), ...n]; };
-  const use = (e) => ed.edit(`${id} prop`, (d) => { inDoc(d).propeller = copy(e); }, { render: true });
-  const row = f.select({ label: "Propeller", key: `${id} prop`, options, get: () => (now().propeller || { name: "" }).name, set: (v, d) => { const e = stored().find((x) => x.name === v); if (e) inDoc(d).propeller = copy(e); } });
+  const use = (e) => ed.edit(`${id} prop`, (d) => put(d, e), { render: true });
+  const row = f.select({ label: "Propeller", key: `${id} prop`, options, get: () => (now().propeller || { name: "" }).name, set: (v, d) => { const e = stored().find((x) => x.name === v); if (e) { put(d, e); queueMicrotask(() => ed.render()); } } });
   const message = h("p", { class: "hint" }), found = h("div", { class: "ed-found" }), search = h("input", { type: "search", placeholder: "for example: apce 9x6" });
   const more = h("details", { class: "ed-more" }, h("summary", { text: "More propellers" }),
     h("p", { class: "hint", text: "Measured propellers of the University of Illinois (UIUC). The one you choose is downloaded and kept." }), search, message, found, ownPropeller(ed, use));
@@ -220,11 +295,29 @@ function surfaceStep(ed, f) {
     section(null, h("p", { class: "hint", text: "Each surface needs its hinge line and what it is used for. The directions are worked out from its place." }),
       ...free.map(([i, b]) => button(`+ ${b.name}`, () => ed.addSurface(i), { disabled: ed.readonly })), list, ed.readonly ? null : draw),
     s && surfaceDetails(ed, f, s),
+    doc.surfaces.length ? zeroPoints(ed, f) : null,
     doc.surfaces.length ? sticks(ed, f, { only: ["roll", "pitch", "yaw", "flaps"] }) : null,
     doc.surfaces.length ? section("At full stick", h("p", { class: "hint", text: "How far the surfaces go for each stick, before both are added up." }),
       ...["roll", "pitch", "yaw", "flap"].map((k) => f.number({ label: { ...PRESETS, flap: "Flaps" }[k], unit: "°", key: `control ${k}`, digits: 1, min: 0, max: 60, get: () => ed.doc.control[k], set: (v, d) => { d.control[k] = v; } })),
       stabilised(ed, f)) : null,
   ];
+}
+// Where the surfaces stand with the sticks centred (docs/concepts/aircraft-editor.md, section 4).
+// Until an angle is typed in or "Find" is pressed, they are worked out and follow the aircraft.
+function zeroPoints(ed, f) {
+  const zero = () => ed.state.report.zero || {}, own = () => ed.doc.control.trim === "own";
+  const speed = f.number({ label: "Trim speed", unit: "m/s", key: "trim speed", digits: 1, min: 1.5, max: 150, empty: null, placeholder: ed.state.report.speeds ? `${ed.state.report.speeds.cruise.toFixed(1)} (cruise)` : "cruise", hint: "Hands off, the aircraft flies level at this speed", get: () => ed.doc.control.trim_speed, set: (v, d) => { d.control.trim_speed = v; } });
+  const field = (s) => f.number({ label: s.name, unit: "°", key: `${s.id} neutral`, digits: 1, min: -45, max: 45, step: 0.5, hint: "Down is positive, for fins right", get: () => ed.neutral(ed.doc.surfaces.find((x) => x.id === s.id) || s), set: (v, d) => ed.setNeutral(d, s.id, v) });
+  const note = h("p", { class: "hint" }), missing = h("p", { class: "hint warn" });
+  f.live(() => {
+    note.textContent = own() ? "Your own angles. Nothing is added to them." : "Worked out for the trim speed, and they follow when the aircraft changes. As soon as you change one, all of them are yours.";
+    missing.textContent = zero().speed && !zero().angles ? `No level flight is possible at ${zero().speed.toFixed(1)} m/s.` : "";
+  });
+  return section("Zero-points",
+    h("p", { class: "hint", text: "Where each surface stands with the sticks centred: down is positive, for fins right." }),
+    ...ed.doc.surfaces.map(field), note,
+    speed, missing, h("div", { class: "btnrow" }, button("Find optimal values", () => ed.takeZero(), { disabled: ed.readonly, title: "Fills in the angles for level flight at the trim speed. You can change them afterwards." })),
+    f.output("Flies level hands off at", () => (own() ? (zero().hands_off ? `${zero().hands_off.toFixed(1)} m/s` : zero().speed ? "no speed" : null) : zero().angles ? `${zero().speed.toFixed(1)} m/s` : null)));
 }
 function surfaceDetails(ed, f, s) {
   const id = s.id, now = () => ed.doc.surfaces.find((x) => x.id === id) || s, inDoc = (d) => d.surfaces.find((x) => x.id === id);
@@ -237,11 +330,14 @@ function surfaceDetails(ed, f, s) {
     h("h4", { text: "Hinge line in mm (behind the nose, right, up)" }), point(0), point(1),
     s.body !== null ? h("div", { class: "btnrow" }, button("Suggest again", () => ed.suggestHinge(id), { disabled: ed.readonly })) : null,
     s.body === null ? num("Gap at both ends", "gap", "mm", 1, 0, 20, 1, "Between the surface and the wing beside it. The hinge itself is closed, as with tape. The wind tunnel computes this gap; its mesh needs very small cells there") : null,
+    h("h4", { text: "With the sticks centred" }),
+    f.number({ label: "Neutral angle", unit: "°", key: `${id} neutral`, digits: 1, min: -45, max: 45, step: 0.5, hint: "Down is positive, for fins right. A value typed in here switches all surfaces to your own angles", get: () => ed.neutral(now()), set: (v, d) => ed.setNeutral(d, id, v) }),
+    f.output("", () => (ed.doc.control.trim === "own" ? "your own angle" : "worked out, see Zero-points")),
     h("h4", { text: "Used for" }), h("div", { class: "ed-shares" }, ...Object.keys(PRESETS).map(share)),
     f.check({ label: "Turn the direction around", key: `${id} inv`, get: () => now().invert, set: (v, d) => { inDoc(d).invert = v; } }),
     h("h4", { text: "Travel and servo" }), num("Up", "up", "°", 0, 0, 60, 1, "For fins: to the left"), num("Down", "down", "°", 0, 0, 60, 1, "For fins: to the right"),
     num("Speed", "speed", "°/s", 0, 5, 5000, 1, "The data sheet says seconds for 60°: 0.1 s is 600 °/s"), num("Delay", "lag", "ms", 0, 5, 1000, 1000),
-    h("div", { class: "btnrow" }, button("Mirror to the other side", () => ed.mirrorSurface(id), { disabled: ed.readonly || s.body !== null }), button("Remove", () => ed.removeSurface(id), { disabled: ed.readonly, class: "ed-button danger" })));
+    h("div", { class: "btnrow" }, button("Mirror to the other side", () => ed.mirrorSurface(id), { disabled: ed.readonly }), button("Remove", () => ed.removeSurface(id), { disabled: ed.readonly, class: "ed-button danger" })));
 }
 function stabilised(ed, f) {
   const c = (label, key, unit, digits, max, min = 0) => f.number({ label, unit, key: `control ${key}`, digits, min, max, get: () => ed.doc.control[key], set: (v, d) => { d.control[key] = v; } });
@@ -257,12 +353,16 @@ function aeroStep(ed, f) {
     const c = ed.state.curves, names = { estimate: "Quick estimate", tunnel: "Wind tunnel" };
     const have = Object.keys(names).filter((k) => c[k]);
     const dots = (k, key) => { const p = c[k].points; return p && p.alpha.map((a, i) => [a, p[key][i], !p.settled[i]]); };
-    const line = (key) => have.map((k) => ({ name: names[k], color: COLORS[k], x: c[k].alpha, y: c[k][key], dots: dots(k, key) }));
+    const line = (key) => have.map((k) => ({ name: names[k], color: COLORS[k], x: c[k].alpha, y: c[k][key], dots: dots(k, key),
+      band: k === flown(ed) && c[k].worst && c[k].worst[key] ? [c[k].worst[key], c[k].best[key]] : null }));
+    const drag = [...line("CD"), ...(c.tunnel && c.tunnel.turbulent ? [{ name: "Wind tunnel, all turbulent", color: COLORS.tunnel, x: c.tunnel.alpha, y: c.tunnel.turbulent, faint: true }] : [])];
     if (!have.length) return box.replaceChildren(h("p", { class: "hint", text: "No aerodynamics yet. The quick estimate takes a few seconds." }));
     const x = "angle of attack [°]", all = c[have[0]];
     box.replaceChildren(section("Curves, about the centre of gravity", legend(line("CL")) || h("p", { class: "hint", text: names[have[0]] }),
-      lineChart({ title: "Lift coefficient", xLabel: x, series: line("CL"), digits: 2 }), lineChart({ title: "Drag coefficient", xLabel: x, series: line("CD"), digits: 4, zero: true }),
+      lineChart({ title: "Lift coefficient", xLabel: x, series: line("CL"), digits: 2 }), lineChart({ title: "Drag coefficient", xLabel: x, series: drag, digits: 4, zero: true }),
       lineChart({ title: "Pitching moment coefficient (falling: stable)", xLabel: x, series: line("Cm"), digits: 3 }),
+      all.worst ? h("p", { class: "hint", text: "The shaded band is how wrong the curve you fly with may be. The sources are under Key figures." }) : null,
+      c.tunnel && c.tunnel.turbulent ? h("p", { class: "hint", text: "The faint line is what the wind tunnel computed, with a turbulent boundary layer everywhere. The dots lie on it." }) : null,
       c.tunnel ? h("p", { class: "hint", text: `Dots are computed points.${c.tunnel.points.settled.every(Boolean) ? "" : " Hollow ones didn't settle, so they are averages."}` }) : null,
       ...(c.tunnel ? ed.doc.surfaces.filter((s) => c.tunnel.factors[s.id]).map((s) => h("p", { class: "hint", text: `${s.name}: ${pct(c.tunnel.factors[s.id][0])} of the force that the quick estimate expects.` })) : []),
       table(["Angle", ...have.flatMap((k) => ["CL", "CD", "Cm"].map((n) => (have.length > 1 ? `${n} ${k}` : n)))],
@@ -277,10 +377,28 @@ function aeroStep(ed, f) {
     section(null, h("p", { class: "hint", text: "How the air acts on the aircraft. Moving weights later needs no new calculation." }),
       h("div", { class: "btnrow" }, button("Quick estimate", () => ed.startJob({ kind: "estimate" }), { class: "ed-button go", disabled: ed.readonly })), outdated, job, howItWorks(),
       f.number({ label: "Cruise speed", unit: "m/s", key: "cruise", digits: 1, min: 1.5, max: 150, empty: null, placeholder: ed.state.report.speeds ? `${ed.state.report.speeds.cruise.toFixed(1)} (automatic)` : "automatic", get: () => ed.doc.cruise_speed, set: (v, d) => { d.cruise_speed = v; } }),
-      ed.state.curves.estimate && ed.state.curves.tunnel ? f.select({ label: "Fly with", key: "aero", options: [["estimate", "Quick estimate"], ["tunnel", "Wind tunnel"]], get: () => ed.doc.aero, set: (v, d) => { d.aero = v; } }) : null),
+      ed.state.curves.estimate && ed.state.curves.tunnel ? f.select({ label: "Fly with", key: "aero", options: [["estimate", "Quick estimate"], ["tunnel", "Wind tunnel"]], get: () => ed.doc.aero, set: (v, d) => { d.aero = v; } }) : null,
+      ed.state.curves.tunnel ? laminarSwitch(ed, f) : null,
+      f.select({ label: "Fly as", key: "fly_as", options: [["pessimistic", "Pessimistic"], ["expected", "Expected"], ["optimistic", "Optimistic"]], get: () => ed.doc.fly_as || "expected", set: (v, d) => { d.fly_as = v; } }),
+      h("p", { class: "hint", text: "Pessimistic: the earliest stall and the most drag within the uncertainty. Does it still fly then?" })),
     box,
-    section("Key figures", ...figures(ed, f)),
+    section("Key figures", ...figures(ed, f), uncertainty(ed, f)),
   ];
+}
+
+const flown = (ed) => (ed.state.report.aero_source === "tunnel" ? "tunnel" : "estimate");
+// Where the uncertainty of stall and drag comes from.
+function uncertainty(ed, f) {
+  const box = h("div", {});
+  f.live(() => {
+    const r = ed.state.report.ranges;
+    if (!r) return box.replaceChildren();
+    const part = (x) => `${x.low < 1 ? `−${Math.round(100 * (1 - x.low))}` : "0"} to ${x.high > 1 ? `+${Math.round(100 * (x.high - 1))}` : "0"} %`;
+    const rows = (k, name) => [[name, part(r[k])], ...r[k].sources.map((x) => [`· ${x.name}`, part(x)])];
+    box.replaceChildren(h("details", { class: "ed-more" }, h("summary", { text: "How uncertain, and why?" }), table(["Quantity and source", "Range"], [...rows("lift", "Highest lift"), ...rows("drag", "Drag of the sections")]),
+      h("p", { class: "hint", text: "The sources are independent, so their widths add like the sides of a right angle, not one on top of the other. Measured airfoils: what the same method gets wrong on wings that were measured in a real wind tunnel." })));
+  });
+  return box;
 }
 
 // The long version is in docs/concepts/aircraft-editor.md, section 5.
@@ -295,6 +413,7 @@ function howItWorks() {
     p("Not included:", "gaps, separated flow at the hinges, and what wing and fuselage do to each other's friction. That is what the wind tunnel is for."));
 }
 function figures(ed, f) {
+  const span = (v, digits) => (v && v.every((x) => x) ? ` (${Math.min(...v).toFixed(digits)} to ${Math.max(...v).toFixed(digits)})` : "");
   const r = () => ed.state.report, aero = () => ed.state.curves[r().aero_source === "tunnel" ? "tunnel" : "estimate"] || ed.state.curves.estimate;
   return [
     f.output("Weight", () => r().mass && gram(r().mass)),
@@ -302,9 +421,9 @@ function figures(ed, f) {
     f.output("Neutral point", () => (r().x_np === undefined ? null : `${metre(-r().x_np)} behind the nose`)),
     f.output("Stability margin", () => (r().margin === undefined ? null : `${(100 * r().margin).toFixed(1)} % of the chord`)),
     f.output("Wing area", () => aero() && `${(aero().S * 100).toFixed(1)} dm²`),
-    f.output("Stall", () => r().speeds && `${r().speeds.stall.toFixed(1)} m/s at ${aero() ? aero().alpha_stall.toFixed(0) : "–"}°`),
+    f.output("Stall", () => r().speeds && `${r().speeds.stall.toFixed(1)} m/s at ${aero() ? aero().alpha_stall.toFixed(0) : "–"}°${span(r().ranges && r().ranges.stall, 1)}`),
     f.output("Cruise", () => r().speeds && `${r().speeds.cruise.toFixed(1)} m/s`),
-    f.output("Glide ratio at cruise", () => r().trim && r().mass ? ((r().mass * 9.80665) / r().trim.drag).toFixed(1) : null),
+    f.output("Glide ratio at cruise", () => r().trim && r().mass ? `${((r().mass * 9.80665) / r().trim.drag).toFixed(1)}${span(r().ranges && r().ranges.glide, 1)}` : null),
     f.output("Thrust / weight", () => (r().power && r().mass ? (r().power.thrust / 9.80665 / r().mass).toFixed(2) : null)),
     f.output("Hover throttle", () => (r().hover_throttle ? pct(r().hover_throttle) : null)),
     f.output("Motor delay", () => (r().motor_lag ? `${(1000 * r().motor_lag).toFixed(0)} ms` : null)),
@@ -355,8 +474,8 @@ function offCentre(ed) {
 const wing = (ed) => ed.doc.kind === "fixed_wing";
 export const STEPS = [
   { id: "import", title: "Model", focus: "body", build: importStep, done: (ed) => !wing(ed) || !!ed.state.mesh },
-  { id: "bodies", title: "Bodies and weights", focus: "body", quiet: true, build: bodyStep, show: (ed) => !!ed.doc.bodies.length || wing(ed), done: (ed) => ed.doc.bodies.length > 0 && ed.doc.bodies.some((b) => b.mass > 0) },
-  { id: "parts", title: "Electronics", focus: "part", xray: true, build: partStep, done: (ed) => ["battery", "motor"].every((k) => ed.doc.parts.some((p) => p.kind === k)) },
+  { id: "bodies", title: "Airframe", focus: "body", quiet: true, build: bodyStep, show: (ed) => !!ed.doc.bodies.length || wing(ed), done: (ed) => ed.doc.bodies.length > 0 && ed.doc.bodies.some((b) => b.mass > 0) },
+  { id: "parts", title: "Components", focus: "part", xray: true, build: partStep, done: (ed) => ed.doc.parts.some((p) => p.kind === "thruster") || ["battery", "motor"].every((k) => ed.doc.parts.some((p) => p.kind === k)) },
   { id: "surfaces", title: "Control surfaces", focus: "surface", build: surfaceStep, show: wing, done: (ed) => ed.doc.surfaces.length > 0 },
   { id: "aero", title: "Aerodynamics", focus: "body", build: aeroStep, show: wing, done: (ed) => !!ed.state.report.aero_source && !ed.state.report.aero_outdated },
   { id: "tunnel", title: "Wind tunnel", focus: "body", build: tunnelStep, optional: true, show: (ed) => wing(ed) && !!ed.state.mesh, done: (ed) => !!ed.state.curves.tunnel },

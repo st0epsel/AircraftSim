@@ -154,11 +154,13 @@ def test_as_hard_as_the_canyon(name):
     """The limits of the canyon hold for the maps made after it: bends, climbs, size of the gates,
     and room beside the line. Single obstacles may stand closer, as the canyon's needles do."""
     w = WORLDS[name]
-    line = course_line(w.gates, step=1.0)
+    line = course_line(w.loop, step=1.0)
     d = np.diff(line, axis=0)
     climb = np.degrees(np.arctan2(d[:, 2], np.hypot(d[:, 0], d[:, 1])))
     assert 1 / np.abs(curvature(line))[3:-3].max() > 109
-    assert np.abs(climb).max() < 9 and 1000 < np.linalg.norm(d, axis=1).sum() < 1400
+    length = np.linalg.norm(d, axis=1).sum()
+    assert np.abs(climb).max() < 9
+    assert 3000 < length < 3300 if w.laps else 1000 < length < 1400  # a loop goes there and back
     assert all((g.width, g.height) == (9.0, 6.0) for g in w.gates)
     assert line[:, 2].max() < -8.5  # never lower than that
 

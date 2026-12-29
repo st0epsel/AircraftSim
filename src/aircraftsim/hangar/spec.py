@@ -29,9 +29,11 @@ Vec3 = tuple[float, float, float]
 Role = Literal["wing", "tail", "fin", "surface", "fuselage", "wheel", "skid", "pin", "other"]
 # "camera" is the one on board (view "Cockpit"), "chase" the place the view "Follow" looks from.
 PartKind = Literal[
-    "battery", "esc", "motor", "servo", "receiver", "ballast", "light", "camera", "chase"
+    "battery", "esc", "motor", "thruster", "servo", "receiver", "ballast", "light", "camera",
+    "chase",
 ]  # fmt: skip
 LIFTING = ("wing", "tail", "fin")
+PROP_GAP = 0.006  # [m] between a motor's case and its propeller
 
 _root = Path(os.environ.get("AIRCRAFTSIM_HANGAR", "hangar"))
 _lock = threading.RLock()
@@ -80,6 +82,8 @@ class Body(Model):
     wall: float = Field(0.0, ge=0, le=0.1)  # [m]
     fill: float = Field(1.0, ge=0, le=1)
     computed: bool = False
+    weighs: bool = True  # counts for weight, centre of gravity and inertia
+    airflow: bool = True  # is in the quick estimate and in the wind tunnel
 
     @model_validator(mode="after")
     def _known_material(self):
@@ -96,23 +100,28 @@ class Propeller(Model):
     CT: Vec3  # C_T = CT0 + CT1 J + CT2 J^2 with T = C_T rho n^2 D^4
     CP: Vec3  # P = C_P rho n^3 D^5
     source: str = ""
+    side: Literal["front", "behind"] = "front"  # of the motor, seen along the thrust
+    offset: float | None = Field(None, ge=0, le=2)  # [m] from the motor's middle; None: beside it
+    weighs: bool = True
 
 
 class Part(Model):
-    """Electronics. ``data`` holds the values from the catalogue, copied, so an aircraft doesn't
+    """A component. ``data`` holds the values from the catalogue, copied, so an aircraft doesn't
     change when the catalogue does."""
 
     id: str
     kind: PartKind
     name: str
     mass: float = Field(0.0, ge=0, le=100)
-    pos: Vec3 = (0.0, 0.0, 0.0)  # centre; for motors the propeller hub
+    pos: Vec3 = (0.0, 0.0, 0.0)  # centre
     size: Vec3 = (0.03, 0.02, 0.02)
     rot: Vec3 = (0.0, 0.0, 0.0)  # roll, pitch, yaw [deg]; motors have ``tilt`` and ``toe``
     data: dict[str, float] = {}
     color: str = Field("", pattern=r"^(#[0-9a-fA-F]{6})?$")  # lights
     source: str = ""
-    # motors only
+    weighs: bool = True
+    airflow: bool = False  # normally inside the aircraft
+    # motors and simple thrust units only
     propeller: Propeller | None = None
     tilt: float = Field(0.0, ge=-180, le=180)  # thrust line, up from straight ahead
     toe: float = Field(0.0, ge=-90, le=90)  # to the right
@@ -126,6 +135,21 @@ class Part(Model):
         y = np.array([[b, 0, e], [0, 1, 0], [-e, 0, b]])
         z = np.array([[c, -f, 0], [f, c, 0], [0, 0, 1]])
         return z @ y @ x
+
+    @property
+    def axis(self) -> np.ndarray:
+        """Unit vector of the thrust of an aeroplane's motor."""
+        t, y = np.radians([self.tilt, self.toe])
+        return np.array([np.cos(t) * np.cos(y), np.cos(t) * np.sin(y), -np.sin(t)])
+
+    def hub(self, axis=None) -> np.ndarray:
+        """Where the thrust acts: the propeller's hub, ``axis`` being the direction of the thrust
+        if it isn't the motor's own (quads)."""
+        p, at = self.propeller, np.array(self.pos, float)
+        if p is None:
+            return at
+        far = 0.5 * self.size[0] + PROP_GAP if p.offset is None else p.offset
+        return at + (far if p.side == "front" else -far) * (self.axis if axis is None else axis)
 
 
 class Surface(Model):
@@ -141,6 +165,7 @@ class Surface(Model):
     down: float = Field(20.0, ge=0, le=60)
     speed: float = Field(400.0, gt=1, le=5000)  # [deg/s]
     lag: float = Field(0.03, ge=0.005, le=1.0)  # [s]
+    neutral: float = Field(0.0, ge=-45, le=45)  # [deg] with sticks centred, if ``trim`` is "own"
     roll: float = Field(0.0, ge=0, le=1)  # shares; the signs follow from the geometry
     pitch: float = Field(0.0, ge=0, le=1)
     yaw: float = Field(0.0, ge=0, le=1)
@@ -172,6 +197,8 @@ class Control(Model):
     ki_pitch: float = Field(0.5, ge=0, le=20)
     kd_pitch: float = Field(0.12, ge=0, le=5)
     k_yaw_damp: float = Field(0.0, ge=0, le=5)
+    trim: Literal["auto", "own"] = "auto"  # zero-points: worked out for a speed, or ``neutral``
+    trim_speed: float | None = Field(None, gt=1, le=150)  # [m/s] None: cruise
 
 
 class Shell(Model):
@@ -257,7 +284,9 @@ class Experiments(Model):
 
 
 class Spec(Model):
-    format: int = 2  # 1: lights at the wing tips came by themselves, now they are parts
+    # 1: lights at the wing tips came by themselves, now they are parts
+    # 2: motor and propeller had the same centre
+    format: int = 3
     name: str
     title: str = Field(min_length=1, max_length=80)
     kind: Literal["fixed_wing", "multirotor"] = "fixed_wing"
@@ -271,6 +300,8 @@ class Spec(Model):
     controller: str = "quad_x250"  # quads: which controller design
     cruise_speed: float | None = Field(None, gt=1, le=150)  # None: from the wing loading
     aero: Literal["estimate", "tunnel"] = "estimate"
+    laminar: bool = True  # wind tunnel: with the drag that laminar flow saves
+    fly_as: Literal["pessimistic", "expected", "optimistic"] = "expected"  # see ``ranges``
     grid: Grid | None = None  # own mesh of the wind tunnel, beside the ready-made ones
     experiments: Experiments | None = None  # None: the default sweep
 
@@ -364,7 +395,23 @@ def load(name: str) -> Spec:
             [p.model_copy(update={"mass": 0.0}) for p in tip_lights(spec, mesh)] if mesh else []
         )
         spec = spec.model_copy(update={"format": 2, "parts": [*spec.parts, *lights]})
+    if spec.format < 3:
+        spec = _propellers_apart(spec, load_mesh(name))
     return spec
+
+
+def _propellers_apart(spec: Spec, mesh: Mesh | None) -> Spec:
+    """Format 2 to 3: the propellers of pusher aircraft go behind their motors."""
+    x = mesh.verts[:, 0] if mesh is not None else [p.pos[0] for p in spec.parts] or [0.0]
+    middle = 0.5 * (np.min(x) + np.max(x))
+    parts = []
+    for p in spec.parts:
+        pusher = spec.kind == "fixed_wing" and p.pos[0] < middle and p.axis[0] > 0.5
+        if p.propeller and pusher:
+            prop = p.propeller.model_copy(update={"side": "behind"})
+            p = p.model_copy(update={"propeller": prop})
+        parts.append(p)
+    return spec.model_copy(update={"format": 3, "parts": parts})
 
 
 def save(spec: Spec):

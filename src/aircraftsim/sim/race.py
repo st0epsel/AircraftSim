@@ -1,6 +1,7 @@
 """Timed runs through a course of gates (game layer, outside the differentiable core).
 
-A course is an ordered list of gates: a start gate, intermediate gates and a finish gate.
+A course is an ordered list of gates: a start gate, intermediate gates and a finish gate. With
+``laps`` it is a closed loop: no finish gate, the start gate ends every lap and the run.
 ``RaceDetector`` turns gate passages and strikes into a run: clock, splits, and a result at
 the finish. ``course_line`` is the smooth line through the gates that the viewer draws, and
 ``guide_run`` flies it at a steady speed, as a first ghost to follow.
@@ -23,16 +24,26 @@ BANK_ACCEL = 8.0  # m/s^2, sideways acceleration the guide allows a multirotor (
 MULTIROTOR_SPEED = 12.0  # m/s, top speed of the multirotor guide
 
 
-def is_course(gates) -> bool:
-    """A start gate first, a finish gate last and only plain gates between."""
+def is_course(gates, laps: int = 0) -> bool:
+    """A start gate first, a finish gate last and only plain gates between. With ``laps`` a start
+    gate and at least two plain ones."""
     roles = [g.role for g in gates]
+    if laps:
+        return len(roles) >= 3 and roles == ["start", *["gate"] * (len(roles) - 1)]
     return len(roles) >= 2 and roles == ["start", *["gate"] * (len(roles) - 2), "finish"]
 
 
-def course_id(gates) -> str:
+def flown(gates, laps: int = 0) -> tuple[Gate, ...]:
+    """The gates in the order they are flown through, on a loop with every lap."""
+    return (*tuple(gates) * laps, gates[0]) if laps else tuple(gates)
+
+
+def course_id(gates, laps: int = 0) -> str:
     """Fingerprint of the geometry: runs on a changed course are not comparable."""
     size = lambda g: (*g.center, g.heading, g.width, g.height)
     key = [[*(round(float(x), 4) for x in size(g)), g.role] for g in gates]
+    if laps:
+        key.append(["laps", laps])
     return hashlib.sha1(json.dumps(key).encode()).hexdigest()[:10]
 
 
@@ -65,10 +76,11 @@ def curvature(line: np.ndarray) -> np.ndarray:
     return (d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0]) / speed**3
 
 
-def guide_run(gates, kind: str, cruise_speed: float, rate_hz: float = 20.0) -> dict:
+def guide_run(gates, kind: str, cruise_speed: float, rate_hz: float = 20.0, laps: int = 0) -> dict:
     """The course line flown at constant speed as ``{t, pos, quat, time, splits}``, banked
     like a coordinated turn. It is computed, not flown: a guide, not a proof of feasibility."""
-    line = course_line(gates, step=0.5)
+    n, order = len(gates), flown(gates, laps)
+    line = course_line(order, step=0.5)
     ds = np.linalg.norm(np.diff(line, axis=0), axis=1)
     s = np.concatenate([[0.0], np.cumsum(ds)])
     k = curvature(line)
@@ -85,10 +97,11 @@ def guide_run(gates, kind: str, cruise_speed: float, rate_hz: float = 20.0) -> d
     yaw = at(np.unwrap(np.arctan2(d[:, 1], d[:, 0])))
     pitch = at(np.arctan2(-d[:, 2], np.hypot(d[:, 0], d[:, 1])))
     roll = np.arctan(v**2 * at(k) / G0)
-    passed = [int(np.argmin(np.linalg.norm(line - g.center, axis=1))) for g in gates]
+    pairs = zip(order[:-1], order[1:], strict=True)
+    passed = np.cumsum([len(course_line(p, step=0.5)) - 1 for p in pairs])
     splits = [
-        {"gate": g.name, "time": float(s[i] / v)}
-        for g, i in zip(gates[1:], passed[1:], strict=True)
+        split_name(gates, k % n if laps else k, k, laps) | {"time": float(s[i] / v)}
+        for k, i in enumerate(passed, start=1)
     ]
     return {
         "t": t.tolist(),
@@ -98,6 +111,15 @@ def guide_run(gates, kind: str, cruise_speed: float, rate_hz: float = 20.0) -> d
         "splits": splits,
         "speed": v,
     }
+
+
+def split_name(gates, i: int, k: int, laps: int) -> dict:
+    """Name of the ``k``-th split, taken in gate ``i``: on a loop with its lap."""
+    if not laps:
+        return {"gate": gates[i].name}
+    lap = (k - 1) // len(gates) + 1
+    name = gates[i].name if i else "finish" if lap == laps else f"end of lap {lap}"
+    return {"gate": name, "lap": lap}
 
 
 def quat_from_euler(roll, pitch, yaw) -> np.ndarray:
@@ -122,16 +144,23 @@ class RaceDetector:
     through the start gate, and the run is practice.
     """
 
-    def __init__(self, gates: tuple[Gate, ...], standing: bool, best: dict | None = None):
-        if not is_course(gates):
+    def __init__(
+        self, gates: tuple[Gate, ...], standing: bool, best: dict | None = None, laps: int = 0
+    ):
+        if not is_course(gates, laps):
             raise ValueError("a course needs a start gate, plain gates and a finish gate")
         self.gates = gates
+        self.laps = laps
+        # Index of the gate that comes at each place; ``next`` counts the places.
+        n = len(gates)
+        self.order = [k % n for k in range(n * laps + 1)] if laps else list(range(n))
         self.standing = standing
         self.best = best  # personal best to compare with: {"time", "splits": [{"time"}, ...]}
         self.t0: float | None = 0.0 if standing else None
         self.next = 1 if standing else 0
         self.splits: list[dict] = []
         self.early: set[int] = set()  # flown through before their turn
+        self.missed: list[str] = []  # gates left out in earlier laps
         self.strike_msg: str | None = None
         self.result: dict | None = None
 
@@ -148,39 +177,63 @@ class RaceDetector:
         """Take the frame's gate passages (``GateDetector``) in flight order; returns events."""
         events = []
         for p in passages:
-            i, last = p["index"], len(self.gates) - 1
+            i, last = p["index"], len(self.order) - 1
             if self.result is not None:
                 break
             if p["direction"] < 0:
                 if self.running and i > 0:
                     events.append(self._event(p, f"{p['gate']}: wrong way", False))
-            elif i == 0:
+            elif i == 0 and (self.t0 is None or not self.laps):
                 if self.t0 is None:
                     self.t0, self.next = p["t_cross"], 1
                     events.append(self._event(p, "clock started", True))
             elif not self.running:
                 continue
-            elif i == self.next:
+            elif i == self.order[self.next]:
                 self.early.discard(i)
-                split = {"gate": p["gate"], "time": p["t_cross"] - self.t0}
+                split = split_name(self.gates, i, self.next, self.laps)
+                split["time"] = p["t_cross"] - self.t0
                 split["delta"] = self._delta(split["time"])
                 self.splits.append(split)
-                self.next += 1
-                if i == last:
+                if self.next == last:
                     self._finish(split["time"])
+                self.next += 1
                 events.append(self._event(p, self._split_text(split), True))
-            elif i == last:
-                self._finish(p["t_cross"] - self.t0)
-                events.append(self._event(p, "finish, but the run does not count", False))
-            elif i > self.next:
+            elif i == self.order[last]:  # the finish, or the end of a lap
+                end = self._lap_end()
+                if self.laps and self.next == end - len(self.gates) + 1:
+                    continue  # through the start gate again before the lap has begun
+                if end == last:
+                    self._finish(p["t_cross"] - self.t0)
+                    events.append(self._event(p, "finish, but the run does not count", False))
+                else:
+                    self.missed += self._left_out(end)
+                    self.early.clear()
+                    self.next = end + 1
+                    events.append(self._event(p, "gates missed: the run does not count", False))
+            elif i > self.order[self.next] > 0:
                 self.early.add(i)
-                want = self.gates[self.next].name
+                want = self.gates[self.order[self.next]].name
                 events.append(self._event(p, f"{p['gate']} too early: {want} comes first", False))
         return events
 
+    def _lap_end(self) -> int:
+        """Place at which the present lap ends."""
+        n = len(self.gates)
+        return ((self.next - 1) // n + 1) * n if self.laps else n - 1
+
+    def _left_out(self, end: int) -> list[str]:
+        out = []
+        for k in range(self.next, end):
+            i = self.order[k]
+            what = "flown through too early" if i in self.early else "missed"
+            lap = f"lap {(k - 1) // len(self.gates) + 1}: " if self.laps else ""
+            out.append(f"{lap}{self.gates[i].name} {what}")
+        return out
+
     def _delta(self, time: float) -> float | None:
         ref = (self.best or {}).get("splits") or []
-        k = len(self.splits)
+        k = self.next - 1
         return time - ref[k]["time"] if k < len(ref) else None
 
     @staticmethod
@@ -200,9 +253,7 @@ class RaceDetector:
 
     def _finish(self, time: float):
         problems = [] if self.strike_msg is None else [self.strike_msg]
-        for i in range(self.next, len(self.gates) - 1):
-            what = "flown through too early" if i in self.early else "missed"
-            problems.append(f"{self.gates[i].name} {what}")
+        problems += self.missed + self._left_out(len(self.order) - 1)
         best = (self.best or {}).get("time")
         ok = not problems
         self.result = {
@@ -219,13 +270,24 @@ class RaceDetector:
         clock = None if self.t0 is None else max(0.0, t - self.t0)
         if self.result is not None:
             clock = self.result["time"]
-        started = [0] if self.t0 is not None else []
+        done, k = self.result is not None, self.next
+        passed = [] if self.t0 is None else list(range(k))
+        n = len(self.gates)
+        lap = max(0, min(k, len(self.order) - 1) - 1) // n + 1
+        if self.laps and passed:  # the gates of this lap; the start gate until it is next
+            first = 1 if done else (lap - 1) * n + 1
+            ends = [0] if done or self.order[k] else []
+            passed = ends + [i for i in self.order[first:k] if i]
+            passed = sorted(set(passed))
         return {
             "clock": clock,
-            "next": self.next if self.result is None else None,
-            "passed": [*started, *range(1, self.next)] if self.t0 is not None else [],
+            "next": None if done else self.order[k],
+            "passed": passed,
+            "lap": lap if self.laps else None,
+            "laps": self.laps or None,
+            "gate": k - (lap - 1) * n - 1 if self.laps and k and not done else None,
             "splits": self.splits,
-            "valid": self.strike_msg is None,
+            "valid": self.strike_msg is None and not self.missed,
             "standing": self.standing,
             "result": self.result,
         }

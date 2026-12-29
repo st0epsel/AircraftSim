@@ -423,9 +423,12 @@ def make(name: str) -> tuple[spec.Spec, dict, dict]:
     """Writes the aircraft into the present hangar. Returns it, its table and the plain estimate."""
     p = PLANES[name]()
     mesh = assemble([(f"{n}.stl", stl(t)) for n, t in p["shape"].items()], "mm", "+z", "+y")
-    shift = np.concatenate([t.reshape(-1, 3) for t in p["shape"].values()])[:, 0].max()
+    # The import puts the origin at the nose and halfway up. Hinges and parts have to follow.
+    points = np.concatenate([t.reshape(-1, 3) for t in p["shape"].values()])
+    shift, middle = points[:, 0].max(), (points[:, 2].min() + points[:, 2].max()) / 2
     index = {n: i for i, n in enumerate(mesh.names)}
-    move = lambda v: (round(float(v[0] - shift), 5), float(v[1]), float(v[2]))
+    move = lambda v: (round(float(v[0] - shift), 5), float(v[1]),
+                      round(float(v[2] - middle), 5))  # fmt: skip
     role = lambda n: p["roles"].get(n, "wheel" if "wheel" in n else "surface")
     bodies = [
         spec.Body(name=n[0].upper() + n[1:], role=role(n), mass=p["mass"][n],

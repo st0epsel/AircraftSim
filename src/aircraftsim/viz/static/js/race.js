@@ -147,29 +147,32 @@ export function buildGhostPage(ghosts, body) {
 export class ResultWindow {
   // actions: again(), menu()
   constructor(actions) {
-    this.shown = null; // the result on display (or closed by the pilot)
     $("result-again").addEventListener("click", () => actions.again());
     $("result-menu").addEventListener("click", () => actions.menu());
-    $("result-close").addEventListener("click", () => this.hide());
   }
   get open() { return !$("result").classList.contains("hidden"); }
   hide() { $("result").classList.add("hidden"); }
 
-  update(race) {
-    const r = race && race.result;
-    if (!r) { this.shown = null; this.hide(); return; }
-    if (this.shown) return;
-    this.shown = r;
+  // The flight has ended: the result of a race, or the reason of the crash.
+  show(race, crash) {
+    const reason = crash ? crash.msg.replace(/^CRASH:\s*/, "") : null;
+    const r = (race && race.result) || { ok: false, time: race ? race.clock : null, problems: [], best: null, crash: true };
+    const problems = [...r.problems];
+    if (reason && !problems.includes(reason)) problems.push(reason);
     $("result").className = r.ok ? "good" : "bad";
-    $("result-title").textContent = !r.ok ? "RUN FAILED" : r.new_best ? "NEW PERSONAL BEST" : r.practice ? "PRACTICE RUN" : "FINISH";
-    $("result-time").textContent = formatTime(r.time);
+    $("result-title").textContent = r.crash ? "CRASH" : !r.ok ? "RUN FAILED" : r.new_best ? "NEW PERSONAL BEST" : r.practice ? "PRACTICE RUN" : "FINISH";
+    $("result-time").textContent = r.time === null ? "" : formatTime(r.time);
     $("result-note").textContent = r.practice ? "Not stored: only runs from the start gate count."
       : r.best === null ? "" : `Personal best before: ${formatTime(r.best)}`;
-    $("result-problems").replaceChildren(...r.problems.map((p) => el("li", "", p)));
-    $("result-splits").replaceChildren(...race.splits.map((s) => {
-      const tr = el("tr"), faster = s.delta !== null && s.delta < 0;
+    $("result-problems").replaceChildren(...problems.map((p) => el("li", "", p)));
+    let lap = null;
+    $("result-splits").replaceChildren(...((race && race.splits) || []).flatMap((s) => {
+      const tr = el("tr"), head = el("tr"), faster = s.delta !== null && s.delta < 0;
       tr.append(el("td", "", s.gate), el("td", "num", formatTime(s.time)), el("td", `num ${faster ? "faster" : "slower"}`, formatDelta(s.delta)));
-      return tr;
+      if (!s.lap || s.lap === lap) return [tr];
+      lap = s.lap;
+      head.append(el("th", "", `Lap ${lap}`));
+      return [head, tr];
     }));
   }
 }

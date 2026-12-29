@@ -24,6 +24,12 @@ export function says(ed, p) {
 // The lift with its flutter, where the flow never comes to rest.
 const values = (p) => (p.CL === undefined ? "" : `lift ${p.CL.toFixed(3)}${p.spread > 0.01 ? ` ± ${p.spread.toFixed(2)}` : ""}, drag ${p.CD.toFixed(4)}`);
 
+// Several points may be computed at the same time. All of them, the main one first:
+export const runningPoints = (ed) => (ed.job && ed.job.running && ed.job.now ? [ed.job.now, ...(ed.job.others || [])] : []);
+export const isLive = (point) => /^live\d*$/.test(point || "");
+// The one whose picture is shown, or the main one.
+export function watched(ed, name = ed.flow && ed.flow.point) { const all = runningPoints(ed); return all.find((n) => n.live === name) || all[0] || null; }
+
 // The single test being computed, from its id: "test coarse half s1-10 s2-10 a8 b0 v16".
 function runningTest(now) {
   const m = now && /^test (\w+) (.*?) a(-?[\d.]+) b(-?[\d.]+)(?: v([\d.]+))?$/.exec(now.id);
@@ -38,12 +44,12 @@ export function tunnelMap(ed, f) {
   const box = h("div", { class: "tn-map" });
   let seen = "";
   f.live(() => {
-    const s = ed.sweep, now = ed.job && ed.job.running && ed.job.now, test = runningTest(now);
+    const s = ed.sweep, all = runningPoints(ed), test = runningTest(all[0]);
     if (!s || !s.points) { box.replaceChildren(); seen = ""; return; }
     // Single tests are points like the others, in rows of their own.
     const same = (p) => test && p.id === test.id && p.mesh === test.mesh, tests = [...(s.tests || []).filter((p) => !same(p)), ...(test ? [test] : [])];
-    const points = [...s.points, ...tests], runs = (p) => !!now && (p.mesh ? p === test : now.id === p.id);
-    const key = JSON.stringify([points, now && [now.id, Math.round(now.share * 50)], ed.flow && ed.flow.point]);
+    const points = [...s.points, ...tests], runs = (p) => (p.mesh ? p === test && all[0] : all.find((n) => n.id === p.id));
+    const key = JSON.stringify([points, all.map((n) => [n.id, Math.round(n.share * 50)]), ed.flow && ed.flow.point]);
     if (key === seen) return;
     seen = key;
     const alphas = [...new Set(points.map((p) => p.alpha))].sort((a, b) => a - b), rows = new Map();
@@ -58,9 +64,9 @@ export function tunnelMap(ed, f) {
     const cell = (p) => {
       if (!p) return h("span", {});
       const run = runs(p), state = run ? "running" : p.off ? "off" : p.state, choice = !p.mesh && !p.flow && !run && !ed.readonly && !!s.experiments;
-      const b = h("button", { type: "button", class: `tn-point ${state}${(s.straight || []).includes(p.id) && !p.mesh ? " straight" : ""}${ed.flow && ed.flow.point === (run ? "live" : p.flow) ? " shown" : ""}`, disabled: !p.flow && !run && !choice, onclick: () => (choice ? switchPoint(ed, p.id) : ed.showFlow(run ? "live" : p.flow)),
+      const b = h("button", { type: "button", class: `tn-point ${state}${(s.straight || []).includes(p.id) && !p.mesh ? " straight" : ""}${ed.flow && ed.flow.point === (run ? run.live || "live" : p.flow) ? " shown" : ""}`, disabled: !p.flow && !run && !choice, onclick: () => (choice ? switchPoint(ed, p.id) : ed.showFlow(run ? run.live || "live" : p.flow)),
         title: [says(ed, p), p.mesh && `single test, ${meshName(p.mesh)}`, STATES[state], values(p), p.error, p.flow || run ? "Click to see the flow" : choice ? (p.off ? "Click to compute it, too" : "Click to leave it out") : state === "waiting" ? "" : "no picture of the flow", p.cells && `${Math.round(p.cells / 1000)},000 cells, ${p.iterations} iterations`, p.yplus && `y⁺ ${p.yplus[2]} on average, ${p.yplus[1]} at most`, p.again && "the first try failed; this is a second one from rest, with smaller steps", p.old && "computed with earlier settings of this mesh"].filter(Boolean).join("\n") });
-      if (run) b.style.setProperty("--share", `${360 * now.share}deg`);
+      if (run) b.style.setProperty("--share", `${360 * run.share}deg`);
       return b;
     };
     const grid = h("div", { class: "tn-grid" }, h("small", { text: "Angle of attack" }), ...alphas.map((a) => h("small", { class: "num", text: deg(a) })),
@@ -80,14 +86,14 @@ export function convergence(ed, f) {
   const box = h("div", { class: "tn-live" });
   let seen = "";
   f.live(() => {
-    const now = ed.job && ed.job.running && ed.job.now, key = now ? `${now.id} ${now.iteration} ${now.share}` : "";
+    const now = watched(ed), key = now ? `${now.id} ${now.iteration} ${now.share}` : "";
     if (key === seen) return;
     seen = key;
     if (!now) return box.replaceChildren();
     // The first iterations jump wildly and would squeeze the rest into a line.
     const n = now.n || [], from = n.findIndex((v) => v >= Math.max(20, 0.12 * (now.iteration || 0))), cut = (l) => l.slice(Math.max(0, from));
     const line = (k, name) => lineChart({ title: name, xLabel: "iteration", height: 104, digits: k === "CL" ? 3 : 4, series: [{ name, color: "#338ced", x: cut(n), y: cut(now[k]) }] });
-    box.replaceChildren(...(cut(n).length > 4 ? [h("p", { class: "hint", text: "The point being computed. It is done when both lines have become level." }), line("CL", "Lift coefficient"), line("CD", "Drag coefficient"), ...residuals(now)] : [h("p", { class: "hint", text: now.text.startsWith("mesh") ? "Building the mesh for this shape …" : "The flow is starting …" })]));
+    box.replaceChildren(...(cut(n).length > 4 ? [h("p", { class: "hint", text: runningPoints(ed).length > 1 ? `${says(ed, (ed.sweep && ed.sweep.points || []).find((p) => p.id === now.id) || { alpha: 0 })}: done when both lines have become level. Click another running point in the map to see that one.` : "The point being computed. It is done when both lines have become level." }), line("CL", "Lift coefficient"), line("CD", "Drag coefficient"), ...residuals(now)] : [h("p", { class: "hint", text: now.text.startsWith("mesh") ? "Building the mesh for this shape …" : "The flow is starting …" })]));
   });
   return box;
 }
@@ -138,7 +144,7 @@ export class FlowPanel {
     $("fl-cuts").addEventListener("change", (e) => { ed.view.flow.set({ cuts: e.target.value }); this._legend(); e.target.blur(); });
     $("fl-lines").addEventListener("change", (e) => { ed.view.flow.set({ lines: e.target.checked }); this._legend(); });
     $("fl-skin").addEventListener("change", (e) => { ed.view.flow.set({ skin: e.target.checked }); this._legend(); });
-    $("fl-mesh").addEventListener("click", () => { const s = ed.sweep || {}, p = [...(s.points || []), ...(s.tests || [])].find((q) => q.flow === ed.flow.point); ed.showGrid(p ? p.drawn : ed.job.now.grid); });
+    $("fl-mesh").addEventListener("click", () => { const s = ed.sweep || {}, p = [...(s.points || []), ...(s.tests || [])].find((q) => q.flow === ed.flow.point); ed.showGrid(p && p.drawn ? p.drawn : (watched(ed) || {}).grid); });
     $("fl-air").addEventListener("click", () => ed.view.step(!ed.view.wide));
     this.wanted = 0;
   }
@@ -164,7 +170,7 @@ export class FlowPanel {
     const { ed } = this, n = ++this.wanted;
     if (!point) { this.play(false); ed.flow = null; if (ed.view.wind) { ed.view.showFlow(null); ed.view.setAir(null); } $("ed-flow").classList.add("hidden"); return; }
     try {
-      const d = await loadFlow(ed.name, point, point !== "live");
+      const d = await loadFlow(ed.name, point, !isLive(point));
       if (n !== this.wanted || !ed.doc) return;
       ed.flow = { point, head: d.head };
       ed.view.showFlow(d);
@@ -175,11 +181,11 @@ export class FlowPanel {
     } catch (e) { if (n === this.wanted) ed._status(e.message, true); }
   }
   _caption() {
-    const { ed } = this, { point, head } = ed.flow, s = ed.sweep || {}, p = [...(s.points || []), ...(s.tests || [])].find((q) => (point === "live" ? q.id === head.id : q.flow === point));
+    const { ed } = this, { point, head } = ed.flow, s = ed.sweep || {}, p = [...(s.points || []), ...(s.tests || [])].find((q) => (isLive(point) ? q.id === head.id : q.flow === point));
     $("fl-title").textContent = p ? says(ed, p) : says(ed, { alpha: head.alpha, beta: head.beta, deflect: head.deflect || [] });
-    $("fl-values").textContent = point === "live" ? `still computing, iteration ${head.iteration}` : [p && values(p), p && p.state === "unsettled" ? "the flow did not settle: a moment of it" : "", p && p.mesh && meshName(p.mesh), p && p.old && "with earlier settings", p && p.cells && `${Math.round(p.cells / 1000)},000 cells`, p && p.yplus && `y⁺ ${p.yplus[2]}`, `${head.speed.toFixed(0)} m/s`].filter(Boolean).join(" · ");
+    $("fl-values").textContent = isLive(point) ? `still computing, iteration ${head.iteration}` : [p && values(p), p && p.state === "unsettled" ? "the flow did not settle: a moment of it" : "", p && p.mesh && meshName(p.mesh), p && p.old && "with earlier settings", p && p.cells && `${Math.round(p.cells / 1000)},000 cells`, p && p.yplus && `y⁺ ${p.yplus[2]}`, `${head.speed.toFixed(0)} m/s`].filter(Boolean).join(" · ");
     const many = this.row().length > 1;
-    $("fl-mesh").classList.toggle("hidden", !(p && p.drawn) && !(point === "live" && ed.job && ed.job.now && ed.job.now.grid));
+    $("fl-mesh").classList.toggle("hidden", !(p && p.drawn) && !(isLive(point) && (watched(ed) || {}).grid));
     for (const id of ["fl-prev", "fl-next", "fl-play"]) $(id).disabled = !many;
   }
   _legend() {

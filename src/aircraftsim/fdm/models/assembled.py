@@ -17,6 +17,7 @@ import jax
 import jax.numpy as jnp
 
 from ..interp import _hermite_weights, interp1d, interp2d_cubic
+from ..power import LinearDrive
 from ..smooth import safe_atan2, safe_norm, sigmoid, softplus
 from ..vehicle import AirData, Vehicle
 from .fixed_wing import FixedWing, ground_effect_factors
@@ -136,7 +137,7 @@ class SweepAero(eqx.Module):
 
 
 class AssembledAircraft(FixedWing):
-    """``prop`` is an ``ElectricDrive``, ``aero`` a ``SweepAero``."""
+    """``prop`` is an ``ElectricDrive`` or a ``LinearDrive``, ``aero`` a ``SweepAero``."""
 
     @property
     def n_props(self) -> int:
@@ -153,6 +154,8 @@ class AssembledAircraft(FixedWing):
         return jnp.concatenate([speeds, jnp.ones((1,), speeds.dtype)])
 
     def typical_prop_speeds(self) -> Array:
+        if isinstance(self.prop, LinearDrive):
+            return jnp.full((self.n_props,), 0.5 * self.prop.SCALE)
         full = self.prop.V_const if self.prop.battery is None else self.prop.battery.cells * 3.8
         return 0.6 * full / self.prop.K
 
@@ -171,5 +174,7 @@ class AssembledAircraft(FixedWing):
         h = jnp.sum((p.spin * p.J_rotor * w)[:, None] * p.axis, 0)
         moment = jnp.sum(jnp.cross(p.pos, thrust) + torque, 0) - jnp.cross(rb.omega, h)
         wash = {"thrust": tp, "prop_area": jnp.pi * p.D**2 / 4}
-        info = {**info, "thrust": jnp.sum(tp), "prop_speed": jnp.max(w), "motor_speed": w}
+        info = {**info, "thrust": jnp.sum(tp)}
+        if not isinstance(p, LinearDrive):  # nothing turns there
+            info |= {"prop_speed": jnp.max(w), "motor_speed": w}
         return x_dot, jnp.sum(thrust, 0), moment, wash, info

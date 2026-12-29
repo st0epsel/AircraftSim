@@ -154,6 +154,42 @@ class ElectricDrive(eqx.Module):
         return x_dot, tp, qp, info
 
 
+class LinearDrive(eqx.Module):
+    """Thrust units for early designs, in place of an ``ElectricDrive``: thrust is linear in the
+    throttle and doesn't depend on the speed. States: thrust of each as a share of its range,
+    times ``SCALE`` so that they are as big as propeller speeds (for the trim)."""
+
+    pos: Array  # (n, 3) relative to the CG, body axes [m]
+    axis: Array  # (n, 3) unit vector of the thrust, body axes
+    T0: Array  # (n,) thrust at 0 % throttle [N]
+    T1: Array  # (n,) at 100 %
+    tau: Array  # (n,) [s]
+    D: Array  # (n,) diameter of the jet [m]
+
+    battery = None
+    SCALE = 500.0
+
+    @property
+    def n_motors(self) -> int:
+        return self.pos.shape[0]
+
+    @property
+    def n_states(self) -> int:
+        return self.n_motors
+
+    @property
+    def spin(self) -> Array:
+        return jnp.zeros_like(self.T0)
+
+    J_rotor = spin
+
+    def dynamics(self, x: Array, va: Array, throttle: Array, rho: Array):
+        """As ``ElectricDrive.dynamics``."""
+        x_dot = (self.SCALE * throttle - x) / self.tau
+        thrust = self.T0 + (self.T1 - self.T0) * x / self.SCALE
+        return x_dot, thrust, jnp.zeros_like(thrust), {}
+
+
 class RotorSupply(eqx.Module):
     """Battery, ESCs and motors of a multirotor with equal rotors (torque ``k_q w^2``)."""
 

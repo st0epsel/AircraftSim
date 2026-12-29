@@ -98,12 +98,18 @@ class FDMSource:
             from ..fdm.trim import trim_fixed_wing
 
             if self._trim_state is None:
+                e = self.entry
                 tr = trim_fixed_wing(
-                    self.vehicle, self.entry.cruise_speed, self.entry.spawn_altitude, self.env
+                    self.vehicle, e.trim_speed or e.cruise_speed, e.spawn_altitude, self.env
                 )
+                if e.trim_speed and float(tr.residual_norm) > 0.05:  # too slow or too fast for it
+                    tr = trim_fixed_wing(self.vehicle, e.cruise_speed, e.spawn_altitude, self.env)
                 self._trim_state = tr.state
                 self._trim_cmd = tr.command(self.vehicle)
-                self.base_trim = np.asarray(self._trim_cmd.trim)
+                # Added to the sticks, so that centred ones fly level at this speed. Nothing, if
+                # the zero-points of the surfaces were set by hand.
+                own = getattr(self.vehicle, "surface_zero", None) is not None
+                self.base_trim = np.zeros(3) if own else np.asarray(self._trim_cmd.trim)
             return self._trim_state
         # multirotor: hover
         return self.vehicle.hover_state(self.entry.spawn_altitude)

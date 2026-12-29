@@ -96,12 +96,13 @@ class Solver(Protocol):
         mesh for the record. Raises ``SolverError``."""
 
     def run(self, shape: Shape, folder: Path, flow: Flow, progress: Progress,
-            start: Start | None = None) -> Result:  # fmt: skip
-        """Compute one point, from rest or from the flow of an earlier one."""
+            start: Start | None = None, lane: int = 0) -> Result:  # fmt: skip
+        """Compute one point, from rest or from the flow of an earlier one. Points in different
+        lanes may run at the same time, also on the same shape."""
 
-    def keep(self, folder: Path, name: str | None, only: set[str]):
-        """Keep the flow of the point just computed under a name, and of the others kept before
-        only those named."""
+    def keep(self, folder: Path, name: str | None, only: set[str], lane: int = 0):
+        """Keep the flow of the point just computed in this lane under a name, and of the others
+        kept before only those named."""
 
     def kept(self, folder: Path) -> set[str]:
         """Names of the flows that can be started from."""

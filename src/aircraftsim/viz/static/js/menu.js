@@ -144,7 +144,7 @@ export class Menu {
     $("fly-name").textContent = !spawn ? "–" : spawn === "gate" ? "Start gate" : `Start: ${spawnName(spawn)}`;
     const w = this.hello.world, course = !!w.course, lines = [];
     if (course && !w.suits.includes(this.hello.current)) lines.push(["wide warn", `This course was made for: ${this._suits(w)}.`]);
-    lines.push(["wide", course ? `Race with ${w.gates.length - 1} gates. Ghost: ${this.ghost || "none"}.` : "Free flight, no race."]);
+    lines.push(["wide", course ? `Race with ${w.gates.length - 1} gates${w.laps ? `, ${w.laps} laps` : ""}. Ghost: ${this.ghost || "none"}.` : "Free flight, no race."]);
     $("fly-facts").replaceChildren(...lines.map(([cls, text]) => el("span", cls, text)));
     document.querySelectorAll("#spawn-row .choice").forEach((b) => b.classList.toggle("active", b.dataset.value === spawn));
   }
@@ -233,7 +233,7 @@ export class Menu {
     const h = this.hello;
     $("map-grid").replaceChildren(...h.worlds.map((w) =>
       this._option(w.name === h.world.name, () => worldPicture(w), w.title, w.description,
-        w.course ? [["Gates", String(w.gates.length - 1)], ["Course length", `${courseLength(w)} m`], ["Made for", this._suits(w)]] : null, () => {
+        w.course ? [["Gates", String(w.gates.length - 1)], ["Course length", `${w.laps ? `${w.laps} × ` : ""}${courseLength(w)} m`], ["Made for", this._suits(w)]] : null, () => {
         if (w.name !== h.world.name) this.actions.world(w.name);
       })));
     $("spawn-row").replaceChildren(...((h.info && h.info.spawns) || []).map((s) => {

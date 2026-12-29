@@ -93,7 +93,7 @@ def _outward(hull: ConvexHull) -> np.ndarray:
 
 
 def box(mass: float, center, size, turned=None) -> MassItem:
-    """A solid block, for electronics. ``turned``: rotation matrix."""
+    """A solid block, for components. ``turned``: rotation matrix."""
     x, y, z = np.square(np.asarray(size, float))
     j = mass / 12.0 * np.diag([y + z, x + z, x + y])
     if turned is not None:

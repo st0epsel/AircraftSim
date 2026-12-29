@@ -54,9 +54,20 @@ friction       F_x = −μ_x N · v_x / √(v_x² + ε²)               (rolling
 
 ## 2. The crash flag
 
-The crash flag is **display only**. The simulation keeps running. A crash appears as a red **CRASH** banner with its reason (e.g. *"hard landing: left main wheel 3.4 m/s sink"*) and a *CRASH* status pill, latched until reset (R). There is also an *on ground* pill. Touchdowns appear as small toasts with their sink rate. Consequences in the game (damage, end of episode) are deliberately not decided yet.
+The crash flag never feeds back into the physics: the aircraft flies, slides or falls on as if nothing had happened. But **a crash ends the flight**, 5 s of simulated time later ([the end of a flight](#the-end-of-a-flight)). It appears as a red **CRASH** banner with its reason (e.g. *"hard landing: left main wheel 3.4 m/s sink"*) and a *CRASH* status pill, latched until reset (R). There is also an *on ground* pill. Touchdowns appear as small toasts with their sink rate. Damage is deliberately not modelled yet.
 
-Only the **recording** ends with the crash: what the simulation does afterwards means nothing. The last frame of the log holds the time, the place and the reason. The Analyze page marks the place with a red cross and names the reason. Logs from before this rule go on after the crash; there the rest of the track is drawn faintly.
+### The end of a flight
+
+The first **crash**, or the **finish** of a [race course](races.md) (successful or failed), starts a timer of 5 s of simulated time. A pause stops it.
+
+1. During the 5 s you keep flying and the recording goes on. A banner shows the reason and the seconds left.
+2. Then the simulation and the recording stop. The last picture stays, with a window above it: the reason of the crash or the result of the race, and the buttons **Reset** and **Menu**. It stays that way until a reset (R).
+
+This holds in every world, with and without a course, and for our models and JSBSim.
+
+After a **successful** finish crashes are ignored: no flag, no message, nothing in the log. After a failed finish they are still reported.
+
+In the log every frame from the crash on carries its time, place and reason. The Analyze page marks the place with a red cross, names the reason and draws the rest of the track faintly.
 
 How it is computed, without touching the physics:
 1. The core only *reports* per-point penetration and vertical speed (`contact_depth`, `contact_vn`). They are diagnostics and are never fed back. A test checks that the dynamics are bit-identical whether or not anyone watches.
@@ -110,7 +121,8 @@ The **load backstop** catches what a per-point check misses: several points load
 | Smooth spring–damper contact, smooth Coulomb friction, brakes, steering | done | — |
 | Rolling friction of a grass field, stops without a brake | done (`MU_ROLL_GRASS`, test) | one surface everywhere; friction per surface (runway, grass) with richer worlds |
 | Per-point depth and vertical speed as diagnostics, peaks over substeps | done | — |
-| Crash flag: sink per gear point, structure strike, load backstop, latched, display only | done (`sim/crash.py`, banner and pills in the viewer) | consequences in the game: **open** (later) |
+| Crash flag: sink per gear point, structure strike, load backstop, latched, display only | done (`sim/crash.py`, banner and pills in the viewer) | damage: **open** (later) |
+| The flight ends 5 s after a crash or the finish | done (`app/live.py`, tested; window in the viewer) | — |
 | Limits consistent with drop tests in both attitudes | done (test) | re-check whenever contact parameters change |
 | In-flight over-stress, gear side load, sliding speed | not built | see extensions above |
 | Calibrated, non-linear gear | not built | only if realistic g readings are wanted |

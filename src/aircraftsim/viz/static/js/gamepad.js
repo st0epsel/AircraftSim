@@ -24,6 +24,8 @@ export const FUNCTIONS = {
   reset: ["shortcuts", "Reset", "Press the button or flip the switch."],
   camera: ["shortcuts", "Next camera", "Press the button or flip the switch."],
 };
+// Functions of keys that work as long as the key is down.
+const HOLD = new Set(["throttle_up", "throttle_down", "yaw_left", "yaw_right", "pitch_down", "pitch_up", "roll_left", "roll_right", "brake"]);
 const group = (name) => FUNCTIONS[name][0];
 const SHORTCUTS = Object.keys(FUNCTIONS).filter((f) => group(f) === "shortcuts");
 
@@ -45,9 +47,11 @@ const defaultProfile = () => ({
 });
 
 // Typing into a field is not flying. A ticked checkbox may keep the focus: keys still work.
-function typing(t) {
+// A list in the top bar that was opened and closed again gives the keys back to the game.
+function typing(t, code, playing) {
   if (!t || !t.tagName) return false;
-  return t.tagName === "SELECT" || (t.tagName === "INPUT" && !["checkbox", "radio"].includes(t.type)
+  if (t.tagName === "SELECT" && playing && !t.closest("dialog") && !/^(Arrow|Enter|Escape|Tab|Space)/.test(code)) { t.blur(); return false; }
+  return t.tagName === "SELECT" || t.tagName === "TEXTAREA" || (t.tagName === "INPUT" && !["checkbox", "radio"].includes(t.type)
     && (t.type !== "range" || !!t.closest("dialog")));
 }
 
@@ -55,7 +59,9 @@ export class Input {
   constructor(keys) {
     this.keys = keys;
     this.profile = this.load();
-    this.held = new Set(); // keys that are down
+    this.held = new Map(); // keys that are down -> [the function they work, the combination]
+    this.alone = null; // a modifier that was pressed, with nothing else so far
+    this.onKey = null; // told about every key press that arrives (keyboard page)
     this.kb = { throttle: 0, mode: 0, arm: 1, flaps: 0, trim: 0, roll: 0, pitch: 0, yaw: 0 };
     this.calibrating = null;
     this.learning = null;
@@ -74,7 +80,7 @@ export class Input {
     this._stickAt = 0;
     // First in line (capture): an add-on that takes keys away gets in the way less often.
     addEventListener("keydown", (e) => this.keydown(e), true);
-    addEventListener("keyup", (e) => this.held.delete(KeyMap.code(e)), true);
+    addEventListener("keyup", (e) => this.keyup(e), true);
     addEventListener("blur", () => this.held.clear());
   }
 
@@ -112,24 +118,41 @@ export class Input {
 
   // ---- keyboard
   keydown(e) {
-    const code = KeyMap.code(e);
+    const code = KeyMap.code(e), combo = KeyMap.combo(e), modifier = KeyMap.modifier(code);
+    if (!e.repeat) this.alone = modifier ? code : null;
+    if (this.onKey && combo && !e.repeat) this.onKey(combo);
     if (this.capture) {
       e.preventDefault();
-      if (e.repeat || !code) return;
-      const take = this.capture;
-      this.capture = null;
-      take(code);
+      if (!e.repeat && code && !modifier) this._take(combo); // a modifier waits for the key that follows
       return;
     }
-    if (!code) return;
-    const shortcut = (e.ctrlKey || e.metaKey || e.altKey) && !/^(Control|Meta|Alt)/.test(code); // Ctrl+R reloads
-    if (typing(e.target) || shortcut) return;
-    this.held.add(code);
-    const id = this.keys.find(code);
-    if (!id) return;
+    if (!code || typing(e.target, code, this.active())) return;
+    const id = this.keys.find(combo);
+    this.held.set(code, [id, combo]);
+    if (!id) return; // the browser's own shortcuts keep working
+    // A modifier that is part of a combination, too: only on its own, when it is let go.
+    if (modifier && this.keys.uses(modifier) && !HOLD.has(id)) return;
+    this._press(id, e);
+  }
+  _take(combo) { const take = this.capture; this.capture = null; take(combo); }
+  keyup(e) {
+    const code = KeyMap.code(e), modifier = KeyMap.modifier(code), alone = this.alone === code;
+    if (alone) this.alone = null;
+    if (this.capture) { if (alone) this._take(code); return; }
+    const [id] = this.held.get(code) || [];
+    this.held.delete(code);
+    if (!modifier) return;
+    for (const [k, [f, combo]] of this.held) if (f && this.keys.map[f] === combo && combo.split("+").slice(0, -1).includes(modifier)) this.held.delete(k);
+    if (alone && id && this.keys.uses(modifier) && !HOLD.has(id)) this._press(id, e);
+  }
+  _press(id, e) {
+    const code = KeyMap.code(e);
     if (this._before && code.startsWith("Arrow")) e.preventDefault(); // trying the keys does not scroll the window
     const act = ["start", "pause", "reset", "camera"].includes(id);
-    if (!this.active() && (!this._before || act)) return; // while trying: only what moves the aircraft
+    if (!this.active() && (!this._before || act)) { // while trying: only what moves the aircraft
+      if (this._before && (e.ctrlKey || e.altKey || e.metaKey)) e.preventDefault(); // Ctrl + R must not reload the page
+      return;
+    }
     e.preventDefault();
     if (e.repeat && !id.startsWith("trim")) return;
     const k = this.kb;
@@ -152,7 +175,8 @@ export class Input {
     else if (!this._testers.size) { this.kb = this._before.kb; this.keyThrottle = this._before.keyThrottle; this._before = null; }
     this.held.clear();
   }
-  down(id) { return this.held.has(this.keys.map[id]) && (this.active() || this._before) ? 1 : 0; }
+  pressed(id) { for (const [held] of this.held.values()) if (held === id) return true; return false; }
+  down(id) { return this.pressed(id) && (this.active() || this._before) ? 1 : 0; }
 
   findPad() {
     const pads = (navigator.getGamepads ? navigator.getGamepads() : []).filter(Boolean);

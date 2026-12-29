@@ -63,6 +63,26 @@ A point that starts from a similar flow needs fewer iterations. But a stall depe
 
 The solver keeps a flow only as long as another point needs it. If the flow can't be used, the point starts from rest.
 
+### Several points at once
+
+One point is held up by the memory more than by the cores: twice the processes make it hardly faster. Two points side by side use the computer better. Measured on the pylon racer, coarse mesh, half model (566,000 cells), on 8 cores of a virtual machine:
+
+| Points × processes each | Seconds per iteration | Iterations per minute, all together |
+|---|---|---|
+| 1 × 4 | 0.64 | 94 |
+| 1 × 8 (as before) | 0.56 | 107 |
+| 2 × 2 | 1.18 | 102 |
+| **2 × 4** | 0.76 | **158** |
+| 4 × 2 | 1.42 | 168 |
+
+So a single point takes a third longer than on all cores, but two at once get up to 1.5 times as much done. *Automatic* takes 4 processes per point (more from 20 cores on) and as many points as there are threads for, 4 at most, if the memory lasts (2.2 GB per million cells of the whole aircraft, and 2 GB to spare). `--parallel N` or the field *Points at once* sets another number. 4 × 2 is a little faster on paper, but the points rarely allow it:
+
+- The first point on a shape builds its mesh. The others on this shape wait.
+- A point waits until the one it starts from is done. **Beyond 10° that holds without exception**, so the way into the stall stays the same.
+- Below 10° the start only saves time. If nothing else is ready, a point there starts from another finished flow.
+
+Points on the same mesh share its files. Each has its own settings, fields and log (`cfd/<shape>/lane1` and so on). The order of the points changes, so attached points can differ within the tolerance for settling.
+
 ### What it saves
 
 Measured on the 1.24 m test shell, coarse mesh, half model (415,000 cells), 11.3 m/s, four parts:
@@ -73,6 +93,19 @@ Measured on the 1.24 m test shell, coarse mesh, half model (415,000 cells), 11.3
 | | from 11.3 m/s, scaled | 152 | 0.6145 | 0.0410 |
 | Elevons −10°, 4° | from rest | 226 | 0.4774 | 0.0365 |
 | | from the neutral shape | 189 | 0.4777 | 0.0365 |
+
+Once more in detail, on the pylon racer (566,000 cells, base speed 25 m/s, from rest there and scaled to the speeds below):
+
+| Angle | Speed | Iterations from rest | from the scaled flow | saved | Lift, rest / scaled | Drag, rest / scaled |
+|---|---|---|---|---|---|---|
+| 0° | 30 m/s | 182 | 122 | 33 % | 0.108 / 0.109 | 0.0242 / 0.0243 |
+| 0° | 35 m/s | 182 | 122 | 33 % | 0.108 / 0.109 | 0.0240 / 0.0238 |
+| 4° | 30 m/s | 234 | 122 | 48 % | 0.421 / 0.421 | 0.0360 / 0.0360 |
+| 4° | 35 m/s | 235 | 122 | 48 % | 0.422 / 0.422 | 0.0356 / 0.0356 |
+| 8° | 30 m/s | 436 | 302 | 31 % | 0.700 / 0.702 | 0.0673 / 0.0671 |
+| 8° | 35 m/s | 447 | 302 | 32 % | 0.704 / 0.704 | 0.0670 / 0.0668 |
+
+Together that is **36 % fewer iterations**, and the time falls with them. Lift and drag are the same within 1 %. The bigger step in speed costs no more than the smaller one. At 0 and 4° the scaled runs end at the earliest allowed moment (120 iterations). It is the default.
 
 So another speed costs a third less, another deflection a sixth. Carrying a flow to another mesh takes a second. An iteration takes about 0.4 s here, a point 1 to 3 minutes and a mesh about one.
 
@@ -149,7 +182,20 @@ The [quick estimate](aircraft-editor.md#5-aerodynamics) already has the right sh
 
 This needs few points, and it keeps what the tunnel can't measure. Damping is multiplied by the ratio of the lift slopes, because it comes from the same lift.
 
-**Limits.** Wall functions assume a turbulent boundary layer from the leading edge. Small aircraft (Reynolds number about 200 000) have long laminar parts and separation bubbles. So drag tends to come out too high, and the stall angle is the least certain number. The propeller is not modelled.
+### Laminar flow
+
+The tunnel's boundary layer is turbulent from the leading edge. That of a small wing (Reynolds number about 200 000) is laminar for a good part of the chord, which has less friction. So the computed drag is too high, by up to a factor of two on a clean airfoil (section 7). A correction takes that off:
+
+1. For each strip of the wings, tails and fins, NeuralFoil computes the drag of the section twice: with free transition, and with the boundary layer tripped at the leading edge.
+2. The difference is taken **at the same lift**, at the strip's Reynolds number, and added up over all strips.
+3. It fades out between 80 and 95 % of the section's highest lift. Where the flow separates, friction no longer matters.
+4. It only ever takes drag off. Where NeuralFoil finds more drag with free transition, it sees a separation bubble or the start of the stall, and that is not a matter of friction.
+
+The correction is a function of α only, about −0.005 to −0.01 in drag. It is stored apart (`laminar` in `aero_tunnel.json`) and never mixed into the computed values. The editor can switch it off (*Subtract the drag that laminar flow saves*), and the drag curve shows both. It is on by default because it brings all three measured airfoils closer to the measurements. Lift and moment are left alone. The quick estimate needs no correction, since it uses free transition from the start.
+
+A rough or dirty leading edge trips the boundary layer. Then the uncorrected drag is the better number.
+
+**Limits.** The stall angle is the least certain number. The propeller is not modelled.
 
 ## 6. Running it and looking at it
 
@@ -162,7 +208,7 @@ This needs few points, and it keeps what the tunnel can't measure. Damping is mu
 - **Streamlines come in pairs.** At every station of the wing one starts just above the skin and one just below, a little behind the leading edge, and both are followed forwards and backwards. So one line is certain to pass above and one below, whatever the angle. Where they come together in front, the air divides. The upper ones are a little lighter, the lower ones darker.
 - *Show all of the air* works here as well. The mesh, and with it the box, is fixed to the aircraft. A new angle turns the wind, not the box.
 
-**Progress.** A map shows every point of the sweep with its state. Single tests have rows of their own. A computed or running point can be clicked to see its flow. For the running point, lift and drag are drawn over the iterations: they have to become level.
+**Progress.** A map shows every point of the sweep with its state. With several running points, a click on one shows its picture and its curves. Single tests have rows of their own. A computed or running point can be clicked to see its flow. For the running point, lift and drag are drawn over the iterations: they have to become level.
 
 **Single tests.** Any angle of attack, sideslip, speed and deflection can be computed on its own, for looking at the flow. Such points are kept apart (`cfd/tests.json`) and don't enter the aerodynamic table.
 
@@ -171,6 +217,48 @@ Each point is saved when it is done. A sweep can be stopped at any time and cont
 It can also run on another machine: copy `hangar/<name>/`, run `aircraftsim tunnel <name>` there, and copy the folder back.
 
 ## 7. How far to trust it
+
+**In short:** on airfoils, the corrected drag is still 15 to 20 % too high and the highest lift is within 10 %. For a whole aircraft there is no comparison with a measurement yet.
+
+### Against measured airfoils
+
+Three airfoils of small aircraft, SD7037, E387 and SD7003, have been measured in the low-speed tunnel of the University of Illinois. [airfoil_benchmark.py](../../tools/airfoil_benchmark.py) computes them in two dimensions, with the turbulence model and the wall treatment of the tunnel, and once more with a wall mesh ten times finer. A number below 1 means that the computation says too much.
+
+![Measured over computed drag and highest lift](../../media/airfoil_benchmark.png)
+
+| Measured / computed | Re | Drag | Highest lift |
+|---|---|---|---|
+| Quick estimate (NeuralFoil, free transition) | 100,000 | 1.09 ± 0.17 | 0.93 ± 0.01 |
+| | 200,000 | 1.06 ± 0.10 | 0.93 ± 0.03 |
+| | 300,000 | 1.08 ± 0.07 | 0.95 ± 0.05 |
+| Wind tunnel as computed (y⁺ ≈ 8) | 100,000 | 0.68 ± 0.14 | 1.08 ± 0.03 |
+| | 200,000 | 0.60 ± 0.06 | 1.03 ± 0.03 |
+| | 300,000 | 0.51 ± 0.06 | 0.97 ± 0.02 |
+| **Wind tunnel with laminar correction** | 100,000 | 0.85 ± 0.17 | 1.08 ± 0.03 |
+| | 200,000 | 0.85 ± 0.05 | 1.03 ± 0.03 |
+| | 300,000 | 0.80 ± 0.04 | 0.97 ± 0.02 |
+| Wall mesh y⁺ ≈ 1, no correction | 100,000 | 0.95 ± 0.09 | 0.98 ± 0.02 |
+| | 200,000 | 0.79 ± 0.08 | 0.94 ± 0.03 |
+| | 300,000 | 0.67 ± 0.07 | 0.90 ± 0.02 |
+
+What it says:
+
+- **Two errors add up in the tunnel's drag.** With y⁺ ≈ 8 instead of 1, drag at 0 to 7° is 22 to 33 % higher. Some of that is laminar flow, which the finer mesh partly keeps; the rest comes from the wall cells. Against NeuralFoil with a tripped boundary layer the tunnel is 6 to 20 % too high. The correction only takes care of the laminar part.
+- **The turbulent part is right.** Against an SD7037 with a trip strip, whose boundary layer is turbulent in reality too, the uncorrected tunnel is at 0.77, 0.91 and 0.97.
+- **The correction and a fine wall mesh don't go together.** At y⁺ ≈ 1 the turbulence model keeps part of the flow laminar by itself. The correction would count that twice (1.3).
+- **Other wall functions change little:** 2 to 7 % less drag at Re 200,000. They stay as they are.
+- **At 4° the grid is fine enough:** twice the cells change lift and drag by less than 2 %.
+- **The quick estimate's lift is 0.08 too high** between 0 and 6°, which is most of a degree.
+
+The mean and the scatter of these ratios are one source of the [uncertainty shown in the editor](aircraft-editor.md#how-uncertain-is-it). The scatter includes that between several tests of the same airfoil.
+
+**What is missing.** This is about sections. How a whole wing stalls is not covered: papers with wings of aspect ratio 2 to 5 exist (Ananda, Sukumar and Selig, 2012 and 2015), but no tables to download were found. The measured flap deflections of the SD7037 haven't been used either.
+
+The measurements are from the *Summary of Low-Speed Airfoil Data*, volumes 1 and 3 (Selig and others). They are under the GPL, so the script downloads them into `build/`, and the repository only holds the ratios (`hangar/benchmark.json`).
+
+**Is the wing really an SD7037?** The sections of an STL can be compared with the airfoil they were drawn from. On the flying wing in the hangar they first seemed 0.35 % of the chord off and too thick. The cutting is not to blame, and neither is the shape: the trailing edge has been cut off at about 96 % of the chord, where it is 1.1 mm thick. Compared over its own chord, the section fits to 0.06 to 0.09 %. Whoever takes the shortened chord for the whole one finds a thicker airfoil.
+
+### Whole aircraft
 
 **Compare before you rely on it.** There is no valid comparison with SolidWorks or a measurement at the moment. The one that stood here was computed with the faults described below and has been removed. It has to be repeated.
 
@@ -192,7 +280,7 @@ The same case before and after, the test shell at 8° with both elevons at −10
 
 This shows that the solver now works on its own terms. It doesn't show yet that the numbers are right: that takes a finer mesh for comparison, and a measurement.
 
-The model treats the whole boundary layer as turbulent. At this size (Reynolds number around 160 000) part of it is laminar in reality, and laminar separation bubbles are possible. Drag and stall are therefore the least certain results, on any mesh.
+The model treats the whole boundary layer as turbulent. At this size (Reynolds number around 160 000) part of it is laminar in reality, and laminar separation bubbles are possible. Drag and stall are therefore the least certain results, on any mesh. The [correction](#laminar-flow) covers the drag, not the bubbles.
 
 **Close to the stall, the coarse mesh loses lift.** The Mini Talon at 16 m/s, every point started from the same flow at 4°. *Separated* is the part of the wing's upper side with reversed flow next to the skin, at the last iteration:
 
@@ -238,6 +326,9 @@ The built-in `flying_wing` keeps flying with the SolidWorks numbers ([aerodynami
 | Concept | Code today | Target / open |
 |---|---|---|
 | Own experiments, stop and resume, fit into the table | done | — |
+| Several points at once | done | a graphics card: OpenFOAM would need a different equation solver (PETSc or AmgX), and this computer has none |
+| Laminar drag correction | done, checked on three airfoils | wall cells: another 15 to 20 % of drag |
+| Comparison with measurements | done for airfoils | whole wings and their stall; flap deflections |
 | Several speeds, starts from other flows, both ways through the stall | done | unsteady computation of a stall |
 | OpenFOAM solver | done | wind-tunnel or flight data of a real aircraft to compare with |
 | Full table per surface | done (option) | — |

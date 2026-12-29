@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from aircraftsim.aircraft import quad_x250
-from aircraftsim.fdm.power import Battery, ElectricDrive, RotorSupply, motor_lag
+from aircraftsim.fdm.power import Battery, ElectricDrive, LinearDrive, RotorSupply, motor_lag
 from aircraftsim.fdm.types import Command, Environment
 from aircraftsim.fdm.vehicle import substeps
 
@@ -155,3 +155,21 @@ def test_motor_lag_of_a_five_inch_quad():
     tau = float(motor_lag(60 / (2 * np.pi * 2400), 0.06, 7e-6, k_q, 1500.0))
     assert tau == pytest.approx(0.024, abs=0.003)
     assert float(motor_lag(60 / (2 * np.pi * 900), 0.12, 1.2e-4, 3e-7, 600.0)) > 2 * tau
+
+
+def test_simple_thrust_is_linear_in_the_throttle():
+    one = lambda *v: jnp.array(v)
+    d = LinearDrive(
+        pos=jnp.zeros((2, 3)), axis=jnp.tile(jnp.array([1.0, 0, 0]), (2, 1)),
+        T0=one(1.0, 0.0), T1=one(9.0, 4.0), tau=one(0.05, 0.05), D=one(0.2, 0.0),
+    )  # fmt: skip
+    end = lambda u, va=0.0: run(d, u, 1.0, va=va)[1][0][-1]
+    np.testing.assert_allclose(end(0.0), [1, 0], atol=1e-4)
+    np.testing.assert_allclose(end(0.25), [3, 1], atol=1e-4)
+    np.testing.assert_allclose(end(1.0, va=30.0), [9, 4], atol=1e-4)
+    slow = run(d, 1.0, 0.05)[1][0][-1]  # after one time constant: 63 %
+    np.testing.assert_allclose(slow, [1 + 8 * 0.632, 4 * 0.632], rtol=0.03)
+    g = eqx.filter_grad(lambda d: jnp.sum(run(d, 0.5, 1.0)[1][0][-1]))(d)
+    np.testing.assert_allclose(g.T1, [0.5, 0.5], atol=1e-3)
+    many = jax.vmap(end)(jnp.linspace(0, 1, 3))
+    np.testing.assert_allclose(many[:, 0], [1, 5, 9], atol=1e-3)

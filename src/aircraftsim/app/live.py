@@ -28,6 +28,7 @@ log = logging.getLogger("aircraftsim.live")
 
 FAILSAFE_TIMEOUT = 0.25  # s without a control frame -> wings level (stabilized), throttle cut
 HOLD_TIMEOUT = 1.0  # s without a control frame -> freeze the sim (no controller / tab hidden)
+END_AFTER = 5.0  # s of simulated time from a crash or the finish to the end of the flight
 RUN_PERIOD = 1 / 30  # s between the stored points of a race run
 
 
@@ -69,6 +70,8 @@ class LiveSession:
         self.runs = RunStore(log_dir)
         self.race: RaceDetector | None = None
         self._run: list[tuple] = []  # (t, pos, quat) of the current race run
+        self.ends: float | None = None  # when the flight ends, after a crash or the finish
+        self.over = False  # it has ended: everything stands still until the next reset
         self._pending: deque[dict] = deque()  # thread-safe: handle() may run in a worker
         self.vehicle_name = vehicle
         self.spawn = spawn
@@ -256,9 +259,13 @@ class LiveSession:
         self.obstacle_detector.reset(frame["pos"], frame["quat"])
         frame["gates"] = self.gate_detector.flag()
         self.race, self._run = None, []
+        self.ends, self.over = None, False
+        frame["end"] = None
         if self.world.course:
             best = self.runs.best(self.world.name, self.vehicle_name)
-            self.race = RaceDetector(self.world.gates, standing=self.spawn == "gate", best=best)
+            self.race = RaceDetector(
+                self.world.gates, self.spawn == "gate", best, laps=self.world.laps
+            )
             frame["race"] = self.race.state(frame["t"])
             self._sample_run(frame)
         self._new_recorder()
@@ -271,7 +278,7 @@ class LiveSession:
         crash, and on a course not before the start gate. ``t0``: when it starts."""
         self._end_recorder()
         on_course = self.race is None or self.race.t0 is not None
-        if self.recording and self.detector.crash is None and on_course:
+        if self.recording and self.detector.crash is None and on_course and not self.over:
             meta = {
                 "vehicle": self.vehicle_name,
                 "spawn": self.spawn,
@@ -381,15 +388,19 @@ class LiveSession:
         if self.last_frame is None:  # the first aircraft is still being loaded
             return msgs
         control = self.effective_control()
-        if not (self.paused or self.hold):
+        if not (self.paused or self.hold or self.over):
             with self._lock:
                 frame = self.source.step(control, 1.0 / self.frame_hz)
-                # Crash / touchdown detection: reported only, the simulation carries on.
-                for ev in self.detector.update(frame["t"], frame.get("contact")):
-                    self._event(ev["msg"], kind=ev["kind"])
-                hits = self.obstacle_detector.update(frame["t"], frame["pos"], frame["quat"])
-                for ev in self.detector.report(hits):
-                    self._event(ev["msg"], kind="crash")
+                # Crash / touchdown detection: reported only, the simulation carries on. After a
+                # successful race nothing counts any more.
+                won = self.race is not None and (self.race.result or {}).get("ok")
+                before = self.detector.crash
+                if not won:
+                    for ev in self.detector.update(frame["t"], frame.get("contact")):
+                        self._event(ev["msg"], kind=ev["kind"])
+                    hits = self.obstacle_detector.update(frame["t"], frame["pos"], frame["quat"])
+                    for ev in self.detector.report(hits):
+                        self._event(ev["msg"], kind="crash")
                 frame["crash"] = self.detector.crash
                 # Gate passages: a flag in the frame and events; on a course they make a race.
                 passages = self.gate_detector.update(frame["t"], frame["pos"])
@@ -399,19 +410,29 @@ class LiveSession:
                 else:
                     for ev in passages:
                         self._event(ev["msg"], **{k: ev[k] for k in ("kind", "gate", "direction")})
+                frame["end"] = self._ending(frame["t"])
                 self.last_frame = frame
-                if self.recorder is not None:
-                    crashed = self.detector.crash is not None
-                    self.recorder.add(frame, force=crashed)
-                    if crashed:  # the flight is over, although the simulation carries on
+                if self.recorder is not None:  # with the very frame of the crash, and the last one
+                    crash = self.detector.crash is not before
+                    self.recorder.add(frame, force=crash or self.over)
+                    if self.over:
                         self._end_recorder()
         frame = dict(self.last_frame)
         frame["type"] = "frame"
-        frame["failsafe"] = self.failsafe
+        frame["failsafe"] = self.failsafe and not self.over
         frame["paused"] = self.paused
-        frame["hold"] = self.hold
+        frame["hold"] = self.hold and not self.over
         msgs.append(frame)
         return msgs
+
+    def _ending(self, t: float) -> dict | None:
+        """A crash or the finish of a course ends the flight a little later."""
+        if self.ends is None:
+            if self.detector.crash is None and (self.race is None or self.race.result is None):
+                return None
+            self.ends = t + END_AFTER
+        self.over = t >= self.ends - 1e-6
+        return {"left": round(max(0.0, self.ends - t), 3), "over": self.over}
 
     def _race_step(self, frame: dict, passages: list[dict]):
         """Advance the race by one frame; store the run when it finishes successfully."""
@@ -435,7 +456,9 @@ class LiveSession:
                 "title": info.title,
                 "visual": info.visual,
                 "time": race.result["time"],
-                "splits": [{k: s[k] for k in ("gate", "time")} for s in race.splits],
+                "splits": [
+                    {k: s[k] for k in ("gate", "lap", "time") if k in s} for s in race.splits
+                ],
             }
             try:
                 path = self.runs.save(meta, self._run)

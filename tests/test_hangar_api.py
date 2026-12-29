@@ -222,6 +222,11 @@ def test_propellers(client, monkeypatch):
     )
     assert r.status_code == 200 and len(client.get("/api/parts").json()["propellers"]) == 5
 
+    r = client.post("/api/parts/ballast", json={"name": "Glue", "mass": 0.004, "keep": True})
+    assert r.status_code == 200 and r.json()["kind"] == "ballast"
+    assert "Glue" in [e["name"] for e in client.get("/api/parts").json()["other"]]
+    assert client.post("/api/parts/ballast", json={"name": "x", "mass": 0}).status_code >= 400
+
     def offline(url):
         raise OSError("no route to host")
 

@@ -13,6 +13,7 @@ import sys
 
 import numpy as np
 
+from . import airflow
 from . import spec as store
 from .jobs import polite
 from .spec import Spec
@@ -38,17 +39,20 @@ def lifting_surfaces(spec: Spec, mesh: Mesh) -> list[Lifting]:
     """Wing, tail and fins with their control surfaces. All wing bodies together form the wing,
     all tail bodies the tail; every fin stands alone."""
     groups: dict[str, list[int]] = {}
+    here = set(airflow.bodies(spec))
     for i, b in enumerate(spec.bodies):
-        if b.role in store.LIFTING:
+        if b.role in store.LIFTING and i in here:
             groups.setdefault(b.role if b.role != "fin" else f"fin {i}", []).append(i)
     if "wing" not in groups:
-        raise EstimateError("no body is marked as a wing")
+        raise EstimateError("no body in the airflow is marked as a wing")
     flaps: dict[str, list[Flap]] = {}
     for s in spec.surfaces:
         w = host(spec, mesh, s)
         key = next((k for k, ids in groups.items() if w in ids), None)
         if key is None:
-            raise EstimateError(f"{s.name}: choose the wing, tail or fin it belongs to")
+            raise EstimateError(
+                f"{s.name}: choose the wing, tail or fin it belongs to (in the airflow)"
+            )
         if s.body is not None:
             groups[key].append(s.body)
         flaps.setdefault(key, []).append(Flap(s.id, np.array(s.hinge[0]), np.array(s.hinge[1])))
@@ -98,6 +102,8 @@ def notes(surfaces: list[Lifting]) -> list[str]:
 
 def symmetric(surfaces: list[Lifting], spec: Spec) -> bool:
     """Left and right are alike (within what a CAD export makes of a mirrored part)."""
+    if not airflow.even(spec):
+        return False
     for s in surfaces:
         if s.span == "y":
             y = np.linspace(0.02, 0.97, 25) * np.abs(s.at).max()
@@ -159,11 +165,14 @@ def _airfoil(camber, thickness):
     return asb.Airfoil("section", coordinates=xy)
 
 
-def _polar(airfoil, re, hinge=None, deflection=0.0) -> np.ndarray:
+TURBULENT = {"xtr_upper": 0.0, "xtr_lower": 0.0}  # from the leading edge, as in the wind tunnel
+
+
+def _polar(airfoil, re, hinge=None, deflection=0.0, **kw) -> np.ndarray:
     """(3, angles) lift, drag, moment coefficients over ``POLAR_ALPHA``."""
     if deflection and hinge is not None:
         airfoil = airfoil.add_control_surface(deflection=deflection, hinge_point_x=hinge)
-    a = airfoil.get_aero_from_neuralfoil(alpha=POLAR_ALPHA, Re=re, model_size="large")
+    a = airfoil.get_aero_from_neuralfoil(alpha=POLAR_ALPHA, Re=re, model_size="large", **kw)
     one = lambda k: np.broadcast_to(np.asarray(a[k], float), POLAR_ALPHA.shape)
     return np.stack([one("CL"), one("CD"), one("CM")])
 
@@ -176,6 +185,7 @@ class Sections:
         s = lat.strip
         self.index, self.weight, self.stations = [], [], []
         polars = np.zeros((lat.ns, 3, len(POLAR_ALPHA)))
+        self.turbulent = np.zeros_like(polars)  # with a turbulent boundary layer everywhere
         for k, surf in enumerate(lat.surfaces):
             on = np.flatnonzero(s.surface == k)
             lo, hi = surf.at[0], surf.at[-1]
@@ -184,8 +194,11 @@ class Sections:
             chord = np.linalg.norm(te - le, axis=1)
             foils = [_airfoil(c, t) for c, t in zip(camber, thick, strict=True)]
             table = np.stack([_polar(f, speed * c / NU) for f, c in zip(foils, chord, strict=True)])
+            rough = np.stack([_polar(f, speed * c / NU, **TURBULENT)
+                              for f, c in zip(foils, chord, strict=True)])  # fmt: skip
             for i in on:
                 polars[i] = _between(s.at[i], at, table)
+                self.turbulent[i] = _between(s.at[i], at, rough)
             self.stations.append((surf, at, chord, foils))
         self.polars = polars
         self.speed = speed
@@ -247,6 +260,32 @@ def _lookup(polars, alpha, alpha0, sweep):
     return cl * sweep, cd, cm, (hi - lo)[..., 0] / RAD
 
 
+def laminar_change(free, turbulent, local, alpha0, sweep) -> np.ndarray:
+    """Section drag with free transition minus that with a turbulent boundary layer (cases x
+    strips), at the same lift. It fades out from 80 to 95 % of the section's highest lift: a
+    separated flow has no laminar run left to speak of. Never positive: where NeuralFoil sees more
+    drag, that is a bubble or the start of the stall, which the wind tunnel computes itself."""
+    cl, cd, _, _ = _lookup(free, local, alpha0, sweep)
+    cl = cl / sweep
+    angle = (alpha0 + (local - alpha0) / sweep) / RAD  # of the section, as in ``_lookup``
+    out = np.zeros_like(cl)
+    for k in range(free.shape[0]):
+        lift, drag = turbulent[k, 0], turbulent[k, 1]
+        near = np.abs(POLAR_ALPHA) <= 16
+        lo = int(np.argmin(np.where(near, lift, np.inf)))
+        hi = int(np.argmax(np.where(near, lift, -np.inf)))
+        rising = np.maximum.accumulate(lift[lo : hi + 1])
+        most = np.where(cl[:, k] >= 0, free[k, 0].max(), -free[k, 0].min())
+        share = np.clip((0.95 - np.abs(cl[:, k]) / most) / 0.15, 0.0, 1.0)
+        # Beyond the stall the lift falls again, without the flow coming back.
+        first = POLAR_ALPHA[int(np.argmin(np.where(near, free[k, 0], np.inf)))]
+        last = POLAR_ALPHA[int(np.argmax(np.where(near, free[k, 0], -np.inf)))]
+        share = share * ((angle[:, k] > first) & (angle[:, k] < last))
+        at = np.interp(cl[:, k], rising, drag[lo : hi + 1])
+        out[:, k] = share * np.minimum(cd[:, k] - at, 0.0)
+    return out
+
+
 # ------------------------------------------------------------------------------- solution
 class Solver:
     def __init__(self, surfaces: list[Lifting], speed: float, ref: np.ndarray):
@@ -296,6 +335,16 @@ class Solver:
         moment = moment + ((q * s.chord * (cm - cm0))[..., None] * s.span_dir[None]).sum(1)
         return np.concatenate([force, moment], axis=1), d
 
+    def laminar(self, v, d) -> np.ndarray:
+        """Drag (cases,) over q = 1/2 that the sections have less than
+        with a turbulent boundary layer everywhere, at the same lift of every strip."""
+        lat, s = self.lat, self.lat.strip
+        speed = lat.section_speed(v)
+        cl = lat.lift_coefficient(lat.circulation(v, decamber=d), v)
+        local = cl / (2 * np.pi) + s.alpha0 - d
+        change = laminar_change(self.sec.polars, self.sec.turbulent, local, s.alpha0, s.sweep)
+        return np.sum(0.5 * speed**2 * s.chord * s.width * change, axis=1)
+
     def rate(self, v, d, axis, h, sign):
         """The same without the drag terms, turning at ``sign * h`` rad per unit length."""
         om = np.zeros((len(v), 3))
@@ -325,7 +374,12 @@ def bodies_load(spec: Spec, mesh: Mesh, v: np.ndarray, ref: np.ndarray, speed: f
     """Fuselages (slender-body theory, cross-flow, friction) and everything else that is only
     in the way, over q = 1/2."""
     out = np.zeros((len(v), 6))
-    for i, b in enumerate(spec.bodies):
+    for tri in airflow.solids(spec):
+        p = tri.reshape(-1, 3)
+        f = -0.5 * v * np.abs(v) * silhouettes(tri, 60)[0]
+        out += np.concatenate([f, np.cross((p.min(0) + p.max(0)) / 2 - ref, f)], axis=1)
+    for i in airflow.bodies(spec):
+        b = spec.bodies[i]
         if b.role not in ("fuselage", "wheel", "skid", "other"):
             continue
         tri = mesh.triangles(i)
@@ -367,7 +421,7 @@ def cruise_speed(mass: float, area: float) -> float:
 
 
 def fingerprint(spec: Spec, mesh: Mesh, solids: bool = False) -> str:
-    """Changes when the shape or a control surface changes, not with weights or electronics.
+    """Changes when the shape or a control surface changes, not with weights or components inside.
     ``solids``: also with the way drawn surfaces are cut out, which only the wind tunnel sees. The
     part before the dot stays the same then."""
     import hashlib
@@ -375,6 +429,8 @@ def fingerprint(spec: Spec, mesh: Mesh, solids: bool = False) -> str:
     h = hashlib.sha1(mesh.verts.astype(np.float32).tobytes())
     h.update(json.dumps([b.role for b in spec.bodies]).encode())
     h.update(json.dumps([(s.id, s.body, s.wing, s.hinge) for s in spec.surfaces]).encode())
+    if more := airflow.choices(spec):
+        h.update(json.dumps(more).encode())
     drawn = [(s.id, s.gap) for s in spec.surfaces if s.body is None]
     more = hashlib.sha1(json.dumps(drawn).encode()).hexdigest()[:6]
     return h.hexdigest()[:16] + (f".{more}" if solids and drawn else "")
@@ -419,6 +475,8 @@ def estimate(spec: Spec, mesh: Mesh, speed: float, progress=lambda share, text: 
     keep = np.clip(slope / max(np.median(slope[(ALPHA > -5) & (ALPHA < 7)]), 0.1), 0.3, 1.0)
     rates *= keep[:, None, None]
 
+    laminar = 2 * solver.laminar(v0, d0) / S
+
     tables = np.zeros((len(lat.flap_ids), len(a), len(DELTA), 6))
     base = fm.reshape(len(a), -1, 6)[:, 0 if even else j0]
     base = base - bodies_load(spec, mesh, v0, ref, speed)
@@ -439,7 +497,7 @@ def estimate(spec: Spec, mesh: Mesh, speed: float, progress=lambda share, text: 
     f = lat.forces(g, v0[k4 : k4 + 1]).sum(1)[0]
     cl = 2 * (f[0] * np.sin(a[k4]) - f[2] * np.cos(a[k4])) / S
     e = float(np.clip(cl**2 / (np.pi * b * b / S * max(gd, 1e-9)), 0.5, 1.3))
-    tri = np.concatenate([mesh.triangles(i) for i in range(len(mesh))])
+    tri = airflow.triangles(spec, mesh)
     area, center = silhouettes(tri)
     if even:
         center[:, 1] = 0.0
@@ -460,6 +518,7 @@ def estimate(spec: Spec, mesh: Mesh, speed: float, progress=lambda share, text: 
         "beta_deg": betas.tolist(),
         "static": np.round(static, 6).tolist(),
         "rates": np.round(rates, 6).tolist(),
+        "laminar": np.round(laminar, 6).tolist(),  # already in ``static``; for the wind tunnel
         "delta_deg": DELTA.tolist(),
         "surfaces": dict(zip(lat.flap_ids, np.round(tables, 6).tolist(), strict=True)),
         "plates": {"area": (area / S).tolist(), "center": (center - ref).tolist()},

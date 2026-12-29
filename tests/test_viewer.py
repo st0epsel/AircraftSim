@@ -300,26 +300,40 @@ def test_loading_blocks_nothing_and_the_last_choice_wins(tmp_path):
     s.close()
 
 
-def test_a_log_ends_with_the_crash(tmp_path):
+def test_a_flight_ends_five_seconds_after_a_crash(tmp_path):
     clock = Clock()
     s = _session(tmp_path, clock)
     s.handle({"type": "controls", "sticks": [0, 0, 0, 1.0]})
     for _ in range(10):
         s.tick()
     log = s.recorder.path
-    s.detector.crash = {"t": 0.22, "msg": "CRASH: nose hit a tree"}
+    hit = {"kind": "crash", "t": 0.22, "msg": "CRASH: nose hit a tree"}
+    s.obstacle_detector.update = lambda *_: [hit]
     f = _frames(s.tick())[0]
-    assert s.recorder is None and _frames(s.tick())[0]["t"] > f["t"]  # the simulation carries on
+    assert f["end"] == {"left": 5.0, "over": False} and s.recorder is not None
+    dt, last = 1 / s.frame_hz, f
+    for _ in range(round(5 * s.frame_hz) + 3):
+        clock.now += dt
+        s.handle({"type": "controls", "sticks": [0, 0, 0, 1.0]})
+        last = _frames(s.tick())[0]
+    assert last["end"] == {"left": 0.0, "over": True} and s.recorder is None
+    assert last["t"] == pytest.approx(f["t"] + 5, abs=1e-3) and not last["hold"]
+    clock.now += 10  # nobody sends controls: it just stands still
+    still = _frames(s.tick())[0]
+    assert still["t"] == last["t"] and not still["hold"] and not still["failsafe"]
     s.handle({"type": "record", "value": False})
     s.handle({"type": "record", "value": True})
     assert s.recorder is None  # nothing new before the next reset
     ep = load_log(log)["episodes"][0]
-    assert ep["t"][-1] == pytest.approx(f["t"], abs=1e-3) == ep["crash"]["t"]
+    assert ep["crash"]["t"] == pytest.approx(f["t"], abs=1e-3)
+    assert ep["t"][-1] == pytest.approx(last["t"], abs=1e-3)
     assert ep["crash"]["msg"] == "CRASH: nose hit a tree" and ep["crash"]["pos"] == f["pos"]
     (entry,) = RunStore(tmp_path).recordings()
     assert (entry["result"], entry["crash"]) == ("crashed", "nose hit a tree")
     s.handle({"type": "reset"})
-    assert s.recorder is not None
+    assert s.recorder is not None and s.last_frame["end"] is None
+    s.handle({"type": "controls", "sticks": [0, 0, 0, 1.0]})
+    assert _frames(s.tick())[0]["t"] > 0
     s.close()
 
 

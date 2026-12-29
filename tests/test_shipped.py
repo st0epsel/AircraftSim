@@ -30,6 +30,21 @@ def test_they_are_there_and_small():
         assert "spawns" in dir(listed[n]) and listed[n].description
 
 
+@pytest.mark.parametrize("name", NAMES)
+def test_hinges_and_parts_are_inside_the_model(name):
+    """They once stood 2 to 4 cm above or below the wing, and turned the surfaces about there."""
+    s, mesh = spec.load(name), spec.load_mesh(name)
+    for q in s.surfaces:
+        p = mesh.triangles(q.body).reshape(-1, 3)
+        low, high = p.min(0) - 0.004, p.max(0) + 0.004
+        assert np.all((np.array(q.hinge) > low) & (np.array(q.hinge) < high)), q.name
+    points = np.concatenate([mesh.triangles(i) for i in range(len(s.bodies))]).reshape(-1, 3)
+    for q in s.parts:
+        if q.kind in ("battery", "servo", "receiver", "esc"):
+            near = points[np.linalg.norm((points - q.pos)[:, :2], axis=1) < 0.08, 2]
+            assert near.min() - 0.005 < q.pos[2] < near.max() + 0.005, q.name
+
+
 def test_read_only_but_can_be_copied(tmp_path):
     old = spec.root()
     spec.set_root(tmp_path)

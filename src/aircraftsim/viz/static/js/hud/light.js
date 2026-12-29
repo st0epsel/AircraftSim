@@ -166,7 +166,7 @@ export class LightHud extends FpvHud {
   }
 
   // Map around the aircraft, heading up: course line, gates (next one large), start point.
-  _radar({ f, world, next, gate }) {
+  _radar({ f, world, next, passed, gate }) {
     const { g, k, w, h } = this, r = 96 * k, x0 = -w / 2 + r + 18 * k, y0 = h / 2 - r - 18 * k;
     const gates = (world && world.gates) || [], range = gates.length ? 25 * gates[0].width : 200;
     const psi = f.euler[2], c = Math.cos(psi), s = Math.sin(psi), px = r / range;
@@ -194,7 +194,7 @@ export class LightHud extends FpvHud {
     }
     gates.forEach((gd, i) => {
       const [x, y] = at(gd.center), a = gd.heading - psi, half = (i === next ? 8 : 5) * k;
-      g.strokeStyle = i === next ? RED : next === null || i < next ? "#5dff9b" : "#ffb0a8";
+      g.strokeStyle = i === next ? RED : passed.includes(i) ? "#5dff9b" : "#ffb0a8";
       g.lineWidth = (i === next ? 4 : 2.5) * k;
       this.line([x - half * Math.cos(a), y - half * Math.sin(a)], [x + half * Math.cos(a), y + half * Math.sin(a)]);
     });

@@ -1,6 +1,6 @@
 // The Controls window: page "Keyboard" (which key does what) and page "Controller" (which channel
 // of the RC transmitter does what, calibration, response).
-import { ACTIONS, FEEL } from "./keys.js";
+import { ACTIONS, FEEL, KeyMap } from "./keys.js";
 import { FUNCTIONS } from "./gamepad.js";
 
 const $ = (id) => document.getElementById(id);
@@ -80,7 +80,7 @@ export class ControlsWindow {
     this.caps = {};
     for (const [id, [group, name]] of Object.entries(ACTIONS)) {
       const cap = el("button", "keycap");
-      cap.title = `${name}: click, then press the new key`;
+      cap.title = `${name}: click, then press the new key or keys`;
       cap.addEventListener("click", () => this._capture(id));
       const box = el("div", `keyrow ${id}`);
       box.append(cap, el("span", "", name));
@@ -103,6 +103,12 @@ export class ControlsWindow {
     // A click anywhere else gives up waiting for a key.
     this.dialog.addEventListener("pointerdown", (e) => { if (this.waiting && e.target !== this.caps[this.waiting]) this._endCapture(); });
     keys.on(() => this._names());
+    // Which key press arrives here at all? An add-on may take one away.
+    this.input.onKey = (combo) => {
+      if (this.waiting || !this.dialog.open || this.page !== "keyboard" || performance.now() - (this.kept || 0) < 400) return;
+      const id = this.keys.find(combo);
+      this._note(`Arrived: ${this.keys.label(combo)}${id ? ` = “${ACTIONS[id][1]}”` : ", which has no function"}.`);
+    };
   }
   _names() {
     for (const [id, cap] of Object.entries(this.caps)) {
@@ -118,13 +124,15 @@ export class ControlsWindow {
     this.waiting = id;
     this.caps[id].textContent = "…";
     this.caps[id].classList.add("waiting");
-    this._note(`Press the new key for “${ACTIONS[id][1]}”. Click anywhere else to cancel.`);
+    this._note(`Press the new key for “${ACTIONS[id][1]}”, alone or together with Ctrl, Shift, Alt or Meta. Click anywhere else to cancel.`);
     this.silence = setTimeout(() => this._note(`No key arrived. A browser add-on may be using it: try the page in a private window, where add-ons are off.`, true), 5000);
     this.input.capture = (code) => {
       this._endCapture();
       const before = this.keys.assign(id, code);
       this._note(before ? `${this.keys.name(id)} was “${ACTIONS[before][1]}”, which has no key now.`
         : `“${ACTIONS[id][1]}” is now ${this.keys.name(id)}.`, !!before);
+      if (KeyMap.reserved(code)) this._note(`Most browsers keep ${this.keys.name(id)} for themselves: it closes or opens a tab and never reaches the game. Better take another one.`, true);
+      this.kept = performance.now(); // the message stays when the keys are let go
     };
   }
   _endCapture() {
@@ -279,7 +287,7 @@ export class ControlsWindow {
       const k = input.kb;
       drawStick($("key-left"), k.yaw, 2 * thr - 1, false);
       drawStick($("key-right"), k.roll, -k.pitch, !!pad);
-      for (const [id, cap] of Object.entries(this.caps)) cap.classList.toggle("down", input.held.has(this.keys.map[id]));
+      for (const [id, cap] of Object.entries(this.caps)) cap.classList.toggle("down", input.pressed(id));
       $("keys-pad").classList.toggle("hidden", !pad);
       return;
     }

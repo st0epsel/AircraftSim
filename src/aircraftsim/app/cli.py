@@ -64,7 +64,9 @@ def _tunnel(args) -> int:
         print("One test. The editor shows it under “Aerodynamics”.", flush=True)
         return sweep.work(args, say)
     left = p["runs"] - p["done"]
-    time_left = f", roughly {sweep.clock(p['minutes'])} on four cores" if left else ""
+    many = args.parallel or sweep.lanes(args.name, args.mesh, args.cores)
+    minutes = p["minutes"] / (0.8 * many if many > 1 else 1)  # each is a little slower then
+    time_left = f", roughly {sweep.clock(minutes)}, {many} at once" if left else ""
     print(f"{p['runs']} points, {p['done']} already done{time_left}. Ctrl+C stops, and the next")
     print("start continues there. Results: hangar/<name>/aero_tunnel.json", flush=True)
     if args.plan:

@@ -2,7 +2,7 @@
 
 Aircraft built in the [editor](aircraft-editor.md) fly on a modelled battery, ESCs, motors and propellers. This page says what is modelled, what the pilot notices, and how to switch it off for training.
 
-Code: [power.py](../../src/aircraftsim/fdm/power.py) (`Battery`, `ElectricDrive`, `RotorSupply`), used by [assembled.py](../../src/aircraftsim/fdm/models/assembled.py) and [multirotor.py](../../src/aircraftsim/fdm/models/multirotor.py). The propeller curves themselves are on the [rotor page](rotors-and-propellers.md).
+Code: [power.py](../../src/aircraftsim/fdm/power.py) (`Battery`, `ElectricDrive`, `LinearDrive`, `RotorSupply`), used by [assembled.py](../../src/aircraftsim/fdm/models/assembled.py) and [multirotor.py](../../src/aircraftsim/fdm/models/multirotor.py). The propeller curves themselves are on the [rotor page](rotors-and-propellers.md).
 
 ## 1. Three ways to supply an aircraft
 
@@ -50,6 +50,17 @@ Every propeller has a position and an axis. Its axial airspeed includes the rota
 
 **Slipstream.** A surface behind a propeller feels the extra dynamic pressure of the jet, `Δq = T / A` (momentum theory, fully developed jet), over the part of its span that lies in it. This gives a tractor aircraft rudder and elevator at standstill. A pusher's elevons in front of the propeller get none. The faster flow over the fixed part of the wing is not modelled.
 
+## Simple thrust
+
+An early design has no motor yet. `LinearDrive` replaces the whole drive by a straight line:
+
+```
+T_target = T_0 + u (T_1 − T_0)          u = throttle, 0 to 1
+dT/dt    = (T_target − T) / τ
+```
+
+T_0 and T_1 are the thrust at 0 % and 100 %. The airspeed plays no part, and there is no reaction torque, no gyroscopic moment and no current. So this drive is too good at high speed: a real propeller loses thrust there. Position, thrust line and slipstream (with a jet diameter) work as for a propeller. Disarmed counts as 0 %, so the unit still gives T_0.
+
 ## 5. Quads
 
 The quad's flight controller commands rotor speeds ([rotor page](rotors-and-propellers.md#5-quad-flight-controller-and-mixer)). With a battery:
@@ -70,6 +81,7 @@ Charge in %, voltage and current, in all three displays, and only for aircraft w
 |---|---|---|
 | Battery with charge, sag, cut-off, endless mode, or none | done (`Battery`) | — |
 | N motors with ESC limit, freewheeling, own position and axis | done (`ElectricDrive`) | — |
+| Simple thrust: linear in the throttle | done (`LinearDrive`), aeroplanes only | — |
 | Slipstream over movable surfaces | done, `Δq = T/A` | over the fixed wing: only if flight data show the need |
 | Quad: battery limits rotor speed, computed motor lag | done (`RotorSupply`) | inflow effects, see the [rotor page](rotors-and-propellers.md) |
 | Batteries for the built-in aircraft | constant voltage | later |

@@ -14,7 +14,9 @@ A course is an ordered list of gates with three roles:
 | `gate` | red and white | intermediate gate; must be flown through in order |
 | `finish` | black and white | stops the clock and ends the run |
 
-A violet line connects the gates from start to finish. It is a smooth curve that crosses every gate at a right angle, drawn a little below the gate centres so that it does not block the view through them. It shows where to go next. It is not the fastest line.
+**Laps.** A course can be a closed loop that is flown several times. It has no finish gate: the start gate ends every lap, and the last one ends the run. The coast is such a course, with two laps. The gates turn red again at the start of a lap, and the start gate turns red when it is the next one. The display shows the lap (*lap 1/2*), and every split belongs to a lap. The computed line and a ghost fly all laps.
+
+A violet line connects the gates from start to finish, or once around the loop. It is a smooth curve that crosses every gate at a right angle, drawn a little below the gate centres so that it does not block the view through them. It shows where to go next. It is not the fastest line.
 
 The filling of a gate is **red** until the gate counts and **green** afterwards. The next gate pulses.
 
@@ -43,22 +45,23 @@ A run is **successful** when all gates were flown through in order, in the right
 | Next gate flown through | split time, filling turns green |
 | Later gate flown through too early | message; it must be flown again when it is its turn |
 | Gate flown through backwards | message; does not count |
-| Gate frame or obstacle hit, or any other [crash](ground-contact-and-crashes.md#2-the-crash-flag) | the run can no longer succeed, but you can fly on to the finish |
+| Gate frame or obstacle hit, or any other [crash](ground-contact-and-crashes.md#2-the-crash-flag) | the run can no longer succeed. The flight [ends 5 s later](ground-contact-and-crashes.md#the-end-of-a-flight); reaching the finish within them ends the run as failed |
 | Finish flown through with a gate missing | the run ends as failed |
+| Start gate flown through with a gate of the lap missing | the next lap begins, but the run can no longer succeed |
 
 Times are exact to well below a frame: the crossing time is interpolated between the two frames on either side of the gate.
 
-At the finish a window lists the split times and the total. Differences to your personal best are shown next to each split (negative is faster). A failed run lists the reasons instead of a rank.
+The flight goes on for 5 s after the finish and then [stops](ground-contact-and-crashes.md#the-end-of-a-flight). Crashes after a successful finish don't count. A window then lists the split times and the total. Differences to your personal best are shown next to each split (negative is faster). A failed run lists the reasons instead of a rank.
 
 ## 4. Stored runs
 
 Every successful standing run is stored as `logs/runs/<world>-<aircraft>-<date>.json` with 30 positions and attitudes per second, the splits and the aircraft's appearance. Nothing is deleted automatically.
 
-The **personal best** is the fastest stored run with the same world, the same aircraft and the same **course fingerprint**. The fingerprint is a hash of all gate positions, sizes and roles. When a course is changed its old runs stay on disk but are no longer compared.
+The **personal best** is the fastest stored run with the same world, the same aircraft and the same **course fingerprint**. The fingerprint is a hash of all gate positions, sizes and roles, and of the number of laps if there are any. When a course is changed its old runs stay on disk but are no longer compared.
 
 Runs are stored even with flight recording switched off.
 
-**Flight logs on a course** (`logs/*.jsonl`, for the Analyze page) begin when the aircraft passes the start gate, or at once if it stands in it, and their time starts there. They end with a [crash](ground-contact-and-crashes.md#2-the-crash-flag) or the next reset. After the finish they go on. Without a course the whole flight is recorded, up to a crash.
+**Flight logs on a course** (`logs/*.jsonl`, for the Analyze page) begin when the aircraft passes the start gate, or at once if it stands in it, and their time starts there. They end 5 s after a [crash or the finish](ground-contact-and-crashes.md#the-end-of-a-flight), or with the next reset. The stored run ends at the finish line. Without a course the whole flight is recorded, up to 5 s after a crash.
 
 ## 5. Ghosts
 
@@ -94,4 +97,4 @@ Any of the same trajectories can also be drawn as a coloured line through the wo
 | Stored runs, personal best per world, aircraft and course | done (`viz/runs.py`, tested) | managing runs (rename, delete) in the viewer: **open** |
 | Ghost with distance fading, lines, result window | done (viewer) | several ghosts at once: possible |
 | Computed line | geometric, constant speed | time-optimal line from the differentiable model: **open** |
-| Laps | not built | a finish that is also the start |
+| Laps on a closed course | done (`World.laps`, tested) | — |

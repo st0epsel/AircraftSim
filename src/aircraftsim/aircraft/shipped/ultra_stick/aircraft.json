@@ -1,5 +1,5 @@
 {
- "format": 2,
+ "format": 3,
  "name": "ultra_stick",
  "title": "Ultra Stick 25e",
  "kind": "fixed_wing",
@@ -21,7 +21,9 @@
    "density": null,
    "wall": 0.0,
    "fill": 1.0,
-   "computed": false
+   "computed": false,
+   "weighs": true,
+   "airflow": true
   },
   {
    "name": "Tail",
@@ -32,7 +34,9 @@
    "density": null,
    "wall": 0.0,
    "fill": 1.0,
-   "computed": false
+   "computed": false,
+   "weighs": true,
+   "airflow": true
   },
   {
    "name": "Fin",
@@ -43,7 +47,9 @@
    "density": null,
    "wall": 0.0,
    "fill": 1.0,
-   "computed": false
+   "computed": false,
+   "weighs": true,
+   "airflow": true
   },
   {
    "name": "Fuselage",
@@ -54,7 +60,9 @@
    "density": null,
    "wall": 0.0,
    "fill": 1.0,
-   "computed": false
+   "computed": false,
+   "weighs": true,
+   "airflow": true
   },
   {
    "name": "Aileron left",
@@ -65,7 +73,9 @@
    "density": null,
    "wall": 0.0,
    "fill": 1.0,
-   "computed": false
+   "computed": false,
+   "weighs": true,
+   "airflow": true
   },
   {
    "name": "Aileron right",
@@ -76,7 +86,9 @@
    "density": null,
    "wall": 0.0,
    "fill": 1.0,
-   "computed": false
+   "computed": false,
+   "weighs": true,
+   "airflow": true
   },
   {
    "name": "Elevator",
@@ -87,7 +99,9 @@
    "density": null,
    "wall": 0.0,
    "fill": 1.0,
-   "computed": false
+   "computed": false,
+   "weighs": true,
+   "airflow": true
   },
   {
    "name": "Rudder",
@@ -98,7 +112,9 @@
    "density": null,
    "wall": 0.0,
    "fill": 1.0,
-   "computed": false
+   "computed": false,
+   "weighs": true,
+   "airflow": true
   },
   {
    "name": "Wheel left",
@@ -109,7 +125,9 @@
    "density": null,
    "wall": 0.0,
    "fill": 1.0,
-   "computed": false
+   "computed": false,
+   "weighs": true,
+   "airflow": true
   },
   {
    "name": "Wheel right",
@@ -120,7 +138,9 @@
    "density": null,
    "wall": 0.0,
    "fill": 1.0,
-   "computed": false
+   "computed": false,
+   "weighs": true,
+   "airflow": true
   },
   {
    "name": "Tail wheel",
@@ -131,7 +151,9 @@
    "density": null,
    "wall": 0.0,
    "fill": 1.0,
-   "computed": false
+   "computed": false,
+   "weighs": true,
+   "airflow": true
   }
  ],
  "parts": [
@@ -143,7 +165,7 @@
    "pos": [
     0.012,
     0.0,
-    0.0
+    -0.0325
    ],
    "size": [
     0.054,
@@ -164,6 +186,8 @@
    },
    "color": "",
    "source": "Data sheet values; the resistance is chosen so that full throttle gives the measured 240 W",
+   "weighs": true,
+   "airflow": false,
    "propeller": {
     "name": "APC 12x6E",
     "diameter": 0.3048,
@@ -179,7 +203,10 @@
      0.02917837044862604,
      -0.11867661068254765
     ],
-    "source": "University of Minnesota, UAV simulation, Ultrastick_config.m (2011): wind tunnel, January 2011"
+    "source": "University of Minnesota, UAV simulation, Ultrastick_config.m (2011): wind tunnel, January 2011",
+    "side": "front",
+    "offset": null,
+    "weighs": true
    },
    "tilt": 0.0,
    "toe": 0.0,
@@ -193,7 +220,7 @@
    "pos": [
     -0.1,
     0.0,
-    0.0
+    -0.0325
    ],
    "size": [
     0.06,
@@ -211,6 +238,8 @@
    },
    "color": "",
    "source": "Hobbywing Skywalker V2 manual; resistance: estimate",
+   "weighs": true,
+   "airflow": false,
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
@@ -222,9 +251,9 @@
    "name": "LiPo 3S 3000 mAh 30C",
    "mass": 0.245,
    "pos": [
-    -0.2688,
+    -0.27,
     0.0,
-    0.0
+    -0.0325
    ],
    "size": [
     0.135,
@@ -245,6 +274,8 @@
    },
    "color": "",
    "source": "typical value; resistance: estimate",
+   "weighs": true,
+   "airflow": false,
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
@@ -258,7 +289,7 @@
    "pos": [
     -0.33,
     0.0,
-    0.0
+    -0.0325
    ],
    "size": [
     0.04,
@@ -273,6 +304,8 @@
    "data": {},
    "color": "",
    "source": "typical value",
+   "weighs": true,
+   "airflow": false,
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
@@ -286,7 +319,7 @@
    "pos": [
     -0.36,
     -0.35,
-    -0.045
+    -0.0775
    ],
    "size": [
     0.023600000000000003,
@@ -304,6 +337,8 @@
    },
    "color": "",
    "source": "Hitec data sheet",
+   "weighs": true,
+   "airflow": false,
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
@@ -317,7 +352,7 @@
    "pos": [
     -0.36,
     0.35,
-    -0.045
+    -0.0775
    ],
    "size": [
     0.023600000000000003,
@@ -335,6 +370,8 @@
    },
    "color": "",
    "source": "Hitec data sheet",
+   "weighs": true,
+   "airflow": false,
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
@@ -348,7 +385,7 @@
    "pos": [
     -0.42,
     -0.02,
-    0.0
+    -0.0325
    ],
    "size": [
     0.023600000000000003,
@@ -366,6 +403,8 @@
    },
    "color": "",
    "source": "Hitec data sheet",
+   "weighs": true,
+   "airflow": false,
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
@@ -379,7 +418,7 @@
    "pos": [
     -0.42,
     0.02,
-    0.0
+    -0.0325
    ],
    "size": [
     0.023600000000000003,
@@ -397,6 +436,8 @@
    },
    "color": "",
    "source": "Hitec data sheet",
+   "weighs": true,
+   "airflow": false,
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
@@ -410,7 +451,7 @@
    "pos": [
     -0.2,
     0.0,
-    -0.085
+    -0.1175
    ],
    "size": [
     0.022,
@@ -427,6 +468,8 @@
    },
    "color": "",
    "source": "typical value",
+   "weighs": true,
+   "airflow": false,
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
@@ -455,6 +498,8 @@
    "data": {},
    "color": "#ff3030",
    "source": "typical value",
+   "weighs": true,
+   "airflow": false,
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
@@ -483,6 +528,8 @@
    "data": {},
    "color": "#30ff60",
    "source": "typical value",
+   "weighs": true,
+   "airflow": false,
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
@@ -494,9 +541,9 @@
    "name": "Wiring, glue, fittings",
    "mass": 0.5794,
    "pos": [
-    -0.2688,
+    -0.27,
     0.0,
-    0.0
+    -0.0325
    ],
    "size": [
     0.05,
@@ -511,6 +558,8 @@
    "data": {},
    "color": "",
    "source": "what is missing to the total weight",
+   "weighs": true,
+   "airflow": false,
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
@@ -527,12 +576,12 @@
     [
      -0.42024,
      -0.6,
-     -0.045
+     -0.0775
     ],
     [
      -0.42024,
      -0.1,
-     -0.045
+     -0.0775
     ]
    ],
    "gap": 1.0,
@@ -540,6 +589,7 @@
    "down": 25.0,
    "speed": 150.0,
    "lag": 0.02,
+   "neutral": 0.0,
    "roll": 1.0,
    "pitch": 0.0,
    "yaw": 0.0,
@@ -555,12 +605,12 @@
     [
      -0.42024,
      0.1,
-     -0.045
+     -0.0775
     ],
     [
      -0.42024,
      0.6,
-     -0.045
+     -0.0775
     ]
    ],
    "gap": 1.0,
@@ -568,6 +618,7 @@
    "down": 25.0,
    "speed": 150.0,
    "lag": 0.02,
+   "neutral": 0.0,
    "roll": 1.0,
    "pitch": 0.0,
    "yaw": 0.0,
@@ -583,12 +634,12 @@
     [
      -1.00047,
      -0.235,
-     -0.0
+     -0.0325
     ],
     [
      -1.00047,
      0.235,
-     -0.0
+     -0.0325
     ]
    ],
    "gap": 1.0,
@@ -596,6 +647,7 @@
    "down": 25.0,
    "speed": 150.0,
    "lag": 0.02,
+   "neutral": 0.0,
    "roll": 0.0,
    "pitch": 1.0,
    "yaw": 0.0,
@@ -611,12 +663,12 @@
     [
      -0.97835,
      0.0,
-     -0.005
+     -0.0375
     ],
     [
      -0.98965,
      0.0,
-     -0.165
+     -0.1975
     ]
    ],
    "gap": 1.0,
@@ -624,6 +676,7 @@
    "down": 25.0,
    "speed": 150.0,
    "lag": 0.02,
+   "neutral": 0.0,
    "roll": 0.0,
    "pitch": 0.0,
    "yaw": 1.0,
@@ -644,11 +697,15 @@
   "kp_pitch": 1.0,
   "ki_pitch": 0.5,
   "kd_pitch": 0.08,
-  "k_yaw_damp": 0.1
+  "k_yaw_damp": 0.1,
+  "trim": "auto",
+  "trim_speed": null
  },
  "controller": "quad_x250",
  "cruise_speed": 17.0,
  "aero": "estimate",
+ "laminar": true,
+ "fly_as": "expected",
  "grid": null,
  "experiments": null
 }

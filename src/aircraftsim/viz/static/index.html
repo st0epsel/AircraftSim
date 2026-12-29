@@ -127,7 +127,7 @@
       <span id="st-hold" class="pill hidden bad" title="The sim is frozen because no controls arrived for over 1 s">HOLD · no controls</span>
       <span id="st-ground" class="pill hidden" title="At least one contact point touches the ground">on ground</span>
       <span id="st-gates" class="pill hidden" title="Race clock and gates flown through in order">gates 0</span>
-      <span id="st-crash" class="pill hidden bad" title="Crash detected (display only: the simulation continues). Reset clears it.">CRASH</span>
+      <span id="st-crash" class="pill hidden bad" title="Crash detected: the flight ends 5 s later">CRASH</span>
     </div>
     <div id="countdown" class="hidden"><b></b><span>Set your throttle. The flight starts at zero.</span></div>
     <div id="start-window" class="hidden">
@@ -145,15 +145,14 @@
     </div>
     <aside id="tune-dock"></aside>
     <div id="live-msg" class="toast hidden"></div>
-    <div id="crash-banner" class="hidden"><b>CRASH</b><span id="crash-msg"></span><small id="crash-note"></small></div>
+    <div id="end-banner" class="hidden"><b id="end-title"></b><span id="end-msg"></span><small id="end-note"></small></div>
     <div id="result" class="hidden">
-      <button id="result-close" title="Close and fly on">✕</button>
       <b id="result-title"></b>
       <div id="result-time"></div>
       <ul id="result-problems"></ul>
       <table id="result-splits"></table>
       <small id="result-note"></small>
-      <div class="menu-row"><button id="result-again" class="menu-button go">Try again (<span data-key="reset">R</span>)</button><button id="result-menu" class="menu-button">Menu</button></div>
+      <div class="menu-row"><button id="result-again" class="menu-button go">Reset (<span data-key="reset">R</span>)</button><button id="result-menu" class="menu-button">Menu</button></div>
     </div>
   </section>
 
@@ -261,7 +260,7 @@
   </div>
 
   <div id="page-keyboard">
-    <p class="hint">Click a key, then press the new one. Hold the flying keys to try them: the sticks below move.</p>
+    <p class="hint">Click a key, then press the new one, alone or together with Ctrl, Shift, Alt or Meta. Hold the flying keys to try them: the sticks below move.</p>
     <p class="hint warn hidden" id="keys-pad">A controller is connected, so its sticks fly the aircraft. The throttle keys still work: they take over until you move the throttle stick.</p>
     <div class="win-grid">
       <div class="card"><h3>Left stick</h3><div class="stick" id="keys-left"><canvas id="key-left"></canvas></div></div>

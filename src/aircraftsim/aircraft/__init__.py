@@ -24,6 +24,7 @@ class AircraftEntry:
     crash: CrashLimits | None = None
     launch_speed: float = 0.0  # m/s, "launch" spawn (hand launch: trimmed at this speed...)
     launch_height: float = 1.8  # m AGL (...and this height)
+    trim_speed: float = 0.0  # m/s, at which centred sticks fly level and a flight begins; 0: cruise
     description: str = ""
     extra: dict = field(default_factory=dict)
 

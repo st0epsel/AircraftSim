@@ -1,4 +1,4 @@
-// The 3D workshop: bodies, electronics, hinge lines, centre of gravity. Everything inside `model`
+// The 3D workshop: bodies, components, hinge lines, centre of gravity. Everything inside `model`
 // is in editor axes (x forward, y right, z down, metres, origin at the foremost point).
 import * as THREE from "three";
 import { OrbitControls } from "three/OrbitControls";
@@ -9,7 +9,7 @@ import { propeller } from "../models.js";
 import { FlowModel } from "./flow.js";
 import { GridModel } from "./grid.js";
 
-const KIND_COLOR = { battery: "#e8b13a", esc: "#3fa66b", motor: "#59626f", servo: "#4a7fd6", receiver: "#9b6fd0", ballast: "#a3a9b3", light: "#ffffff", camera: "#20242c", chase: "#7a5cff" };
+const KIND_COLOR = { battery: "#e8b13a", esc: "#3fa66b", motor: "#59626f", thruster: "#e0703a", servo: "#4a7fd6", receiver: "#9b6fd0", ballast: "#a3a9b3", light: "#ffffff", camera: "#20242c", chase: "#7a5cff" };
 const CAMERAS = ["camera", "chase"];
 const ROLE_COLOR = { surface: "#e8622c", wheel: "#4a4f58", skid: "#4a4f58", pin: "#d0a53f" };
 const SELECTED = new THREE.Color("#4ea1ff");
@@ -19,6 +19,10 @@ export const thrustAxis = (p) => {
   const t = (p.tilt * Math.PI) / 180, y = (p.toe * Math.PI) / 180;
   return [Math.cos(t) * Math.cos(y), Math.cos(t) * Math.sin(y), -Math.sin(t)];
 };
+const PROP_GAP = 0.006; // as in hangar/spec.py
+// Distance of the propeller from the middle of its motor, along the thrust: negative if behind.
+export const propAt = (p) => (p.propeller.side === "behind" ? -1 : 1) * (p.propeller.offset ?? p.size[0] / 2 + PROP_GAP);
+const DRIVES = ["motor", "thruster"];
 // Unit vector along a hinge: to the right for wings, up for fins (hangar/surfaces.py hinge_axis).
 export function hingeAxis(a, b) {
   const d = b.map((v, i) => v - a[i]), n = Math.hypot(...d) || 1, u = d.map((v) => v / n);
@@ -177,13 +181,13 @@ export class EditorView {
       const g = new THREE.Group(), color = p.color || KIND_COLOR[p.kind] || "#999";
       const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.5, ...(p.kind === "light" ? { emissive: color, emissiveIntensity: 0.8 } : {}) });
       let body;
-      if (p.kind === "motor") {
+      if (DRIVES.includes(p.kind)) {
         const axis = doc.kind === "multirotor" ? [0, 0, -1] : thrustAxis(p);
         if (doc.kind !== "multirotor") g.userData.axis = axis;
         body = new THREE.Mesh(new THREE.CylinderGeometry(p.size[1] / 2, p.size[1] / 2, p.size[0], 24), mat);
         body.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(...axis));
-        if (p.propeller) { const prop = propeller(p.propeller.diameter, axis, "#9fc6ff"); prop.userData.show(0, 1, 0); this.props.set(p.id, prop); g.add(prop); }
-        const arrow = new THREE.ArrowHelper(new THREE.Vector3(...axis), new THREE.Vector3(), Math.max(0.06, (p.propeller ? p.propeller.diameter : 0.1) * 0.6), "#7ee787", 0.02, 0.012);
+        if (p.propeller) { const prop = propeller(p.propeller.diameter, axis, "#9fc6ff"); prop.userData.show(0, 1, 0); prop.userData.sel = { type: "prop", id: p.id }; prop.position.set(...axis).multiplyScalar(propAt(p)); this.props.set(p.id, prop); g.add(prop); }
+        const arrow = new THREE.ArrowHelper(new THREE.Vector3(...axis), new THREE.Vector3(...axis).multiplyScalar(p.propeller ? propAt(p) : 0), Math.max(0.06, (p.propeller ? p.propeller.diameter : 0.1) * 0.6), "#7ee787", 0.02, 0.012);
         arrow.traverse((o) => { o.raycast = () => {}; });
         g.add(arrow);
       } else body = new THREE.Mesh(new THREE.BoxGeometry(...p.size), mat);
@@ -191,8 +195,8 @@ export class EditorView {
       g.add(body);
       if (CAMERAS.includes(p.kind)) g.add(sight(p));
       g.position.set(...p.pos);
-      if (p.kind !== "motor") g.quaternion.copy(partQuat(this._rot(p)));
-      g.userData.turns = p.kind !== "motor" || doc.kind !== "multirotor"; // a quad's motors point up
+      if (!DRIVES.includes(p.kind)) g.quaternion.copy(partQuat(this._rot(p)));
+      g.userData.turns = !DRIVES.includes(p.kind) || doc.kind !== "multirotor"; // a quad's motors point up
       g.userData.kind = p.kind;
       g.userData.sel = { type: "part", id: p.id };
       this.parts.add(g);
@@ -230,9 +234,11 @@ export class EditorView {
     const box = new THREE.Box3();
     for (const { geometry } of this.meshes) box.union(geometry.boundingBox);
     for (const p of this.doc.parts) {
-      if (p.kind === "chase") continue; // metres away
+      if (CAMERAS.includes(p.kind)) continue; // they look at it, or fly metres behind
       const r = p.kind === "motor" && p.propeller ? p.propeller.diameter / 2 : 0;
-      const c = new THREE.Vector3(...p.pos), half = new THREE.Vector3(...p.size).multiplyScalar(0.5).addScalar(r * 0.7);
+      const c = new THREE.Vector3(...p.pos);
+      if (r) c.addScaledVector(new THREE.Vector3(...(this.doc.kind === "multirotor" ? [0, 0, -1] : thrustAxis(p))), propAt(p));
+      const half = new THREE.Vector3(...p.size).multiplyScalar(0.5).addScalar(r * 0.7);
       box.union(new THREE.Box3(c.clone().sub(half), c.clone().add(half)));
     }
     if (box.isEmpty()) box.set(new THREE.Vector3(-0.3, -0.2, -0.05), new THREE.Vector3(0, 0.2, 0.05));
@@ -399,6 +405,7 @@ export class EditorView {
       if (on) target = g;
       for (const o of g.children) if (o.userData.base) { const glow = o.userData.glow; o.material.emissive.copy(on ? SELECTED : glow || SELECTED).multiplyScalar(on ? 0.45 : glow ? 1 : 0); }
     }
+    for (const [id, prop] of this.props) prop.children[0].material.color.set(sel && sel.type === "prop" && sel.id === id ? "#ffd166" : "#9fc6ff");
     // The following camera can be far away: step back until it is in the picture.
     if (change && target && target.userData.kind === "chase") this.look("3d", target.position);
     if (this.handles.dragging) return;

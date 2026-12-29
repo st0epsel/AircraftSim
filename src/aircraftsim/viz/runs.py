@@ -185,7 +185,8 @@ def _entry(vehicle: str):
 
 @lru_cache(maxsize=64)
 def _guide(world: str, e: AircraftEntry) -> dict:
-    return guide_run(WORLDS[world].gates, e.kind, e.cruise_speed)
+    w = WORLDS[world]
+    return guide_run(w.gates, e.kind, e.cruise_speed, laps=w.laps)
 
 
 @lru_cache(maxsize=2048)

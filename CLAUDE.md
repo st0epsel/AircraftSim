@@ -1,6 +1,6 @@
 # AircraftSim: notes for Claude
 
-Differentiable JAX flight simulator (fixed-wing + multirotor) with a browser viewer and RC-transmitter input. It also has an aircraft editor (STL import, weights, electronics, aerodynamic estimate, OpenFOAM wind tunnel), worlds and races. Read these before changing code:
+Differentiable JAX flight simulator (fixed-wing + multirotor) with a browser viewer and RC-transmitter input. It also has an aircraft editor (STL import, weights, components, aerodynamic estimate, OpenFOAM wind tunnel), worlds and races. Read these before changing code:
 
 - [README.md](README.md): install, fly, test commands.
 - [docs/software-outline.md](docs/software-outline.md): layers, repo layout, data flow, conventions, wire protocol, how to add a vehicle (§5), what each test file covers (§9).

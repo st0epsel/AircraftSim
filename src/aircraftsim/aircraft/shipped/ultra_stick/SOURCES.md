@@ -17,23 +17,23 @@ Moments of inertia [kg m²], from our parts and as measured:
 |---|---|---|
 | Jx | 0.071 | 0.072 |
 | Jy | 0.090 | 0.086 |
-| Jz | 0.148 | 0.154 |
+| Jz | 0.149 | 0.154 |
 
 How good the quick estimate is, on an aircraft with published values (per radian, about the centre of gravity):
 
 | | published | flown here | quick estimate alone |
 |---|---|---|---|
 | CLa | 4.580 | 4.579 | 4.783 |
-| Cma | -0.641 | -0.656 | -1.044 |
-| CYb | -0.489 | -0.487 | -0.269 |
+| Cma | -0.641 | -0.656 | -1.023 |
+| CYb | -0.489 | -0.487 | -0.267 |
 | Clb | -0.054 | -0.054 | 0.008 |
-| Cnb | 0.072 | 0.073 | 0.090 |
+| Cnb | 0.072 | 0.073 | 0.089 |
 | CLq | 6.164 | 6.242 | 8.820 |
 | Cmq | -13.566 | -14.082 | -12.098 |
 | Clp | -0.450 | -0.455 | -0.408 |
 | Cnp | 0.118 | 0.119 | -0.023 |
 | Clr | 0.109 | 0.110 | 0.035 |
-| Cnr | -0.183 | -0.186 | -0.125 |
+| Cnr | -0.183 | -0.186 | -0.124 |
 | Cmde | -0.849 | -0.871 | -1.287 |
 | Clda | 0.165 | 0.168 | 0.290 |
-| Cndr | -0.181 | -0.180 | -0.088 |
+| Cndr | -0.181 | -0.180 | -0.099 |

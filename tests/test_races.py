@@ -18,6 +18,7 @@ from aircraftsim.sim.race import (
     RaceDetector,
     course_id,
     course_line,
+    flown,
     guide_run,
     is_course,
     quat_from_euler,
@@ -33,9 +34,9 @@ ROW = make_course([(10.0 * i, 0, 10, 0) for i in range(4)], 4.0, 4.0)
 COURSES = [w for w in WORLDS.values() if w.course]
 
 
-def fly(points, standing=True, best=None, strike_at=None, gates=ROW, dt=0.1):
+def fly(points, standing=True, best=None, strike_at=None, gates=ROW, dt=0.1, laps=0):
     """Move through points, one per frame; returns the race and its events."""
-    det, race = GateDetector(gates), RaceDetector(gates, standing, best)
+    det, race = GateDetector(gates), RaceDetector(gates, standing, best, laps)
     det.reset(points[0])
     events = []
     for k, p in enumerate(points[1:], start=1):
@@ -101,6 +102,65 @@ def test_order_matters_and_an_early_gate_can_be_repeated():
     assert race.result["ok"] and len(race.splits) == 3
 
 
+# A square of 40 m: the start in the west side, then north, east and south side.
+SQUARE = make_course(
+    [(0, 0, 10, 0), (20, 20, 10, 90), (0, 40, 10, 180), (-20, 20, 10, 270)], 6, 6, closed=True
+)
+
+
+def square(*sides):
+    """Points before and after the gates of the given sides, on the way round."""
+    corners = {0: [(-9, 0), (9, 0)], 1: [(20, 9), (20, 31)], 2: [(9, 40), (-9, 40)],
+               3: [(-20, 31), (-20, 9)]}  # fmt: skip
+    return [(float(n), float(e), -10.0) for s in sides for n, e in corners[s]]
+
+
+START = [(0.0, 0.0, -10.0), (9.0, 0.0, -10.0)]
+
+
+def test_two_laps():
+    assert is_course(SQUARE, 2) and not is_course(SQUARE) and not is_course(ROW, 2)
+    assert course_id(SQUARE, 2) != course_id(SQUARE, 3)
+    order = [g.name for g in flown(SQUARE, 2)]
+    lap = ["gate 1", "gate 2", "gate 3", "start"]
+    assert order == ["start", *lap, *lap]
+
+    path = START + square(1, 2, 3, 0, 1, 2, 3, 0)
+    race, events = fly(path, gates=SQUARE, laps=2)
+    assert race.result["ok"] and race.result["problems"] == []
+    assert [s["lap"] for s in race.splits] == [1] * 4 + [2] * 4
+    assert [race.splits[i]["gate"] for i in (3, 7)] == ["end of lap 1", "finish"]
+    st = race.state(9.0)
+    assert (st["next"], st["passed"], st["lap"], st["gate"]) == (None, [0, 1, 2, 3], 2, None)
+
+    race, _ = fly(START + square(1, 2, 3), gates=SQUARE, laps=2)
+    st = race.state(9.0)  # the start gate is next, and red
+    assert (st["next"], st["passed"], st["lap"], st["gate"]) == (0, [1, 2, 3], 1, 3)
+    race, _ = fly(START + square(1, 2, 3, 0, 1), gates=SQUARE, laps=2)
+    st = race.state(9.0)  # the gates are red again
+    assert (st["next"], st["passed"], st["lap"], st["gate"]) == (2, [0, 1], 2, 1)
+    json.dumps(st)
+
+
+def test_a_gate_missed_in_the_first_lap_spoils_the_run():
+    path = START + square(1) + [(20.0, 60.0, -10.0), (-20.0, 60.0, -10.0)]
+    race, events = fly(path + square(3, 0), gates=SQUARE, laps=2)
+    assert race.result is None and not race.state(1.0)["valid"]
+    assert race.order[race.next] == 1 and events[-1]["ok"] is False
+    race, _ = fly(path + square(3, 0, 1, 2, 3, 0), gates=SQUARE, laps=2)
+    assert race.result["problems"] == [
+        "lap 1: gate 2 missed",
+        "lap 1: gate 3 flown through too early",
+    ]
+    assert race.splits[-1]["gate"] == "finish"
+
+
+def test_flying_start_with_laps_and_a_second_try():
+    race, _ = fly(square(0) + [(9.0, 9.0, -10.0), (-9.0, 9.0, -10.0)] + square(0, 1, 2),
+                  gates=SQUARE, standing=False, laps=2)  # fmt: skip
+    assert race.t0 is not None and race.next == 3 and race.state(1.0)["valid"]
+
+
 def test_wrong_way_does_not_count():
     turn = [(15, 9, -10), (15, 0, -10), (5, 0, -10), (5, 9, -10), (15, 9, -10)]  # gate 1 backwards
     race, events = fly(north(0, 5) + [(5, 9, -10), *turn] + north(15, 25, 35))
@@ -145,12 +205,15 @@ def test_quat_from_euler_matches_axis_turns():
 
 @pytest.mark.parametrize("world", COURSES, ids=lambda w: w.name)
 def test_course_line_crosses_every_gate_squarely(world):
-    line = course_line(world.gates, step=0.5)
+    line = course_line(world.loop, step=0.5)
     for g in world.gates:
         d = np.linalg.norm(line - g.center, axis=1)
         i = int(np.argmin(d))
         assert d[i] < 1e-6
-        a, b = line[max(i - 1, 0)], line[min(i + 1, len(line) - 1)]
+        if world.laps and i in (0, len(line) - 1):  # the line closes here
+            a, b = line[-2], line[1]
+        else:
+            a, b = line[max(i - 1, 0)], line[min(i + 1, len(line) - 1)]
         turn = math.atan2(b[1] - a[1], b[0] - a[0]) - g.heading
         assert abs(math.remainder(turn, 2 * math.pi)) < 0.1
 
@@ -160,12 +223,12 @@ def test_every_course_is_clear_for_its_aircraft(world):
     """The computed line of every suited aircraft is a successful run without a strike."""
     for name in world.suits:
         e = lookup(name.removeprefix("jsbsim_"))
-        run = guide_run(world.gates, e.kind, e.cruise_speed, rate_hz=60.0)
+        run = guide_run(world.gates, e.kind, e.cruise_speed, rate_hz=60.0, laps=world.laps)
         span = e.visual.get("span") or 3 * e.visual["arm"]
         assert world.gates[0].width > 1.2 * span, name
         half = 0.5 * span * np.array([[0, -1, 0], [0, 1, 0], [1, 0, 0], [-1, 0, 0]])
         obst, det = ObstacleDetector(world.shapes(), half), GateDetector(world.gates)
-        race = RaceDetector(world.gates, standing=True)
+        race = RaceDetector(world.gates, standing=True, laps=world.laps)
         obst.reset(run["pos"][0], run["quat"][0])
         det.reset(run["pos"][0])
         for t, p, q in zip(run["t"][1:], run["pos"][1:], run["quat"][1:], strict=True):
@@ -361,6 +424,38 @@ def test_session_strike_and_practice_are_not_stored(session):
     _, f = drive(s, 3.0)
     assert f["race"]["result"]["ok"] and f["race"]["result"]["practice"]
     assert s.runs.runs("row") == []
+
+
+def test_a_flight_ends_after_the_finish(session, tmp_path):
+    """After a successful run crashes are ignored, after a failed one they are not."""
+    s = session
+    hit = [{"kind": "crash", "t": 0.0, "msg": "CRASH: nose hit a tree"}]
+    s.handle({"type": "record", "value": True})
+    path = s.recorder.path
+    drive(s, 2.0)
+    s.obstacle_detector.update = lambda *_: hit
+    events, f = drive(s, 3.0)
+    assert not events and f["crash"] is None and f["race"]["result"]["ok"] and not f["end"]["over"]
+    _, f = drive(s, 4.0)
+    assert f["end"]["over"] and f["t"] == pytest.approx(6.5, abs=0.05) and s.recorder is None
+    ep = load_log(path)["episodes"][0]
+    assert "crash" not in ep and ep["t"][-1] == pytest.approx(f["t"], abs=0.01)
+    entry = next(e for e in s.runs.recordings() if e["name"] == path.name)
+    assert entry["result"] == "finished"
+
+    s.handle({"type": "reset"})
+    path = s.recorder.path
+    drive(s, 0.8)
+    drive(s, 0.5, roll=1.0)  # past gate 2
+    s.last_frame["pos"][1] = s.source.pos[1] = 0.0
+    s.gate_detector.reset(s.source.pos)
+    s.obstacle_detector.reset(s.source.pos, [1.0, 0, 0, 0])
+    _, f = drive(s, 0.5)
+    assert f["race"]["result"]["problems"] == ["gate 2 missed"] and f["crash"] is None
+    s.obstacle_detector.update = lambda *_: hit
+    events, f = drive(s, 6.0)
+    assert [e["kind"] for e in events if "kind" in e] == ["crash"] and f["end"]["over"]
+    assert load_log(path)["episodes"][0]["crash"]["msg"] == "CRASH: nose hit a tree"
 
 
 def test_a_race_is_recorded_from_the_start_gate(session, tmp_path):

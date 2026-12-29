@@ -30,4 +30,7 @@ def options(p: argparse.ArgumentParser):
         "--mesh-only", action="store_true", help="only build the mesh (with --deflect, --beta)"
     )
     p.add_argument("--whole", action="store_true", help="and of the whole aircraft, not half")
-    p.add_argument("--cores", type=int, help="processes (default: all real cores)")
+    p.add_argument(
+        "--cores", type=int, help="processes per point (default: 4, more from 20 cores on)"
+    )
+    p.add_argument("--parallel", type=int, metavar="N", help="points computed at the same time")

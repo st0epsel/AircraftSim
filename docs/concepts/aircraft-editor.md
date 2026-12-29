@@ -1,6 +1,6 @@
 # Aircraft editor
 
-The editor turns a CAD model into an aircraft that flies. The user imports the shape, says what each body weighs, adds electronics and control surfaces, and gets aerodynamics from a quick estimate or from the [virtual wind tunnel](wind-tunnel.md). This page says what is computed from what, and where the limits are.
+The editor turns a CAD model into an aircraft that flies. The user imports the shape, says what each body weighs (step *Airframe*), adds components and control surfaces, and gets aerodynamics from a quick estimate or from the [virtual wind tunnel](wind-tunnel.md). This page says what is computed from what, and where the limits are.
 
 Code: [hangar/](../../src/aircraftsim/hangar/) (Python), [static/js/editor/](../../src/aircraftsim/viz/static/js/editor/) (browser), [assembled.py](../../src/aircraftsim/fdm/models/assembled.py) (flight model).
 
@@ -11,7 +11,7 @@ STL files ─► bodies ─► weights ─► centre of gravity, inertia ─┐
                │                                              ├─► vehicle ─► fly
                └─► wing sections ─► aerodynamics ─────────────┤
                     (estimate or wind tunnel)                 │
-electronics ─► thrust, battery, weights ──────────────────────┘
+components ─► thrust, battery, weights ───────────────────────┘
 ```
 
 Each aircraft is one folder, `hangar/<name>/`, with everything the user entered in `aircraft.json`. The folder is not under version control, so CAD models stay private.
@@ -34,7 +34,22 @@ Each body has a weight, a material, or both.
 
 The densities in the catalogue are typical values. Foam and wood vary by a third, so weigh the part if you can.
 
-With the volume integrals of a closed triangle mesh, volume, centre and inertia tensor are exact for the given shape. Electronics count as solid boxes of their catalogue size, turned as they are mounted. The total follows from the parallel-axis theorem.
+With the volume integrals of a closed triangle mesh, volume, centre and inertia tensor are exact for the given shape. Components count as solid boxes of their catalogue size, turned as they are mounted. The total follows from the parallel-axis theorem.
+
+**What counts.** Every body and every component has two switches:
+
+| Switch | What it does | Normally |
+|---|---|---|
+| Weight counts | total weight, centre of gravity and inertia. A propeller has its own switch | on |
+| In the airflow | the shape takes part in the quick estimate and in the wind tunnel | on for bodies, off for components, which usually sit inside |
+
+A component in the airflow is a box of its size, a motor a cylinder. The quick estimate gives it the drag of a blunt body, the wind tunnel computes its real flow. A single one beside the centre line makes the aircraft asymmetric, so the wind tunnel needs the whole aircraft instead of half. Bodies that move as control surfaces are always in the airflow. Without weight a component still works: a motor pulls, a battery delivers.
+
+**Motor and propeller** have places of their own. The position of a motor is the middle of its case. The propeller turns *in front of* or *behind* it on the thrust line, by default 6 mm beyond the end of the case; the distance can be typed in. Thrust, slipstream and the propeller's weight act at the propeller. In front means in the direction of the thrust, so a quad's propellers in front are on top. In older files both had the same centre. When such a file is read, the motor stays and the propeller moves along the thrust line: behind it if the motor sits in the rear half of an aeroplane, else in front.
+
+**Simple thrust unit.** For early designs, when motor and battery aren't chosen yet: thrust is a straight line from one value at 0 % throttle to another at 100 %, whatever the airspeed. It needs no propeller, ESC or battery ([details](electric-power.md#simple-thrust)). An aeroplane has either motors or simple units, not both; quads need real motors.
+
+**The list** can be sorted with the grips on the right. The order means nothing, with one exception: the first ESC feeds the first motor, the second the second, and the last one all that are left.
 
 ## 4. Control surfaces
 
@@ -56,6 +71,14 @@ Surfaces that are bodies of their own are only turned. They keep the shape and t
 **Mixing.** Each surface has a share of roll, pitch, yaw and flap. An elevon has roll and pitch, a V-tail yaw and pitch, a flaperon roll and flap. The two halves of a V-tail are two bodies marked as *tail*. The editor picks the signs so that right stick rolls right.
 
 **Trying it.** In the steps "Control surfaces", "Controls" and "Check and fly" the aircraft in the picture follows the transmitter, the keys or the mouse. Surfaces move at the speed of their servos. Propellers turn in their real direction, faster with more throttle. For quads the picture shows which motors speed up at the first moment of a command; in flight the flight controller decides. Each function names its channel and what it moves.
+
+**Zero-points.** Where the surfaces stand with the sticks centred decides at which speed the aircraft flies level by itself. A stable aircraft that is faster than that raises its nose, a slower one lowers it. The editor has one field per surface for it (*Control surfaces → Zero-points*), trailing edge down positive:
+
+- **Find optimal values** fills them in: the deflections for level flight at the *trim speed*, normally the cruise speed. They can be changed afterwards. A large angle means that the centre of gravity, the tail or the wing's angle doesn't suit the speed.
+- **An angle typed in** counts as if the servo arm or the linkage were adjusted. Nothing is added to it, so the aircraft may need stick to fly level. The editor says at which speed it flies level hands off.
+- **As long as neither has been done**, the angles are worked out before every flight and follow every change of the aircraft (`trim` = `auto` in `aircraft.json`).
+
+Neutral angles count from the surface's position in the CAD model. They use up travel: with 10° up at neutral and 25° of travel, 15° up are left. They hold in the manual and in the stabilised mode. The trim keys act on top. A flight that begins in the air or at a gate begins at the trim speed.
 
 **Channels.** Which channel moves what is normally the same for all aircraft (*Controls → Controller*). An aircraft can have its own channel for any function. That belongs to the transmitter and not to the aircraft, so it is kept in the browser and not in the aircraft's folder.
 
@@ -93,6 +116,25 @@ The flight model reads a table (`aero_estimate.json` or `aero_tunnel.json`, both
 
 **Accuracy to expect:** 10 % on the lift slope, 5 to 10 % of the chord on the neutral point, 10–30 % on damping, 20–30 % on drag, and up to 75 % too much on control surfaces ([compared with published values](#8-shipped-aircraft)). The stall comes later than in reality, because NeuralFoil's clean section holds on longer than a built wing. Keep a static margin that covers the uncertainty of the neutral point, or check it in the wind tunnel.
 
+### How uncertain is it?
+
+Two numbers are uncertain enough to matter: the **highest lift**, which sets the stall, and the **drag of the sections**. Each has a range, given as factors on the table. Its sources ([ranges.py](../../src/aircraftsim/hangar/ranges.py)):
+
+| Source | What it says |
+|---|---|
+| Measured airfoils | mean and scatter of measured / computed at the closest Reynolds number ([benchmark](wind-tunnel.md#against-measured-airfoils)) |
+| Quick estimate (for the wind tunnel) | the truth may lie towards the other method |
+| Another mesh | the same point in *Single tests*, on another mesh |
+| Points that didn't settle | how far the lift still moved near its maximum |
+
+The sources are independent, so their widths add like the sides of a right angle, separately upwards and downwards. A source that is missing is simply not listed. The editor shows the range as a shaded band in the curves, and as numbers beside the stall speed and the glide ratio.
+
+**Fly as** *pessimistic*, *expected* or *optimistic* takes one end of both ranges: the earliest stall with the most drag, or the reverse. The lift curve is stretched about the angle of zero lift, C_L(α) → k · C_L(α₀ + (α − α₀)/k). That moves the stall and keeps the slope. The pitching moment is stretched with it. The drag factor applies to what is left after the induced drag C_L²/(π e Λ).
+
+**For training**, `ranges.sample(vehicle, key, bound)` draws a random aircraft within the ranges. It is a pure JAX function and works under `vmap` over keys. A controller that has seen the whole range doesn't depend on one table being right.
+
+What the ranges leave out: neutral point, damping and control surfaces, see the numbers above.
+
 ## 6. Checks before flying
 
 The editor lists what is missing and warns when:
@@ -124,7 +166,7 @@ Three aircraft come with the program in the editor's own format ([aircraft/shipp
 | Lift slope | 4.58 | 4.78 | +4 % |
 | Pitch damping | −13.6 | −12.1 | −11 % |
 | Roll damping | −0.45 | −0.41 | −9 % |
-| Pitch stiffness | −0.64 | −1.04 | neutral point 9 % of the chord further back |
+| Pitch stiffness | −0.64 | −1.02 | neutral point 9 % of the chord further back |
 | Yaw stiffness | 0.072 | 0.090 | +24 % |
 | Yaw damping | −0.18 | −0.13 | −32 % |
 | Side force with sideslip | −0.49 | −0.27 | −45 % |
@@ -137,7 +179,9 @@ Part of this is the shape: outline of fuselage and tail are drawn from the publi
 
 | Concept | Code today | Target / open |
 |---|---|---|
-| STL import, bodies, weights, electronics | done | — |
+| STL import, bodies, weights, components | done | — |
+| Switches for weight and airflow, propeller in front of or behind the motor, simple thrust unit, own ballast | done | propeller in the airflow |
+| Zero-points: a field per surface, found for a speed or typed in | done | — |
 | Weight from the material | done | parts of several materials |
 | Separate and drawn control surfaces, cut as solids | done | a slot along the hinge; servo torque and hinge moments |
 | Channels per aircraft, trying the controls | done | — |
@@ -145,5 +189,6 @@ Part of this is the shape: outline of fuselage and tail are drawn from the publi
 | Shipped aircraft in the same format | done (three) | — |
 | Quick estimate, wind tunnel table | done; how far to trust them: [wind tunnel](wind-tunnel.md#7-how-far-to-trust-it) | flight tests of a real aircraft |
 | Quad controller designer | done ([rotors and propellers](rotors-and-propellers.md#6-designing-the-controller)) | — |
+| Ranges for stall and drag, *Fly as*, random aircraft for training | done | neutral point, damping, control surfaces |
 | Quads | exactly four rotors | six and eight |
 | Self-written controllers, fixed-wing controller designer | not yet | planned |

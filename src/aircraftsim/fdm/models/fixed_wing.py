@@ -366,6 +366,8 @@ class FixedWing(Vehicle):
     #: [[.5, -.5], [.5, .5], [0, 0], [0, 0]]. Limits, lag and rate apply per physical surface.
     surface_mix: Array | None = None
     surface_unmix: Array | None = None
+    #: Position of the physical surfaces with centred sticks [rad]; ``None``: 0.
+    surface_zero: Array | None = None
 
     n_ctrl = 1
 
@@ -375,7 +377,8 @@ class FixedWing(Vehicle):
 
     def mix_surfaces(self, virtual: Array) -> Array:
         """Virtual [da, de, dr, df] -> physical actuator commands."""
-        return virtual if self.surface_mix is None else self.surface_mix @ virtual
+        act = virtual if self.surface_mix is None else self.surface_mix @ virtual
+        return act if self.surface_zero is None else act + self.surface_zero
 
     def unmix_surfaces(self, act: Array) -> Array:
         """Physical actuator positions -> virtual [da, de, dr, df] seen by the aero model."""

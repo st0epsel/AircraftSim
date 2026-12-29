@@ -15,6 +15,7 @@ import re
 import shutil
 import signal
 import subprocess
+import threading
 import time
 from dataclasses import replace
 from functools import lru_cache
@@ -31,6 +32,8 @@ from .grid import GB_PER_MILLION, MESHES, TURN, Body, digest, domain, preset, re
 from .picture import Picture, patch, read_vtk, streamlines
 
 FIRST, NEXT, LEAST = 700, 500, 120  # iterations: at most for the first and later points, at least
+SPARE = 2.0  # [GB] left for everything else
+MOST_LANES = 4  # more wait for each other: most points start from another one
 WINDOW = 60  # iterations that are averaged
 TURN_SLOWLY = 15  # iterations per degree near the stall
 STEEP = 30.0  # [deg] beyond, a flow is separated anyway, whichever way it got there
@@ -73,6 +76,32 @@ def cores() -> int:
         return len(set(ids)) or os.cpu_count() or 1
     except OSError:
         return max(1, (os.cpu_count() or 2) // 2)
+
+
+def processes() -> int:
+    """Per point. Beyond four, more of them hardly make one point faster; a second point does more
+    with the other cores (docs/concepts/wind-tunnel.md, section 3)."""
+    return max(min(cores(), 4), cores() // MOST_LANES)
+
+
+def lanes(cells: float, n_proc: int | None = None, memory: float | None = None) -> int:
+    """How many points to compute at the same time, each on ``n_proc`` processes. The second
+    thread of a core counts here, for the memory is what a point waits for. ``cells``: of the
+    whole aircraft, since some points need that; ``memory``: free [GB]."""
+    fits = (os.cpu_count() or 1) // (n_proc or processes())
+    free = free_memory() if memory is None else memory
+    if free is not None:
+        fits = min(fits, int((free - SPARE) / (GB_PER_MILLION * max(cells, 1.0) / 1e6)))
+    return int(np.clip(fits, 1, MOST_LANES))
+
+
+def free_memory() -> float | None:
+    """[GB]"""
+    try:
+        m = re.search(r"MemAvailable:\s+(\d+)", Path("/proc/meminfo").read_text())
+        return round(int(m[1]) / 1e6, 1) if m else None
+    except OSError:
+        return None
 
 
 # ------------------------------------------------------------------------------ case files
@@ -484,8 +513,10 @@ class OpenFoam:
     def __init__(self, mesh: str | Grid = "medium", n_proc: int | None = None):
         if isinstance(mesh, str) and mesh not in MESHES:
             raise SolverError(f"unknown mesh size {mesh}")
-        self.mesh, self.n_proc = mesh, max(1, n_proc or cores())
-        self.running: subprocess.Popen | None = None
+        self.mesh, self.n_proc = mesh, max(1, n_proc or processes())
+        self.running: set[subprocess.Popen] = set()
+        self.stopped = False
+        self._lock = threading.Lock()
 
     # ------------------------------------------------------------------------- processes
     def _start(self, folder: Path, log: str, *cmd: str, parallel=False) -> subprocess.Popen:
@@ -494,12 +525,16 @@ class OpenFoam:
             cmd = ("mpirun", *spread, "-np", str(self.n_proc), *cmd, "-parallel")
         if guard := shutil.which("setpriv"):  # ends with us, even if we are killed
             cmd = (guard, "--pdeathsig", "TERM", "--", *cmd)
-        with open(folder / f"log.{log}", "wb") as f:
-            self.running = subprocess.Popen(
-                cmd, cwd=folder, env=environment(), stdout=f, stderr=subprocess.STDOUT,
+        env = environment()
+        with self._lock, open(folder / f"log.{log}", "wb") as f:
+            if self.stopped:  # another lane must not start anything anymore
+                raise SolverError("stopped")
+            p = subprocess.Popen(
+                cmd, cwd=folder, env=env, stdout=f, stderr=subprocess.STDOUT,
                 stdin=subprocess.DEVNULL, start_new_session=True,
             )  # fmt: skip
-        return self.running
+            self.running = {q for q in self.running if q.poll() is None} | {p}
+        return p
 
     def _do(self, folder: Path, log: str, *cmd: str, parallel=False, during=None):
         p = self._start(folder, log, *cmd, parallel=parallel)
@@ -510,18 +545,18 @@ class OpenFoam:
             raise SolverError(f"{cmd[0]} failed: {_reason(folder / f'log.{log}')}")
 
     def stop(self):
-        """Stop whatever is running, with all its parallel parts."""
-        p = self.running
-        if p is not None and p.poll() is None:
-            for sig in (signal.SIGTERM, signal.SIGKILL):
-                try:
+        """Stop whatever is running, with all its parallel parts. Nothing starts afterwards.
+        (Without the lock: a signal may have interrupted whoever holds it.)"""
+        self.stopped = True
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            left = [p for p in list(self.running) if p.poll() is None]
+            for p in left:
+                with contextlib.suppress(ProcessLookupError):
                     os.killpg(p.pid, sig)
-                    p.wait(2)
-                    return
-                except ProcessLookupError:
-                    return
-                except subprocess.TimeoutExpired:
-                    continue
+            end = time.monotonic() + 2
+            for p in left:
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    p.wait(max(0.01, end - time.monotonic()))
 
     # ------------------------------------------------------------------------------ mesh
     def _grid(self, shape: Shape) -> Grid:
@@ -584,14 +619,34 @@ class OpenFoam:
 
     # ------------------------------------------------------------------------------ flow
     def run(self, shape: Shape, folder: Path, flow: Flow, progress: Progress,
-            start: Start | None = None) -> Result:  # fmt: skip
-        t0 = time.monotonic()
+            start: Start | None = None, lane: int = 0) -> Result:  # fmt: skip
+        t0, case = time.monotonic(), self._case(folder, lane)
         try:
-            return self._run(shape, folder, flow, progress, t0, RELAX, start)
+            return self._run(shape, case, flow, progress, t0, RELAX, start, folder)
         except SolverError as e:  # it blew up: again from rest, with smaller steps
-            r = self._run(shape, folder, flow, progress, t0, CAREFUL, None)
+            if self.stopped:
+                raise
+            r = self._run(shape, case, flow, progress, t0, CAREFUL, None, folder)
             r.notes["again"] = str(e)[:300]
             return r
+
+    def _case(self, folder: Path, lane: int) -> Path:
+        """Where a lane computes. Lane 0 uses the shape's own folder, the others one inside it with
+        settings of their own and links to the mesh, which nobody changes."""
+        if not lane:
+            return folder
+        case = folder / f"lane{lane}"
+        shutil.rmtree(case, ignore_errors=True)
+        shutil.copytree(folder / "system", case / "system")
+        (case / "constant").mkdir()
+        for p in (folder / "constant").iterdir():
+            if p.is_file():
+                shutil.copy(p, case / "constant")
+        for part in self._parts(folder):
+            there = case / part.relative_to(folder) / "constant"
+            there.mkdir(parents=True, exist_ok=True)
+            (there / "polyMesh").symlink_to((part / "constant/polyMesh").resolve())
+        return case
 
     def _parts(self, folder: Path) -> list[Path]:
         return sorted(folder.glob("processor[0-9]*")) if self.n_proc > 1 else [folder]
@@ -600,10 +655,11 @@ class OpenFoam:
         times = [int(p.name) for p in self._parts(folder)[0].iterdir() if p.name.isdigit()]
         return max(times, default=0)
 
-    def keep(self, folder: Path, name: str | None, only: set[str]):
-        last = str(self._latest(folder))
-        for part in self._parts(folder):
-            box = part / "kept"
+    def keep(self, folder: Path, name: str | None, only: set[str], lane: int = 0):
+        case = folder / f"lane{lane}" if lane else folder
+        last = str(self._latest(case)) if name else "0"
+        for home in self._parts(folder):
+            box, part = home / "kept", case / home.relative_to(folder)
             for p in box.iterdir() if box.is_dir() else ():
                 if p.name not in only or p.name == name:
                     shutil.rmtree(p)
@@ -616,8 +672,9 @@ class OpenFoam:
         names = [{p.name for p in b.iterdir()} if b.is_dir() else set() for b in boxes]
         return set.intersection(*names) if names else set()
 
-    def _begin(self, folder: Path, flow: Flow, start: Start | None) -> float:
-        """Write the fields the solver starts with. Returns the seconds this took."""
+    def _begin(self, folder: Path, flow: Flow, start: Start | None, home: Path | None = None):
+        """Write the fields the solver starts with. Returns the seconds this took. ``home``: the
+        folder of the shape, if this is a lane."""
         t0, parts = time.monotonic(), self._parts(folder)
         for part in parts:
             for p in part.iterdir():
@@ -629,9 +686,9 @@ class OpenFoam:
                 _fields(part / "0", _approach(flow))
             return time.monotonic() - t0
         ratio, there = flow.speed / start.flow.speed, self._parts(start.folder)
-        if start.folder == folder:
-            for part in parts:
-                old = part / "kept" / start.name
+        if start.folder == (home or folder):
+            for part, box in zip(parts, there, strict=True):
+                old = box / "kept" / start.name
                 n = len(states.centres(part / "constant/polyMesh"))
                 values = {k: states.read(old / k, n) * ratio ** states.POWER[k]
                           for k in states.FIELDS}  # fmt: skip
@@ -646,10 +703,10 @@ class OpenFoam:
                 _fields(part / "0", u, {k: v * ratio ** states.POWER[k] for k, v in values.items()})
         return time.monotonic() - t0
 
-    def _run(self, shape, folder, flow, progress, t0, relax, begin: Start | None) -> Result:
+    def _run(self, shape, folder, flow, progress, t0, relax, begin, home) -> Result:
         u = _wind(flow)
         try:
-            took = self._begin(folder, flow, begin)
+            took = self._begin(folder, flow, begin, home)
         except (OSError, ValueError, IndexError):  # the earlier flow can't be read
             begin, took = None, self._begin(folder, flow, None)
         turning, table = _turning(flow, begin)

@@ -11,7 +11,7 @@ A **world** is what surrounds the aircraft: obstacles, [gates](gates.md), decora
 | `flat` | grass field, 800 × 30 m runway, trees; a one-room building and a flagpole for scale | no gates |
 | `gates` | the same field with a wide loop of gates; a good place to learn | small aeroplanes, quads |
 | `canyon` | winding gorge of rock walls with three rock bridges to fly under and four rock needles to avoid | small aeroplanes, quads |
-| `coast` | cliffs on the right, sea with rock stacks on the left, a natural arch to fly through, a lighthouse, a ship at anchor | small aeroplanes, quads |
+| `coast` | a loop of two laps. Out along the sea: cliffs on the right, rock stacks on the left, a natural arch to fly through, a lighthouse, a ship at anchor. Back on the terrace on top of these cliffs, 30 m up, with higher cliffs behind it | small aeroplanes, quads |
 | `alpine` | river valley between mountains: pines, a viaduct and a cable car to fly under, a dam to climb over, a lake | small aeroplanes, quads |
 | `city` | blocks of towers and houses, 40 m wide streets, a sky bridge, an arch behind the finish | small aeroplanes, quads |
 | `hall` | open-roofed warehouse, 60 × 46 m, with shelves, pillars and roof beams | quads only |
@@ -23,20 +23,20 @@ A **world** is what surrounds the aircraft: obstacles, [gates](gates.md), decora
 
 *Small aeroplanes* are the Aerosonde, the flying wing and the three [shipped aircraft](aircraft-editor.md#8-shipped-aircraft): Ultra Stick, racing wing and pylon racer.
 
-Every world except `flat` has a [race course](races.md): a start gate, intermediate gates and a finish gate.
+Every world except `flat` has a [race course](races.md): a start gate, intermediate gates and a finish gate. The coast is a closed loop: its start gate is also the finish.
 
 | Course | Gates (with start and finish) | Opening [m] | Length [m] | Tightest turn [m] | Time of the computed line |
 |---|---|---|---|---|---|
 | `gates` | 6 | 8 × 5 | 966 | 131 | wing 69 s, Aerosonde 39 s, quad 81 s |
 | `canyon` | 9 | 9 × 6 | 1105 | 110 | wing 79 s, Aerosonde 44 s, quad 92 s |
-| `coast` | 9 | 9 × 6 | 1254 | 129 | Aerosonde 50 s, Ultra Stick 74 s, racing wing 60 s, pylon racer 50 s |
+| `coast` | 17, no finish gate | 9 × 6 | 2 × 3146 | 121 | both laps: Aerosonde 252 s, Ultra Stick 370 s, racing wing 300 s, pylon racer 252 s |
 | `alpine` | 9 | 9 × 6 | 1189 | 120 | Aerosonde 48 s, Ultra Stick 70 s, racing wing 57 s, pylon racer 48 s |
 | `city` | 10 | 9 × 6 | 799 | 49 | wing 57 s, Aerosonde 32 s, quad 67 s |
 | `hall` | 8 | 2.4 × 1.8 | 179 | 4 | quad 30 s |
 | `airrace` | 7 | 45 × 28 | 4518 | 496 | C172P 90 s, Aerosonde 181 s |
 
 - A turn of radius *r* at speed *V* needs a bank angle of atan(*V*²/(*g r*)). The tightest combination is the Aerosonde in the city: 25 m/s and 49 m need 53° of bank.
-- **The canyon sets the measure** for the coast and the valley: bends of at least 110 m radius, climbs below 9°, gates of 9 × 6 m, at least 18 m of room beside the line. Single obstacles may stand closer, but not nearer than 5.5 m. A test checks this.
+- **The canyon sets the measure** for the coast and the valley: bends of at least 110 m radius, climbs below 9°, gates of 9 × 6 m, at least 18 m of room beside the line. Only the coast is longer, because it is a loop. Single obstacles may stand closer, but not nearer than 5.5 m. A test checks this.
 - The course line keeps at least 3 m from every obstacle. A test flies the computed line of every suited aircraft through every course without a strike.
 - Any aircraft can be flown in any world. The start screen says when the course was not made for the chosen one.
 - The positions are provisional, because a good course depends on the aircraft's type and power.
@@ -56,7 +56,7 @@ The building is a list of wall boxes with gaps for the door and the windows. A g
 
 ## 3. Strike detection
 
-Touching an obstacle raises the [crash flag](ground-contact-and-crashes.md#2-the-crash-flag) with the reason `obstacle_strike`, for example *"right wing tip hit gate 2 frame"*. As with every crash, this is display only and the simulation carries on: the aircraft passes through the wall.
+Touching an obstacle raises the [crash flag](ground-contact-and-crashes.md#2-the-crash-flag) with the reason `obstacle_strike`, for example *"right wing tip hit gate 2 frame"*. The physics knows nothing of it: the aircraft passes through the wall, and the flight [ends 5 s later](ground-contact-and-crashes.md#the-end-of-a-flight).
 
 Each frame, `ObstacleDetector` takes the aircraft's contact points (wheels, wing tips, nose, tail, ...) at the previous and the current pose and makes two checks:
 1. **Swept points.** The straight path of every point over the frame is tested against every shape. The segment tests are exact (slab test for boxes, distance to the axis for cylinders), so a point cannot jump through a thin wall, however fast it is.

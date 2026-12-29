@@ -180,6 +180,23 @@
     "aim": 1
    },
    "source": "not a real part: where the view “Follow” looks from"
+  },
+  {
+   "kind": "thruster",
+   "name": "Simple thrust unit",
+   "mass": 0.1,
+   "size": [
+    0.04,
+    0.03,
+    0.03
+   ],
+   "data": {
+    "t0": 0.0,
+    "t1": 10.0,
+    "lag": 0.05,
+    "diameter": 0.2
+   },
+   "source": "placeholder for a drive that isn't chosen yet"
   }
  ]
 }

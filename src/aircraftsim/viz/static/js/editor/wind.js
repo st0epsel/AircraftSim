@@ -4,7 +4,7 @@ import { COLORS, legend, lineChart, table } from "./chart.js";
 import { experimentRows } from "./experiments.js";
 import { button, h, section } from "./forms.js";
 import { lookInside, meshForecast, meshSettings } from "./grid.js";
-import { convergence, jobNote, ownTest, tunnelMap, turned } from "./tunnel.js";
+import { convergence, jobNote, ownTest, runningPoints, tunnelMap, turned } from "./tunnel.js";
 
 const SIZES = [["coarse", "Coarse: quick, for a first look"], ["medium", "Medium"], ["fine", "Fine: needs 8 GB of memory"], ["own", "Own settings"]];
 const hours = (m) => (m < 90 ? `${Math.max(1, Math.round(m / 5) * 5)} min` : `${(m / 60).toFixed(1)} hours`);
@@ -44,7 +44,7 @@ function meshPart(ed, f) {
     build.disabled = !x || (!x.picture && (ed.readonly || busy || !s.installed));
     note.textContent = !x ? "" : x.picture ? "This mesh is ready. It is kept until the shape or a setting changes." : "Not built yet with these settings.";
     // Meshes that a running sweep builds for itself are shown here as well.
-    const now = busy && ed.job.now, own = ed.job && ed.job.mesh;
+    const now = busy && (runningPoints(ed).find((n) => /^mesh/i.test(n.text)) || ed.job.now), own = ed.job && ed.job.mesh;
     if (own) jobNote(ed, job, "tunnel");
     else if (now && /^mesh/i.test(now.text)) jobNote(ed, job, "tunnel", { running: true, progress: now.share, text: now.text.replace(/^./, (c) => c.toUpperCase()) });
     else job.replaceChildren();
@@ -57,21 +57,25 @@ function meshPart(ed, f) {
 
 // ----------------------------------------------------------------------------- 2 the points
 function pointsPart(ed, f) {
-  const quad = ed.doc.kind === "multirotor", note = h("div", {}), job = h("div", { class: "ed-job" }), start = button("Start", () => ed.startJob({ kind: "tunnel", mesh: ed.tunnel.mesh }), { class: "ed-button go" });
+  const quad = ed.doc.kind === "multirotor", note = h("div", {}), job = h("div", { class: "ed-job" }), start = button("Start", () => ed.startJob({ kind: "tunnel", mesh: ed.tunnel.mesh, parallel: ed.tunnel.parallel || undefined }), { class: "ed-button go" });
+  const lanes = h("select", {}, ...[0, 1, 2, 3, 4].map((n) => h("option", { value: n, text: n ? String(n) : "Automatic" })));
+  lanes.addEventListener("change", () => { ed.tunnel.parallel = +lanes.value; lanes.blur(); ed.form.refresh(); });
+  const atOnce = () => { const n = ed.tunnel.parallel || (ed.sweep && ed.sweep.parallel) || 1; return n > 1 ? 0.8 * n : 1; }; // each is a little slower
+  f.live(() => { lanes.value = ed.tunnel.parallel || 0; lanes.options[0].textContent = ed.sweep && ed.sweep.parallel ? `Automatic (${ed.sweep.parallel})` : "Automatic"; lanes.disabled = ed.readonly || (!!ed.job && ed.job.running); });
   f.live(() => {
     const s = ed.sweep, busy = !!ed.job && ed.job.running, left = s && s.runs - s.done, next = s && s.shapes && s.shapes.find((x) => x.left), locked = !!next && !next.picture;
     start.disabled = ed.readonly || busy || !s || !!s.error || !s.installed || !left || locked;
     start.textContent = s && s.done && left ? "Continue" : "Start";
     note.replaceChildren(...(!s ? [h("p", { class: "hint", text: "…" })] : s.error ? [h("p", { class: "hint warn", text: s.error })] : [
       s.installed ? null : h("p", { class: "hint warn", text: "OpenFOAM isn't installed on this computer. The README says how; or run “aircraftsim tunnel” on one that has it." }),
-      h("p", { class: "hint", text: !s.runs ? "No points: switch a row on or add one." : left ? `${s.runs} points on ${s.shapes.length} ${s.shapes.length === 1 ? "mesh" : "meshes"}${s.done ? `, ${s.done} of them done` : ""}${s.failed ? `, ${s.failed} failed and will be tried again` : ""}. That takes roughly ${hours(s.minutes)}; the first points show it more exactly.` : `All ${s.runs} points are done.` }),
+      h("p", { class: "hint", text: !s.runs ? "No points: switch a row on or add one." : left ? `${s.runs} points on ${s.shapes.length} ${s.shapes.length === 1 ? "mesh" : "meshes"}${s.done ? `, ${s.done} of them done` : ""}${s.failed ? `, ${s.failed} failed and will be tried again` : ""}. That takes roughly ${hours(s.minutes / atOnce())}; the first points show it more exactly.` : `All ${s.runs} points are done.` }),
       locked && s.installed && !busy ? h("p", { class: "note warn", text: `First build and look at the mesh above: ${shapeText(ed, next)}. Then this can start.` }) : null,
     ].filter(Boolean)));
   });
   f.live(() => { if (ed.job && ed.job.mesh) job.replaceChildren(); else jobNote(ed, job, "tunnel"); });
   return section("2 · Points",
     h("p", { class: "hint", text: quad ? "Computes the drag from the front, the side and the top, without propellers." : "Every row is computed at all its angles, sideslips and speeds. Click a row to change it." }),
-    quad ? null : experimentRows(ed, f), tunnelMap(ed, f), note, h("div", { class: "btnrow" }, start), job, convergence(ed, f));
+    quad ? null : experimentRows(ed, f), tunnelMap(ed, f), note, f.row("Points at once", lanes), h("div", { class: "btnrow" }, start), job, convergence(ed, f));
 }
 
 // ---------------------------------------------------------------------------- 3 the results
@@ -89,7 +93,8 @@ function speedCurves(ed, f) {
     const dots = (q, k) => p.alpha.map((a, i) => [a, p[k][i], !p.settled[i], p.speed[i] || c.speed]).filter((d) => Math.abs(d[3] - q.speed) < 0.005 * q.speed);
     const name = (q) => `${q.speed.toFixed(1)} m/s${q.main && list.length > 1 ? " (cruise)" : ""}`;
     const series = (k) => [...(e ? [{ name: "Quick estimate", color: COLORS.before, x: e.alpha, y: e[k], faint: true }] : []),
-      ...list.map((q, i) => ({ name: list.length > 1 ? name(q) : "Wind tunnel", color: list.length > 1 ? speedColor(i, list.length) : COLORS.tunnel, x: q.alpha, y: q[k], dots: dots(q, k) }))];
+      ...list.map((q, i) => ({ name: list.length > 1 ? name(q) : "Wind tunnel", color: list.length > 1 ? speedColor(i, list.length) : COLORS.tunnel, x: q.alpha, y: q[k], dots: dots(q, k), band: q.main && c.worst && c.worst[k] ? [c.worst[k], c.best[k]] : null })),
+      ...(k === "CD" && c.turbulent ? [{ name: "All turbulent, as computed", color: COLORS.tunnel, x: c.alpha, y: c.turbulent, faint: true }] : [])];
     const x = "angle of attack [°]", chart = (title, k, digits, more = {}) => lineChart({ title, xLabel: x, series: series(k), digits, ...more });
     box.replaceChildren(...[legend(series("CL")), chart("Lift coefficient", "CL", 2), chart("Drag coefficient", "CD", 4, { zero: true }), chart("Pitching moment coefficient (falling: stable)", "Cm", 3),
       h("p", { class: "hint", text: `About the centre of gravity. Dots are computed points.${p.settled.every(Boolean) ? "" : " Hollow ones didn't settle, so they are averages."}` }),
@@ -102,11 +107,18 @@ function speedCurves(ed, f) {
 }
 const looking = (ed, f) => [h("p", { class: "hint", text: "Click a computed point in the map above to see its flow on the left." }), ownTest(ed, f), lookInside(ed, f)];
 
+// The wind tunnel's boundary layer is turbulent everywhere; that of a small wing is not.
+export function laminarSwitch(ed, f) {
+  const on = f.check({ label: "Subtract the drag that laminar flow saves", get: () => ed.doc.laminar !== false, set: (v, d) => { d.laminar = v; } });
+  const old = h("p", { class: "hint", text: "This sweep is from before the correction. Start it once more: nothing is computed again." });
+  f.live(() => old.classList.toggle("hidden", !!(ed.state.curves.tunnel && ed.state.curves.tunnel.laminar)));
+  return h("div", {}, on, old);
+}
 export function tunnelStep(ed, f) {
   setTimeout(() => ed.askTunnel());
   const use = ed.state.curves.tunnel ? f.select({ label: "Fly with", key: "aero", options: [["estimate", "Quick estimate"], ["tunnel", "Wind tunnel"]], get: () => ed.doc.aero, set: (v, d) => { d.aero = v; } }) : null;
   return [section(null, h("p", { class: "hint", text: "Computes the flow around the model itself instead of estimating it. It runs beside everything else, can be stopped at any time and goes on where it was." })),
-    meshPart(ed, f), pointsPart(ed, f), section("3 · Results", use, speedCurves(ed, f), ...looking(ed, f))];
+    meshPart(ed, f), pointsPart(ed, f), section("3 · Results", use, ed.state.curves.tunnel ? laminarSwitch(ed, f) : null, speedCurves(ed, f), ...looking(ed, f))];
 }
 // Quads with a model: only their drag comes from the shape.
 export function dragStep(ed, f) {

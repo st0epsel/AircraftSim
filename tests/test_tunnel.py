@@ -7,6 +7,8 @@ import gzip
 import hashlib
 import json
 import re
+import threading
+import time
 
 import numpy as np
 import pytest
@@ -73,7 +75,7 @@ class Fake:
         progress(0.5, "mesh")
         return {"cells": 1000}
 
-    def keep(self, folder, name, only):
+    def keep(self, folder, name, only, lane=0):
         box = self.boxes.setdefault(folder.name, set())
         box &= only
         if name:
@@ -101,7 +103,7 @@ class Fake:
                 k = k + 0.7 * np.array([np.interp(alpha, a, d[:, c]) for c in range(6)])
         return k
 
-    def run(self, shape, folder, flow, progress, start=None):
+    def run(self, shape, folder, flow, progress, start=None, lane=0):
         if self.stop_after is not None and len(self.asked) >= self.stop_after:
             raise KeyboardInterrupt
         self.asked.append((shape.key, flow.alpha, flow.beta))
@@ -122,7 +124,7 @@ class Fake:
 class Pictures(Fake):
     """With a convergence history and a small picture of the flow."""
 
-    def run(self, shape, folder, flow, progress, start=None):
+    def run(self, shape, folder, flow, progress, start=None, lane=0):
         r = super().run(shape, folder, flow, lambda *a: None, start)
         pos = np.array([[0, 0, 0], [-0.2, 0, 0], [-0.2, 0.5, 0], [0, 0.5, -0.01]])
         skin = picture.Patch(pos, np.array([[0, 1, 2], [0, 2, 3]]), np.array([1, 0, -1.5, 0.25]),
@@ -311,6 +313,97 @@ def test_stop_resume_and_failed_points(wing):
     assert sweep.preview("wing", False, "medium")["done"] == 0
 
 
+class Slow(Fake):
+    """Several lanes: records what overlaps and checks the rules while it happens."""
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.lock, self.now, self.most, self.used = threading.Lock(), {}, 0, []
+        self.building, self.stopped = set(), False
+
+    def prepare(self, shape, folder, progress):
+        with self.lock:
+            assert shape.key not in self.building, "two lanes built the same mesh"
+            new = shape.key not in self.meshes
+            if new:
+                self.building.add(shape.key)
+        if new:
+            time.sleep(0.05)
+        with self.lock:
+            self.building.discard(shape.key)
+            return super().prepare(shape, folder, progress)
+
+    def run(self, shape, folder, flow, progress, start=None, lane=0):
+        with self.lock:
+            assert lane not in self.now, "a lane computes one point at a time"
+            assert start is None or start.name in self.kept(start.folder)
+            self.now[lane] = flow
+            self.most = max(self.most, len(self.now))
+            self.used.append((shape.key, flow.alpha, flow.beta, start and start.name, lane))
+        try:
+            time.sleep(0.03 + 0.02 * lane)
+            with self.lock:
+                return super().run(shape, folder, flow, progress, start)
+        finally:
+            with self.lock:
+                del self.now[lane]
+
+    def stop(self):
+        self.stopped = True
+
+
+def test_several_points_at_once(wing):
+    one = sweep.run("wing", Fake(wing))
+    table = spec.load_aero("wing", "tunnel")
+    (spec.folder("wing") / "cfd/sweep.json").unlink()
+    solver, said = Slow(wing), []
+    many = sweep.run("wing", solver, say=lambda **kw: said.append(kw), parallel=3)
+    assert solver.most >= 2 and {u[4] for u in solver.used} == {0, 1, 2}
+    assert sorted(solver.asked) == sorted(set(solver.asked)) and len(solver.asked) == 22
+    # the same points with the same results, whatever the order
+    assert {i: p["k"] for i, p in many.items()} == {i: p["k"] for i, p in one.items()}
+    np.testing.assert_allclose(spec.load_aero("wing", "tunnel")["static"], table["static"])
+    # beyond the stall every point still comes from the angle just below, in this order
+    way = [u for u in solver.used if u[0] == "half" and u[1] >= 10]
+    assert [u[1] for u in way] == [10, 12, 14, 16, 20]
+    assert [u[3] for u in way[1:]] == [f"half_a{a}_b0" for a in (10, 12, 14, 16)]
+    assert any(x.get("others") for x in said) and not any(solver.boxes.values())
+    assert {x["now"]["live"] for x in said if x.get("now")} <= {"live", "live1", "live2"}
+    assert said[-1] == {"progress": 1.0, "points": 22, "text": "Done", "now": None, "others": []}
+
+
+def test_how_many_points_at_once(monkeypatch):
+    monkeypatch.setattr(openfoam.os, "cpu_count", lambda: 8)
+    for cores, per_point in ((2, 2), (4, 4), (8, 4), (32, 8)):
+        monkeypatch.setattr(openfoam, "cores", lambda n=cores: n)
+        assert openfoam.processes() == per_point
+    assert openfoam.lanes(1.7e6, 4, memory=13) == 2  # eight threads
+    assert openfoam.lanes(1.7e6, 4, memory=7) == 1  # not enough memory for two
+    assert openfoam.lanes(4e5, 1, memory=60) == openfoam.MOST_LANES
+    assert openfoam.lanes(1e8, 4, memory=8) == 1  # at least one
+
+
+def test_stop_and_failures_with_several_points(wing):
+    first = Slow(wing, stop_after=6)
+    with pytest.raises(KeyboardInterrupt):
+        sweep.run("wing", first, parallel=3)
+    assert first.stopped and not first.now  # nothing runs on
+    done = sweep.preview("wing", False, "medium")["done"]
+    assert 4 <= done <= 6
+    second = Slow(wing, fail=[(12, 0)])
+    points = sweep.run("wing", second, parallel=2)
+    assert len(second.asked) == 22 - done and points["half a12 b0"]["error"] == "blew up"
+    assert "k" in points["half a14 b0"]  # goes on from 10°
+
+    class Broken(Slow):
+        def run(self, shape, folder, flow, *a):
+            raise SolverError("no")
+
+    sweep._path("wing").unlink()
+    with pytest.raises(SolverError, match="three points failed"):
+        sweep.run("wing", Broken(wing), parallel=3)
+
+
 def test_gives_up_when_nothing_works(wing):
     class Broken(Fake):
         def run(self, *a):
@@ -350,7 +443,7 @@ def test_full_table(wing):
     class Detailed(Fake):
         """Elevons whose effect fades with the deflection: 80 % at 10 degrees, 50 % at 20."""
 
-        def run(self, shape, folder, flow, progress, start=None):
+        def run(self, shape, folder, flow, progress, start=None, lane=0):
             r = super().run(shape, folder, flow, progress, start)
             if m := re.search(r"_(s\d)([pm])(\d+)$", shape.key):
                 deg = int(m[3]) * (1 if m[2] == "p" else -1)
@@ -395,12 +488,12 @@ def test_quad_drag(tmp_path):
             assert not shape.half
             return {"cells": 1}
 
-        def run(self, shape, folder, flow, progress, start=None):
+        def run(self, shape, folder, flow, progress, start=None, lane=0):
             area = np.array([0.01, 0.02, 0.03])
             v = flow.motion
             return Result(-0.5 * RHO * flow.speed**2 * area * v * np.abs(v), np.zeros(3))
 
-        def keep(self, folder, name, only):
+        def keep(self, folder, name, only, lane=0):
             pass
 
         def kept(self, folder):
@@ -816,7 +909,8 @@ def test_openfoam_on_a_block(tmp_path, monkeypatch):
     # The block is barely thicker than a cell, so only sign and trend mean something. How good the
     # numbers are on a proper mesh is in docs/concepts/wind-tunnel.md, section 7.
     assert k8[2] > k0[2] + 0.05 and k8[0] > k0[0]
-    assert any("iterations" in x for x in said) and solver.running.poll() is not None
+    assert any("iterations" in x for x in said)
+    assert all(p.poll() is not None for p in solver.running)
     json.dumps([k0, k8])
     # another shape in the same folder gets its own mesh
     wider = dataclasses.replace(shape, triangles=tri * [1, 1.5, 1])

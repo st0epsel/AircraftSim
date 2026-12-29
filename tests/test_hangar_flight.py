@@ -2,7 +2,9 @@
 
 import json
 
+import equinox as eqx
 import jax
+import jax.numpy as jnp
 import numpy as np
 import pytest
 
@@ -122,6 +124,99 @@ def test_flies(hangar):
     assert 15 < np.degrees(f["euler"][0]) < 32
     f = src.reset("ground")
     assert f["contact"]["on_ground"] and abs(np.degrees(f["euler"][0])) < 2
+
+
+def hands_off(s, mesh, speed, seconds=6.0):
+    """Largest change of the pitch angle [deg] after a start at ``speed`` with centred sticks."""
+    spec.save(s)
+    src = FDMSource(lookup("wing"))
+    src.reset("air")
+    thr = float(src._trim_cmd.sticks[3])
+    rb = src.state.rb
+    v = np.asarray(rb.vel) * speed / np.linalg.norm(rb.vel)
+    src.state = eqx.tree_at(lambda x: x.rb.vel, src.state, jnp.asarray(v, rb.vel.dtype))
+    pitch = [
+        np.degrees(src.step(ControlFrame(sticks=[0, 0, 0, thr]), 1 / 60)["euler"][1])
+        for _ in range(int(60 * seconds))
+    ]
+    return float(np.ptp(pitch))
+
+
+def test_zero_points(hangar):
+    """Worked out for a speed and taken over as own angles, the aircraft flies the same."""
+    s, mesh = spec.load("wing"), spec.load_mesh("wing")
+    first = s.model_copy(deep=True)
+    try:
+        cruise = build.report(s, mesh)["speeds"]["cruise"]
+        fast = 1.3 * cruise
+        at_cruise = hands_off(s, mesh, fast)
+        s.control.trim_speed = fast
+        r = build.report(s, mesh)
+        assert r["zero"]["speed"] == pytest.approx(fast)
+        calm = hands_off(s, mesh, fast)
+        assert calm < 0.7 * at_cruise, (calm, at_cruise)
+
+        auto = FDMSource(lookup("wing"))
+        auto.reset("air")  # an air start begins at the speed it is trimmed for
+        assert np.linalg.norm(auto.state.rb.vel) == pytest.approx(fast, rel=1e-3)
+        s.control.trim = "own"
+        for x in s.surfaces:
+            x.neutral = r["zero"]["angles"][x.id]
+        r = build.report(s, mesh)
+        assert r["zero"]["hands_off"] == pytest.approx(fast, rel=0.05)
+        spec.save(s)
+        own = FDMSource(lookup("wing"))
+        own.reset("air")
+        assert np.all(own.base_trim == 0)
+        a = auto.vehicle.mix_surfaces(jnp.array([*auto.base_trim, 0.0]) * 0)
+        b = own.vehicle.mix_surfaces(jnp.zeros(4))
+        assert np.all(a == 0)
+        np.testing.assert_allclose(np.degrees(b), [x.neutral for x in s.surfaces], atol=1e-3)
+        # The report leaves out small things (the slipstream), so its angles differ a little.
+        flown = -float(auto.base_trim[1]) * s.control.pitch
+        assert flown == pytest.approx(r["zero"]["angles"][s.surfaces[0].id], abs=0.3)
+        # That is a few degrees of pitch, against a start that was trimmed exactly.
+        assert hands_off(s, mesh, fast) < min(6, 0.7 * at_cruise)
+    finally:
+        spec.save(first)
+
+
+def test_simple_thrust_unit(hangar):
+    s, mesh = spec.load("wing"), spec.load_mesh("wing")
+    first = s.model_copy(deep=True)
+    try:
+        motor = s.of("motor")[0]
+        unit = spec.Part(id="unit", kind="thruster", name="Unit", mass=0.1, size=(0.04, 0.03, 0.03),
+                         pos=motor.pos, data={"t0": 0.0, "t1": 6.0})  # fmt: skip
+        both = s.model_copy(update={"parts": [*s.parts, unit]})
+        assert any("not both" in p for p in build.report(both, mesh)["problems"])
+        s.of("battery")[0].kind = "ballast"  # it needs none, but its weight balances the wing
+        s.parts = [unit, *(p for p in s.parts if p.kind not in ("motor", "esc"))]
+        r = build.report(s, mesh)
+        assert r["ready"], r["problems"]
+        assert r["power"] == {"thrust": 6.0} and r["endurance"] is None
+        spec.save(s)
+        src = FDMSource(lookup("wing"))
+        src.reset("air")
+        thr = float(src._trim_cmd.sticks[3])
+        for _ in range(180):
+            f = src.step(ControlFrame(sticks=[0, 0, 0, thr]), 1 / 60)
+        assert f["height_agl"] == pytest.approx(60, abs=2.0)
+
+        v, env = src.vehicle, Environment.make()
+
+        def height(t1):
+            w = eqx.tree_at(lambda x: x.prop.T1, v, t1)
+            cmd = Command.make(throttle=thr)
+            out, _ = substeps(w, env, src.state, cmd, jax.random.PRNGKey(0), 1 / 240, 60)
+            return out.rb.vel[0]
+
+        g = jax.grad(height)(v.prop.T1)
+        assert np.all(np.isfinite(g)) and np.all(np.asarray(g) > 0)
+        many = jax.vmap(height)(jnp.array([[4.0], [6.0], [8.0]]))
+        assert np.all(np.diff(np.asarray(many)) > 0)
+    finally:
+        spec.save(first)
 
 
 def test_moving_weight_needs_no_new_aerodynamics(hangar):
