@@ -8,6 +8,7 @@ dependencies = [
     "jax>=0.4.30",            # CPU build by default (Linux, WSL, Windows, macOS)
     "equinox>=0.11",
     "numpy>=1.26",
+    "scipy>=1.11",            # aircraft editor (hangar/): geometry, vortex lattice
     "fastapi>=0.110",
     "uvicorn[standard]>=0.29",
     "pydantic>=2.6",
