@@ -200,7 +200,8 @@ function partDetails(ed, f, p, quad) {
   const sizes = h("div", {}, h("h4", { text: "Size" }), ...[["Length", 0], ["Width", 1], ["Height", 2]].map(([label, i]) => f.number({ label, unit: "mm", key: `${id} size`, scale: 1000, digits: 1, min: 0.1, get: () => now().size[i], set: (v, d) => { inDoc(d).size[i] = v; } })));
   if (p.kind !== "chase") { box.append(sizes); f.live(() => sizes.classList.toggle("hidden", !now().airflow && !["ballast", "thruster"].includes(p.kind))); }
   if (p.kind === "thruster") box.append(h("h4", { text: "Thrust" }), data("At 0 % throttle", "t0", "N", 2, 0), data("At 100 % throttle", "t1", "N", 2, 0),
-    h("p", { class: "hint", text: "A straight line in between, at any airspeed. For early designs: replace it by a motor and a propeller once you know which." }));
+    f.number({ label: "No thrust left at", unit: "m/s", key: `${id} v0`, digits: 1, min: 0, get: () => now().data.v0 || 0, set: (v, d) => { inDoc(d).data.v0 = v; }, hint: "Airspeed. 0: the thrust is the same at any speed." }),
+    h("p", { class: "hint", text: "A straight line in between. For early designs: replace it by a motor and a propeller once you know which." }));
   if (["motor", "thruster"].includes(p.kind)) {
     if (p.kind === "motor" && !p.propeller) box.append(propellerRow(ed, f, id, now, inDoc));
     if (!quad) {

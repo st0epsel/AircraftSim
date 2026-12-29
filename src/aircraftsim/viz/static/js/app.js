@@ -6,7 +6,7 @@ import { ControlsWindow } from "./controls.js";
 import { StartWindow } from "./start.js";
 import { Settings, bindSelect, buildChoices } from "./settings.js";
 import { Menu, spawnName } from "./menu.js";
-import { Ghosts, ResultWindow, buildGhostPage, formatTime } from "./race.js";
+import { Ghosts, ResultWindow, buildGhostPage, formatTime, startOf } from "./race.js";
 import { ClassicHud, drawSticks } from "./hud/classic.js";
 import { FpvHud } from "./hud/fpv.js";
 import { LightHud } from "./hud/light.js";
@@ -14,6 +14,7 @@ import { LiveView } from "./views/live.js";
 import { Analyze } from "./analyze.js";
 import { Editor } from "./editor/editor.js";
 import { Controllers } from "./controllers.js";
+import { CodeWatch, CodeWindow } from "./code.js";
 import { api } from "./api.js";
 
 const $ = (id) => document.getElementById(id);
@@ -73,9 +74,11 @@ async function tune() {
 }
 $("btn-tune").addEventListener("click", (e) => { e.target.blur(); tune(); });
 const ghosts = new Ghosts(live.ghosts);
-const results = new ResultWindow({ again: () => restart(), menu: () => goHome() });
+const results = new ResultWindow({ again: () => flyAgain(), reset: () => restart(), menu: () => goHome() });
 const controls = new ControlsWindow(input);
 controls.title = () => ((hello && hello.vehicles.find((v) => v.name === input.aircraft)) || { title: input.aircraft }).title;
+const codeWindow = new CodeWindow(keys), watch = new CodeWatch();
+for (const id of ["btn-code", "menu-code"]) $(id).addEventListener("click", (e) => { e.currentTarget.blur(); if (hello && hello.current) openWindow("code"); });
 const startWindow = new StartWindow({
   start: () => go(), reset: () => restart(), menu: () => goHome(),
   controls: () => openWindow("controls"), settings: () => openWindow("settings"),
@@ -195,16 +198,15 @@ const windowOpen = () => !!document.querySelector("dialog[open]");
 function openWindow(id) {
   pause();
   if (id === "controls") controls.open();
+  else if (id === "code") codeWindow.open(hello.current, hello.info.title);
   else if (!$(id).open) $(id).showModal();
 }
 let loading = null; // the aircraft that was asked for; the server knows it, too
-let relaunch = false; // the aircraft was changed on the game screen: wait at the start with the new one
 function showLoading(name) {
   loading = name;
   menu.setLoading(name && (hello.vehicles.find((x) => x.name === name) || menu.own.find((x) => x.name === name) || { name, title: name }));
 }
 function selectVehicle(name) {
-  relaunch = phase !== "menu";
   showLoading(name);
   toast(`loading ${name} (first time compiles, a few seconds)…`);
   link.send({ type: "vehicle", name, spawn: $("spawn").value });
@@ -262,14 +264,6 @@ link.on("close", () => { $("st-ws").textContent = "offline"; $("st-ws").classNam
 link.on("loading", (m) => { if (hello) showLoading(m.name); }); // perhaps chosen in another window
 link.on("hello", (m) => {
   hello = m;
-  const sel = $("vehicle");
-  sel.innerHTML = "";
-  for (const v of m.vehicles || []) {
-    const o = document.createElement("option");
-    o.value = v.name; o.textContent = v.title; sel.appendChild(o);
-  }
-  if (m.current) sel.value = m.loading || m.current;
-  sel.disabled = !(m.vehicles || []).length;
   const quad = !!m.info && m.info.kind === "multirotor";
   $("btn-tune").classList.toggle("hidden", !quad);
   if (designer.docked && !(quad && designer.quad === m.current)) designer.dock(false);
@@ -291,11 +285,11 @@ link.on("hello", (m) => {
     shownWorld = m.world.name;
     menu.update(m, $("spawn").value);
     $("ghosts-world").textContent = m.world.title;
-    if (m.info) ghosts.refresh(m.world.name, m.current);
+    ghosts.code = m.code || null;
+    if (m.info) ghosts.refresh(m.world.name, m.current, $("spawn").value);
     if (phase === "menu") analyze.card(m.world);
   }
-  if (arrived && ((relaunch && phase !== "menu") || flyNext)) { flyNext = false; toStart(); }
-  if (!m.loading) relaunch = false;
+  if (arrived && flyNext) { flyNext = false; toStart(); }
   resetDisplays();
 });
 let shownWorld = null;
@@ -330,6 +324,7 @@ link.on("frame", (f) => {
   if (f.crash) $("st-crash").title = f.crash.msg;
   $("st-gates").textContent = raceText(race);
   $("st-gates").className = `pill race${!race ? " hidden" : race.valid ? "" : " bad"}`;
+  watch.update(f);
   live.setRace(race);
   live.ghostStart = ghostStart(f);
   live.update(f);
@@ -351,26 +346,28 @@ link.on("event", (m) => {
 });
 
 // ---------------------------------------------------------------- header controls
-$("vehicle").addEventListener("change", (e) => { selectVehicle(e.target.value); e.target.blur(); });
 $("btn-reset").addEventListener("click", (e) => { e.target.blur(); restart(); });
 $("spawn").addEventListener("change", (e) => { menu.setSpawn(e.target.value); e.target.blur(); restart(); });
 $("btn-pause").addEventListener("click", (e) => { e.target.blur(); if (phase === "paused") go(); else pause(); });
 $("chk-record").addEventListener("change", (e) => link.send({ type: "record", value: e.target.checked }));
 function doReset() {
   link.send({ type: "reset", spawn: $("spawn").value });
-  live.clearTrail(); resetDisplays();
-  if (ghosts.stale) ghosts.refresh();
+  live.clearTrail(); resetDisplays(); watch.clear();
+  if (ghosts.stale || ghosts.start !== startOf($("spawn").value)) ghosts.refresh(undefined, undefined, $("spawn").value);
 }
 function resetDisplays() { for (const d of Object.values(fpv)) d.reset(); } // greatest height, start point
-// A race goes back to its start gate and waits there. Any other flight starts again at once.
+const timedStart = () => ["gate", "floor"].includes($("spawn").value);
+// A race goes back to its start and waits there. Any other flight starts again at once.
 function restart() {
-  if ((phase !== "flying" && phase !== "over") || $("spawn").value === "gate") return toStart();
+  if ((phase !== "flying" && phase !== "over") || timedStart()) return toStart();
   if (phase === "over") setPhase("flying");
   doReset();
 }
+// After a flight: the next one, from the start position and with the countdown.
+function flyAgain() { toStart(); go(); }
 input.active = () => phase !== "menu" && !windowOpen();
 input.onAction = (id) => {
-  if (id === "start") { if (tab === "live") go(); }
+  if (id === "start") { if (tab === "live") { if (phase === "over") flyAgain(); else go(); } }
   else if (id === "pause") pause();
   else if (id === "reset") restart();
   else if (id === "camera") settings.next("camera");
@@ -424,6 +421,7 @@ function loop(now) {
   else if (tab === "analyze") analyze.render(dt);
   else if (tab === "editor") editor.frame(dt, c);
   if (phase === "ready" || phase === "paused") { if (tab === "live" && !windowOpen()) startWindow.update(c.sticks[3]); }
+  else if (phase === "over" && tab === "live" && !windowOpen()) results.update(c.sticks[3]);
   if (controls.isOpen) controls.update(c);
   requestAnimationFrame(loop);
 }

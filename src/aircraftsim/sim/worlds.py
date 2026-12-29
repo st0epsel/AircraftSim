@@ -17,6 +17,8 @@ from .gates import Gate
 from .obstacles import Box, Cylinder
 from .race import course_id, course_line, curvature, flown, is_course
 
+MIN_FLOOR_DISTANCE = 3.0  # [m] from the start gate to the start on the floor behind it
+
 
 @dataclass(frozen=True)
 class Flag:
@@ -68,6 +70,16 @@ class World:
     def start(self) -> tuple[tuple[float, float, float], float] | None:
         """Position and heading of an aircraft placed in the start gate."""
         return (self.gates[0].center, self.gates[0].heading) if self.course else None
+
+    @cached_property
+    def floor_start(self) -> tuple[tuple[float, float, float], float] | None:
+        """Place on the ground behind the start gate and heading, for aircraft that take off
+        vertically. As far back as the gate is high, so the way up to it rises by 45 degrees."""
+        if self.start is None:
+            return None
+        (n, e, d), heading = self.start
+        back = max(MIN_FLOOR_DISTANCE, -d)
+        return (n - back * math.cos(heading), e - back * math.sin(heading), 0.0), heading
 
     @property
     def loop(self) -> tuple[Gate, ...]:
@@ -392,6 +404,13 @@ def _river():
     return Patch("water", (*left, *right[::-1]))
 
 
+def _bank():
+    """Gravel in the river, for the start on the floor behind the start gate."""
+    n, e, back = ALPINE[0].center[0], ALPINE[0].center[1], -ALPINE[0].center[2]
+    ring = [math.radians(a) for a in range(0, 360, 30)]
+    return Patch("sand", tuple((n - back + 5 * math.cos(a), e + 3.5 * math.sin(a)) for a in ring))
+
+
 # ------------------------------------------------------------------------- city
 CITY = make_course(
     [(0, 0, 20, 0), (100, 0, 14, 0), (150, 50, 24, 90), (150, 150, 34, 90), (200, 200, 22, 0),
@@ -539,7 +558,7 @@ WORLDS: dict[str, World] = {
             gates=ALPINE,
             obstacles=_alpine(),
             suits=(*SMALL_WINGS, *QUADS),
-            patches=(_river(),),
+            patches=(_river(), _bank()),
             runway=False,
             trees=False,
             pilot_pos=(20.0, -12.0, -1.7),

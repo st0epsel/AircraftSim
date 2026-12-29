@@ -11,6 +11,7 @@ import { Motion, Smooth, eulerOf } from "./motion.js";
 const TRAIL_N = 3000;
 
 const FOV = 60; // vertical, degrees
+const QUAD_TILT = 25; // degrees up, for quads without an FPV camera of their own
 const MIN_WIDTH = 1 / 20; // ground pilot: zoom in when the aircraft is smaller than this share of the width...
 const MAX_ZOOM = 5; // ...up to this factor
 
@@ -73,7 +74,7 @@ export class LiveView {
     this.size = this.vehicle.userData.size || 2;
     this.isMultirotor = isMultirotor(visual || {});
     this.eye = this.vehicle.userData.eye; // cockpit camera, forward / right / down of the CG
-    const { fpv, chase } = this.vehicle.userData.cameras || {}, quat = (rot) => frdQuatToThree(partQuat(rot));
+    const { fpv = this.isMultirotor ? { pos: this.eye || [this.size * 0.25, 0, -this.size * 0.05], rot: [0, QUAD_TILT, 0], fov: FOV } : null, chase } = this.vehicle.userData.cameras || {}, quat = (rot) => frdQuatToThree(partQuat(rot));
     this.fpv = fpv ? { ...fpv, quat: quat(fpv.rot) } : null;
     // A following camera that doesn't look at the aircraft: by how much it is turned away.
     this.follow = chase ? { ...chase, off: chase.aim ? null : quat(aimAt(chase.pos, [0, 0, 0])).invert().multiply(quat(chase.rot)) } : null;

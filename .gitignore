@@ -8,5 +8,6 @@ build/
 dist/
 logs/
 /hangar/
+/controllers/
 *.rrd
 .ipynb_checkpoints/

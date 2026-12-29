@@ -23,7 +23,7 @@ A **world** is what surrounds the aircraft: obstacles, [gates](gates.md), decora
 
 *Small aeroplanes* are the Aerosonde, the flying wing and the three [shipped aircraft](aircraft-editor.md#8-shipped-aircraft): Ultra Stick, racing wing and pylon racer.
 
-Every world except `flat` has a [race course](races.md): a start gate, intermediate gates and a finish gate. The coast is a closed loop: its start gate is also the finish.
+Every world except `flat` has a [race course](races.md): a start gate, intermediate gates and a finish gate. The coast is a closed loop: its start gate is also the finish. The place on the floor behind the start gate, where [multirotors start](races.md#2-the-start), is dry and free of obstacles in every world; in the alpine valley it is a gravel bank in the river.
 
 | Course | Gates (with start and finish) | Opening [m] | Length [m] | Tightest turn [m] | Time of the computed line |
 |---|---|---|---|---|---|

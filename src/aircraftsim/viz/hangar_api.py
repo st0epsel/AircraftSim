@@ -324,7 +324,7 @@ def create_router(session=None) -> APIRouter:
     @guarded
     def duplicate(name: str, request: Request, data: Json):
         may_write(request)
-        title = str(data.get("title", "")).strip() or f"{store.load(name).title} (copy)"
+        title = str(data.get("title", "")).strip() or f"{store.source_title(name)} (copy)"
         return {"name": store.duplicate(name, title[:80], RESERVED).name}
 
     # ------------------------------------------------------------------------------ model

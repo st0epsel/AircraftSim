@@ -76,9 +76,12 @@ def curvature(line: np.ndarray) -> np.ndarray:
     return (d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0]) / speed**3
 
 
-def guide_run(gates, kind: str, cruise_speed: float, rate_hz: float = 20.0, laps: int = 0) -> dict:
+def guide_run(
+    gates, kind: str, cruise_speed: float, rate_hz: float = 20.0, laps: int = 0, floor=None
+) -> dict:
     """The course line flown at constant speed as ``{t, pos, quat, time, splits}``, banked
-    like a coordinated turn. It is computed, not flown: a guide, not a proof of feasibility."""
+    like a coordinated turn. It is computed, not flown: a guide, not a proof of feasibility.
+    ``floor``: a place to start from, with a straight climb into the start gate."""
     n, order = len(gates), flown(gates, laps)
     line = course_line(order, step=0.5)
     ds = np.linalg.norm(np.diff(line, axis=0), axis=1)
@@ -103,10 +106,20 @@ def guide_run(gates, kind: str, cruise_speed: float, rate_hz: float = 20.0, laps
         split_name(gates, k % n if laps else k, k, laps) | {"time": float(s[i] / v)}
         for k, i in enumerate(passed, start=1)
     ]
+    quat = quat_from_euler(roll, pitch, yaw)
+    if floor is not None:
+        climb = float(np.linalg.norm(pos[0] - floor)) / v
+        ahead = np.linspace(0.0, 1.0, math.ceil(climb * rate_hz) + 1)[:-1]
+        level = quat_from_euler(0.0, 0.0, gates[0].heading)
+        t = np.concatenate([ahead * climb, t + climb])
+        pos = np.concatenate([floor + ahead[:, None] * (pos[0] - floor), pos])
+        quat = np.concatenate([np.tile(level, (len(ahead), 1)), quat])
+        for split in splits:
+            split["time"] += climb
     return {
         "t": t.tolist(),
         "pos": pos.tolist(),
-        "quat": quat_from_euler(roll, pitch, yaw).tolist(),
+        "quat": quat.tolist(),
         "time": splits[-1]["time"],
         "splits": splits,
         "speed": v,
@@ -139,13 +152,19 @@ def quat_from_euler(roll, pitch, yaw) -> np.ndarray:
 class RaceDetector:
     """One run through a course.
 
-    ``standing``: the aircraft was placed in the start gate, so the clock starts at t = 0 and
-    the run can become a personal best. Otherwise the clock starts when the aircraft flies
-    through the start gate, and the run is practice.
+    ``standing``: the aircraft was placed in the start gate, or with ``floor`` on the ground
+    behind it, so the clock starts at t = 0 and the run can become a personal best. From the
+    floor the start gate has to be flown through first. Otherwise the clock starts when the
+    aircraft flies through the start gate, and the run is practice.
     """
 
     def __init__(
-        self, gates: tuple[Gate, ...], standing: bool, best: dict | None = None, laps: int = 0
+        self,
+        gates: tuple[Gate, ...],
+        standing: bool,
+        best: dict | None = None,
+        laps: int = 0,
+        floor: bool = False,
     ):
         if not is_course(gates, laps):
             raise ValueError("a course needs a start gate, plain gates and a finish gate")
@@ -157,7 +176,7 @@ class RaceDetector:
         self.standing = standing
         self.best = best  # personal best to compare with: {"time", "splits": [{"time"}, ...]}
         self.t0: float | None = 0.0 if standing else None
-        self.next = 1 if standing else 0
+        self.next = 1 if standing and not floor else 0
         self.splits: list[dict] = []
         self.early: set[int] = set()  # flown through before their turn
         self.missed: list[str] = []  # gates left out in earlier laps
@@ -183,10 +202,12 @@ class RaceDetector:
             if p["direction"] < 0:
                 if self.running and i > 0:
                     events.append(self._event(p, f"{p['gate']}: wrong way", False))
-            elif i == 0 and (self.t0 is None or not self.laps):
-                if self.t0 is None:
-                    self.t0, self.next = p["t_cross"], 1
-                    events.append(self._event(p, "clock started", True))
+            elif i == 0 and (self.next == 0 or not self.laps):
+                if self.next == 0:
+                    msg = "start gate" if self.running else "clock started"
+                    self.t0 = self.t0 if self.running else p["t_cross"]
+                    self.next = 1
+                    events.append(self._event(p, msg, True))
             elif not self.running:
                 continue
             elif i == self.order[self.next]:
@@ -211,8 +232,9 @@ class RaceDetector:
                     self.early.clear()
                     self.next = end + 1
                     events.append(self._event(p, "gates missed: the run does not count", False))
-            elif i > self.order[self.next] > 0:
-                self.early.add(i)
+            elif i > self.order[self.next] and (self.next == 0 or self.order[self.next] > 0):
+                if self.next:  # before the start gate nothing counts yet
+                    self.early.add(i)
                 want = self.gates[self.order[self.next]].name
                 events.append(self._event(p, f"{p['gate']} too early: {want} comes first", False))
         return events

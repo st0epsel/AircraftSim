@@ -19,6 +19,7 @@ export const FUNCTIONS = {
   arm: ["switches", "Arm", "Flip the switch to armed."],
   flaps: ["switches", "Flaps", "Flip the switch to flaps out."],
   brake: ["switches", "Brake", "Flip the switch to brake on."],
+  code: ["switches", "Own code flies", "Flip the switch to where your own code flies."],
   start: ["shortcuts", "Start / continue", "Press the button or flip the switch."],
   pause: ["shortcuts", "Pause", "Press the button or flip the switch."],
   reset: ["shortcuts", "Reset", "Press the button or flip the switch."],
@@ -62,7 +63,7 @@ export class Input {
     this.held = new Map(); // keys that are down -> [the function they work, the combination]
     this.alone = null; // a modifier that was pressed, with nothing else so far
     this.onKey = null; // told about every key press that arrives (keyboard page)
-    this.kb = { throttle: 0, mode: 0, arm: 1, flaps: 0, trim: 0, roll: 0, pitch: 0, yaw: 0 };
+    this.kb = { throttle: 0, mode: 0, arm: 1, flaps: 0, code: 1, trim: 0, roll: 0, pitch: 0, yaw: 0 };
     this.calibrating = null;
     this.learning = null;
     this.capture = null; // the next key goes to this function (keyboard page)
@@ -160,6 +161,7 @@ export class Input {
       case "mode_manual": k.mode = 0; break;
       case "mode_stable": k.mode = 1; break;
       case "arm": k.arm = k.arm ? 0 : 1; break;
+      case "code": k.code = k.code ? 0 : 1; break;
       case "flaps": k.flaps = k.flaps ? 0 : 1; break;
       case "trim_up": k.trim += 0.01; break;
       case "trim_down": k.trim -= 0.01; break;
@@ -292,6 +294,7 @@ export class Input {
       mode: sw("mode", k.mode),
       trim: [0, k.trim, 0],
       aux: [Math.max(sw("brake", 0), this.down("brake")), sw("flaps", k.flaps), sw("arm", k.arm), 0],
+      code: !!sw("code", k.code),
     };
     // Shortcut switches act when they are switched on, not when they are found switched on.
     for (const id of SHORTCUTS) {

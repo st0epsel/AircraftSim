@@ -13,6 +13,7 @@ function el(tag, cls, text) {
   return e;
 }
 const MAP_KEY = "aircraftsim.review.map"; // how opaque the map is in the 3D view, in %
+const SIZE_KEY = "aircraftsim.review.size"; // largest dimension of the aircraft, in % of the map
 const VIEWS = ["both", "cube", "top"];
 const OUTCOME = { finished: "finished", failed: "run failed", crashed: "crashed" };
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -46,6 +47,13 @@ export class Analyze {
     try { map.value = localStorage.getItem(MAP_KEY) ?? 50; } catch { /* no storage */ }
     map.addEventListener("input", () => { show(); try { localStorage.setItem(MAP_KEY, map.value); } catch { /* no storage */ } });
     show();
+    const size = $("an-size"), resize = () => {
+      for (const view of [this.cube, this.top, this.mini]) view.setAircraftSize(size.value / 100);
+      $("an-size-value").textContent = `${size.value} %`;
+    };
+    try { size.value = localStorage.getItem(SIZE_KEY) ?? 5; } catch { /* no storage */ }
+    size.addEventListener("input", () => { resize(); try { localStorage.setItem(SIZE_KEY, size.value); } catch { /* no storage */ } });
+    resize();
     // The aircraft menu closes with a click anywhere else.
     addEventListener("pointerdown", (e) => { if (!$("an-aircraft").contains(e.target)) $("an-aircraft").open = false; });
     document.querySelectorAll("#an-views button").forEach((b) => b.addEventListener("click", () => this.setView(b.dataset.view)));

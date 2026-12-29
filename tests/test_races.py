@@ -24,6 +24,7 @@ from aircraftsim.sim.race import (
     quat_from_euler,
 )
 from aircraftsim.sim.worlds import WORLDS, World, make_course
+from aircraftsim.sources.fdm_source import FDMSource
 from aircraftsim.viz.protocol import ControlFrame, VehicleInfo
 from aircraftsim.viz.recorder import Recorder, load_log, write_batch
 from aircraftsim.viz.runs import RunStore
@@ -185,6 +186,37 @@ def test_flying_start_is_practice():
     assert race.state(3.0)["clock"] is None and race.state(3.0)["passed"] == []
 
 
+def test_start_from_the_floor():
+    """The clock runs from the beginning, and the start gate has to be flown through first."""
+    race = RaceDetector(ROW, standing=True, floor=True)
+    assert race.running and race.state(0.0)["next"] == 0 and race.state(0.0)["passed"] == []
+
+    def run(points, **kw):
+        det, race = GateDetector(kw.get("gates", ROW)), RaceDetector(
+            kw.get("gates", ROW), True, kw.get("best"), kw.get("laps", 0), floor=True)  # fmt: skip
+        det.reset(points[0])
+        events = []
+        for k, p in enumerate(points[1:], start=1):
+            events += race.update(det.update(0.1 * k, p))
+        return race, events
+
+    race, events = run(north(-15, -5, 5, 15, 25, 35))
+    assert [e["msg"].split("  ")[0] for e in events] == ["start gate", "gate 1", "gate 2", "finish"]
+    assert race.result["ok"] and not race.result["practice"] and race.result["new_best"]
+    assert np.isclose(race.result["time"], 0.45) and len(race.splits) == 3
+
+    race, events = run([(-15, 9, -10), (5, 9, -10)] + north(5, 15, 25, 35))  # past the start gate
+    assert "too early: start comes first" in events[0]["msg"]
+    assert not race.result["ok"] and race.result["problems"][0] == "start missed"
+    # Back to it, and the gate that was flown through before it counts the second time.
+    around = [(-5, 9, -10)]
+    path = [(5, 9, -10)] + north(5, 15) + [(15, 9, -10)] + around + north(-5, 5, 15, 25, 35)
+    assert run(path)[0].result["ok"]
+
+    race, _ = run([(-9.0, 0.0, -10.0)] + square(0, 1, 2, 3, 0, 1, 2, 3, 0), gates=SQUARE, laps=2)
+    assert race.result["ok"] and len(race.splits) == 8
+
+
 def test_deltas_and_new_best():
     path = north(0, 5, 15, 25, 35)
     times = [s["time"] for s in fly(path)[0].splits]
@@ -242,10 +274,45 @@ def test_every_course_is_clear_for_its_aircraft(world):
         assert np.allclose(np.linalg.norm(run["quat"], axis=1), 1.0)
 
 
+def _inside(p, outline):
+    """Is a point (north, east) inside a polygon?"""
+    within = False
+    for (a, b), (x, y) in zip(outline, (*outline[1:], outline[0]), strict=True):
+        if (b > p[1]) != (y > p[1]) and p[0] < (x - a) * (p[1] - b) / (y - b) + a:
+            within = not within
+    return within
+
+
+@pytest.mark.parametrize("world", COURSES, ids=lambda w: w.name)
+def test_floor_start_is_dry_and_the_way_to_the_gate_is_free(world):
+    pos, heading = world.floor_start
+    ground = world.ground
+    for patch in world.patches:  # the last one is on top
+        ground = patch.ground if _inside(pos, patch.outline) else ground
+    assert ground != "water" and pos[2] == 0.0
+    back = math.dist(pos[:2], world.gates[0].center[:2])
+    assert back == pytest.approx(max(3.0, -world.gates[0].center[2]))
+    run = guide_run(world.gates, "multirotor", 12.0, 60.0, world.laps, floor=pos)
+    assert run["pos"][0] == [*pos] and run["t"][0] == 0.0 and min(np.diff(run["t"])) > 0
+    half = 0.2 * np.array([[1, 1, 0], [-1, 1, 0], [-1, -1, 0], [1, -1, 0]])
+    obst, det = ObstacleDetector(world.shapes(), half), GateDetector(world.gates)
+    race = RaceDetector(world.gates, True, laps=world.laps, floor=True)
+    obst.reset(run["pos"][0], run["quat"][0])
+    det.reset(run["pos"][0])
+    for t, p, q in zip(run["t"][1:], run["pos"][1:], run["quat"][1:], strict=True):
+        assert obst.update(t, p, q) == [], t
+        race.update(det.update(t, p))
+    assert race.next >= len(world.gates) - 1 and race.state(0)["valid"]
+    # The clock of the computed line and its splits include the climb.
+    plain = guide_run(world.gates, "multirotor", 12.0, 60.0, world.laps)
+    climb = math.dist(pos, world.gates[0].center) / run["speed"]
+    assert run["time"] - plain["time"] == pytest.approx(climb)
+
+
 # ------------------------------------------------------------------- store
-def save(store, time, world="gates", vehicle="flying_wing", course=None):
+def save(store, time, world="gates", vehicle="flying_wing", course=None, **more):
     meta = {"world": world, "course": course or WORLDS[world].course, "vehicle": vehicle,
-            "title": vehicle, "visual": {}, "time": time, "splits": []}  # fmt: skip
+            "title": vehicle, "visual": {}, "time": time, "splits": [], **more}  # fmt: skip
     samples = [(0.1 * i, (i, 0, -9), (1, 0, 0, 0)) for i in range(5)]
     return f"run/{store.save(meta, samples).name}"
 
@@ -264,6 +331,20 @@ def test_store_sorts_filters_and_survives_bad_files(tmp_path):
     assert st.runs("flat") == [] and st.runs("nowhere") == []
     run = st.load(fast, "gates", "flying_wing")
     assert run["time"] == 60.0 and len(run["t"]) == len(run["pos"]) == len(run["quat"]) == 5
+
+
+def test_personal_bests_per_start_position(tmp_path):
+    st = RunStore(tmp_path)
+    old = save(st, 60.0, vehicle="quad_x250")  # from before there was a start on the floor
+    gate = save(st, 55.0, vehicle="quad_x250", start="gate")
+    assert st.best("gates", "quad_x250", "floor") is None
+    floor = save(st, 65.0, vehicle="quad_x250", start="floor")
+    assert st.best("gates", "quad_x250")["id"] == gate
+    assert st.best("gates", "quad_x250", "floor")["id"] == floor
+    assert next(r for r in st.runs("gates") if r["id"] == old)["start"] == "gate"
+    up = st.load("guide", "gates", "quad_x250", "floor")
+    assert up["pos"][0] == [20.0, 0.0, 0.0]
+    assert st.trajectories("gates", "quad_x250", "floor")[0]["time"] == up["time"]
 
 
 def test_guide_and_bad_ids(tmp_path):
@@ -412,6 +493,33 @@ def test_session_times_and_stores_a_run(session):
     assert [round(r["time"], 1) for r in s.runs.runs("row")] == [1.5, 1.9]
 
 
+def test_session_floor_start(session, monkeypatch):
+    """The default of multirotors: on the floor, with a clock and a ranking of its own."""
+    s = session
+    assert "floor" not in s.spawns()
+    quad = RowSource()
+    quad.info = RowSource.info.model_copy(update={"kind": "multirotor"})
+
+    def reset(spawn="air", start=None):
+        quad.spawn, quad.t = spawn, 0.0
+        quad.pos = [start[0][0], 0.0, -10.0] if start else [-15.0, 0.0, -10.0]
+        return quad._frame()
+
+    monkeypatch.setattr(quad, "reset", reset)
+    s._sources["quad"] = quad
+    s.select("quad", "gate")  # the start of the plane before is not taken over
+    assert s.spawns() == ["floor", "gate", "air"] and s.spawn == "floor"
+    assert s.last_frame["pos"][0] == -10.0 and s.last_frame["race"]["clock"] == 0.0
+    events, f = drive(s, 2.2)
+    assert f["race"]["result"]["ok"] and f["race"]["result"]["new_best"]
+    assert math.isclose(f["race"]["result"]["time"], 2.0, abs_tol=0.01)
+    assert s.runs.best("row", "quad", "floor") and s.runs.best("row", "quad") is None
+    s.reset("gate")
+    assert s.spawn == "gate" and s.race.next == 1 and s.race.best is None
+    s.select("fake", "floor")
+    assert s.spawn == "gate"
+
+
 def test_session_strike_and_practice_are_not_stored(session):
     s = session
     events, f = drive(s, 0.09, roll=1.0)  # 1.6 m to the right: the wing tip hits the frame
@@ -523,3 +631,13 @@ def test_flying_wing_starts_trimmed_in_the_start_gate(tmp_path):
         f = s.tick()[-1]
     assert f["race"]["clock"] == pytest.approx(1.0, abs=1e-3) and f["crash"] is None
     assert abs(f["pos"][0] - 5) < 0.5 and f["pos"][1] > 15 and abs(f["pos"][2] + 30) < 2
+
+
+def test_quad_rests_on_the_floor_behind_the_gate():
+    src = FDMSource(lookup("quad_x250"))
+    world = WORLDS["canyon"]
+    f = src.reset("floor", world.floor_start)
+    assert src.spawn == "floor" and f["pos"][:2] == [-18.0, 0.0] and f["contact"]["on_ground"]
+    assert abs(f["pos"][2]) < 0.1 and np.linalg.norm(f["vel_ned"]) < 1e-3
+    turned = src.reset("floor", ((5.0, 7.0, 0.0), math.pi / 2))
+    assert turned["pos"][:2] == [5.0, 7.0] and np.isclose(turned["euler"][2], math.pi / 2)

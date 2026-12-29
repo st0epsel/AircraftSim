@@ -1,5 +1,7 @@
 """Battery, ESC and motors (docs/concepts/electric-power.md)."""
 
+import dataclasses
+
 import equinox as eqx
 import jax
 import jax.numpy as jnp
@@ -167,6 +169,9 @@ def test_simple_thrust_is_linear_in_the_throttle():
     np.testing.assert_allclose(end(0.0), [1, 0], atol=1e-4)
     np.testing.assert_allclose(end(0.25), [3, 1], atol=1e-4)
     np.testing.assert_allclose(end(1.0, va=30.0), [9, 4], atol=1e-4)
+    f = dataclasses.replace(d, fade=one(1 / 60, 0.0))  # the first one loses thrust with speed
+    np.testing.assert_allclose(run(f, 1.0, 1.0, va=30.0)[1][0][-1], [4.5, 4], atol=0.01)
+    np.testing.assert_allclose(run(f, 1.0, 1.0, va=90.0)[1][0][-1], [0, 4], atol=0.01)
     slow = run(d, 1.0, 0.05)[1][0][-1]  # after one time constant: 63 %
     np.testing.assert_allclose(slow, [1 + 8 * 0.632, 4 * 0.632], rtol=0.03)
     g = eqx.filter_grad(lambda d: jnp.sum(run(d, 0.5, 1.0)[1][0][-1]))(d)

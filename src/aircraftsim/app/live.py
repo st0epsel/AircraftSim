@@ -14,11 +14,14 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from ..aircraft import entries, entry_stats, lookup, stats
+from ..control import program
 from ..hangar import controllers
+from ..hangar.spec import editable
 from ..sim.crash import CrashDetector
 from ..sim.gates import GateDetector
 from ..sim.obstacles import ObstacleDetector
 from ..sim.race import RaceDetector
+from ..sim.surroundings import Surroundings
 from ..sim.worlds import DEFAULT_WORLD, WORLDS
 from ..viz.protocol import ControlFrame
 from ..viz.recorder import Recorder
@@ -67,6 +70,7 @@ class LiveSession:
         self.gate_detector = GateDetector()
         self.obstacle_detector = ObstacleDetector()
         self.world = WORLDS[world]
+        self.surroundings = Surroundings(self.world)
         self.runs = RunStore(log_dir)
         self.race: RaceDetector | None = None
         self._run: list[tuple] = []  # (t, pos, quat) of the current race run
@@ -108,7 +112,7 @@ class LiveSession:
             "description": e.description,
             "stats": entry_stats(e),
             "own": bool(e.extra.get("own")),
-            "copy": bool(e.extra.get("shipped")),  # in the editor's format: can be copied
+            "copy": bool(e.extra.get("shipped")) or editable(e.name),  # there is one to copy
         }
 
     def available(self) -> list[dict]:
@@ -143,6 +147,7 @@ class LiveSession:
             self._sources[name] = src
         self._apply_battery(self._sources[name])
         self._apply_controller(self._sources[name])
+        self._apply_code(name)
         return self._sources[name]
 
     def _apply_battery(self, src):
@@ -159,6 +164,28 @@ class LiveSession:
             src.set_controller(controllers.design_of(entry.name))
         except (KeyError, ValueError, OSError) as e:  # e.g. deleted while it is loaded
             log.warning("controller of %s: %s", entry.name, e)
+
+    def _apply_code(self, name: str, again: bool = False):
+        """The user's own controller for an aircraft (``control/``). ``again``: load it again."""
+        src, ident = self._sources.get(name), program.chosen(name)
+        if not hasattr(src, "set_code"):
+            return
+        now = src.code.ident if src.code is not None else None
+        if again or ident != now:
+            src.set_code(ident, program.values(name))
+
+    def refresh_code(self, name: str):
+        """Another own controller was chosen, or it shall be loaded again: back to the start."""
+        if name not in self._sources:  # it is loaded with the aircraft
+            return
+        with self._lock:
+            self._apply_code(name, again=True)
+            if self._sources[name] is self.source:
+                self._reset_locked()
+        self._pending.append(self.hello())
+
+    def code_of(self, name: str):
+        return getattr(self._sources.get(name), "code", None)
 
     def refresh_controllers(self):
         """Designs were changed: the flying quad gets the new values at once."""
@@ -214,22 +241,29 @@ class LiveSession:
                 return False
             self.loading = None
             did_not_fit = self.source is not None and "gate" not in self.spawns()
+            no_floor = self.source is not None and "floor" not in self.spawns()
             self.source = src
             self.vehicle_name = name
             if did_not_fit and self.world.course:
                 spawn = self.spawns()[0]  # back to the start gate, if this one fits
+            elif no_floor and (spawn or self.spawn) == "gate":
+                spawn = self.spawns()[0]  # from a plane to a quad: its own default
             self._reset_locked(spawn or self.spawn)
         return True
 
     def spawns(self) -> list[str]:
-        """Where the current aircraft can start: in the start gate, if the world has a course
-        and the aircraft fits through, and the aircraft's own spawns."""
+        """Where the current aircraft can start, the default first: in the start gate, if the
+        world has a course and the aircraft fits through, multirotors before that on the floor
+        behind it, and the aircraft's own spawns."""
         own = list(self.source.info.spawns)
         if not self.world.course:
             return own
         visual, gate = self.source.info.visual, self.world.gates[0]
         span = visual.get("span") or 3 * visual.get("arm", 0.0)
-        return ["gate", *own] if gate.width > 1.2 * span else own
+        if gate.width <= 1.2 * span:
+            return own
+        quad = self.source.info.kind == "multirotor"
+        return [*(["floor"] if quad else []), "gate", *own]
 
     def reset(self, spawn: str | None = None):
         with self._lock:
@@ -243,6 +277,8 @@ class LiveSession:
             spawn = offered[0]
         if spawn == "gate":
             frame = self.source.reset("gate", self.world.start)
+        elif spawn == "floor":
+            frame = self.source.reset("floor", self.world.floor_start)
         else:
             frame = self.source.reset(spawn)
         self.spawn = getattr(self.source, "spawn", spawn)
@@ -262,9 +298,13 @@ class LiveSession:
         self.ends, self.over = None, False
         frame["end"] = None
         if self.world.course:
-            best = self.runs.best(self.world.name, self.vehicle_name)
+            floor, standing = self.spawn == "floor", self.spawn in ("gate", "floor")
+            start = "floor" if floor else "gate"
+            code = self.code_of(self.vehicle_name)
+            by = code.ident if code is not None else None
+            best = self.runs.best(self.world.name, self.vehicle_name, start, by)
             self.race = RaceDetector(
-                self.world.gates, self.spawn == "gate", best, laps=self.world.laps
+                self.world.gates, standing, best, laps=self.world.laps, floor=floor
             )
             frame["race"] = self.race.state(frame["t"])
             self._sample_run(frame)
@@ -302,6 +342,9 @@ class LiveSession:
         self._choice += 1  # whatever is being loaded comes too late
         self.recording = False
         self._end_recorder(announce=False)
+        for src in self._sources.values():
+            if getattr(src, "code", None) is not None:
+                src.code.close()
 
     def _event(self, msg: str, **kw):
         self._pending.append({"type": "event", "msg": msg, **kw})
@@ -313,6 +356,7 @@ class LiveSession:
             return
         with self._lock:
             self.world = WORLDS[name]
+            self.surroundings = Surroundings(self.world)
             if self.source is not None:
                 # A course starts in its start gate, unless the aircraft does not fit.
                 self._reset_locked(self.spawns()[0] if self.world.course else None)
@@ -334,6 +378,7 @@ class LiveSession:
             "frame_hz": self.frame_hz,
             "live": True,
             "loading": self.loading,
+            "code": program.chosen(self.vehicle_name),
         }
 
     def handle(self, msg: dict):
@@ -377,7 +422,11 @@ class LiveSession:
             return self.control
         c = self.control
         return ControlFrame(
-            sticks=[0.0, 0.0, 0.0, 0.0], mode=1, trim=c.trim, aux=[0.0, 0.0, c.aux[2], 0.0]
+            sticks=[0.0, 0.0, 0.0, 0.0],
+            mode=1,
+            trim=c.trim,
+            aux=[0.0, 0.0, c.aux[2], 0.0],
+            code=False,
         )
 
     def tick(self) -> list[dict]:
@@ -390,7 +439,17 @@ class LiveSession:
         control = self.effective_control()
         if not (self.paused or self.hold or self.over):
             with self._lock:
+                code = getattr(self.source, "code", None)
+                failed = code is None or code.error is not None
+                if not failed:  # what its channels say about the world
+                    place = self.race.next if self.race is not None else 0
+                    self.source.surroundings = self.surroundings.vector(
+                        self.last_frame["pos"], place
+                    )
                 frame = self.source.step(control, 1.0 / self.frame_hz)
+                if not failed and code.error is not None:
+                    text = f"{code.ident.partition('/')[2]}: {code.error}"
+                    self._event(f"You fly now. {text.splitlines()[0]}", kind="code")
                 # Crash / touchdown detection: reported only, the simulation carries on. After a
                 # successful race nothing counts any more.
                 won = self.race is not None and (self.race.result or {}).get("ok")
@@ -453,6 +512,7 @@ class LiveSession:
                 "world": self.world.name,
                 "course": self.world.course,
                 "vehicle": self.vehicle_name,
+                "start": self.spawn,
                 "title": info.title,
                 "visual": info.visual,
                 "time": race.result["time"],
@@ -460,6 +520,9 @@ class LiveSession:
                     {k: s[k] for k in ("gate", "lap", "time") if k in s} for s in race.splits
                 ],
             }
+            code = getattr(self.source, "code", None)
+            if code is not None and code.used:
+                meta["code"] = code.ident
             try:
                 path = self.runs.save(meta, self._run)
             except OSError as e:  # a full disk must not stop the flight

@@ -19,6 +19,7 @@ export class TopView {
     this.drawnVersion = -1;
     this.drawnScrub = -1;
     this.dirty = true;
+    this.share = 0.05; // length of the aircraft, as a share of the map
     this.gates = [];
     this.obstacles = [];
     this.line = [];
@@ -56,6 +57,8 @@ export class TopView {
     this.dirty = true;
   }
 
+  setAircraftSize(share) { this.share = share; this.dirty = true; }
+
   toScreen(e, n) { return [this.w / 2 + (e - this.view.cx) * this.view.scale, this.h / 2 - (n - this.view.cy) * this.view.scale]; }
   toWorld(x, y) { return [this.view.cx + (x - this.w / 2) / this.view.scale, this.view.cy - (y - this.h / 2) / this.view.scale]; }
 
@@ -68,7 +71,8 @@ export class TopView {
       e0 = Math.min(e0, p[1]); e1 = Math.max(e1, p[1]); n0 = Math.min(n0, p[0]); n1 = Math.max(n1, p[0]);
     }
     if (!Number.isFinite(e0)) { e0 = -100; e1 = 100; n0 = -100; n1 = 100; }
-    const span = Math.max(e1 - e0, n1 - n0, 20) * 1.15;
+    this.extent = Math.max(e1 - e0, n1 - n0, 20); // m, the largest side of the map
+    const span = this.extent * 1.15;
     this.view = { cx: (e0 + e1) / 2, cy: (n0 + n1) / 2, scale: Math.min(this.w, this.h) / span };
   }
 
@@ -162,7 +166,7 @@ export class TopView {
           g.fillStyle = "#ff8a80"; g.fillText(text, x + 13, y + 4);
         }
       }
-      // Scrubbed position: triangle pointing along the heading
+      // Scrubbed position: triangle pointing along the heading, equally large for every aircraft
       const i = indexAt(ep.t, time);
       if (i >= 0) {
         const p = ep.pos[i];
@@ -170,8 +174,10 @@ export class TopView {
         if (ep.quat) { const [qw, qx, qy, qz] = ep.quat[i]; psi = Math.atan2(2 * (qw * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz)); }
         else if (i > 0) { psi = Math.atan2(p[1] - ep.pos[i - 1][1], p[0] - ep.pos[i - 1][0]); }
         const [x, y] = this.toScreen(p[1], p[0]);
-        g.save(); g.translate(x, y); g.rotate(psi);
+        const k = Math.max(6, this.share * this.extent * this.view.scale) / 16; // the triangle is 16 long
+        g.save(); g.translate(x, y); g.rotate(psi); g.scale(k, k);
         g.fillStyle = "#fff"; g.beginPath(); g.moveTo(0, -9); g.lineTo(6, 7); g.lineTo(-6, 7); g.closePath(); g.fill();
+        g.strokeStyle = ep.color; g.lineWidth = 2 / k; g.stroke(); // tells them apart where they overlap
         g.restore();
       }
     }

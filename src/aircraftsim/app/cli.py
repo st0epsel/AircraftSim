@@ -81,7 +81,8 @@ def main(argv=None):
     fly = sub.add_parser("fly", help="live simulation + viewer (fly with the RC transmitter)")
     fly.add_argument("--vehicle", default="aerosonde")
     fly.add_argument(
-        "--spawn", help="air, runway, ground, launch or gate (default: gate, else air)"
+        "--spawn",
+        help="air, runway, ground, launch, gate or floor (default: gate, quads floor; else air)",
     )
     fly.add_argument("--world", default=DEFAULT_WORLD, choices=list(WORLDS))
     fly.add_argument(
@@ -109,7 +110,20 @@ def main(argv=None):
     options(tunnel)
     tunnel.add_argument("--plan", action="store_true", help="only show how much there is to do")
 
-    for q in (fly, view, listing, tunnel):
+    sitl = sub.add_parser("sitl", help="ArduPilot's real firmware flies the simulated aircraft")
+    sitl.add_argument("--vehicle", default="quad_x250")
+    sitl.add_argument("--world", default="flat", choices=list(WORLDS))
+    sitl.add_argument("--spawn", help="default: on the ground")
+    sitl.add_argument("--motors", help="ArduPilot's motor number of each rotor, e.g. 1,4,2,3")
+    sitl.add_argument("--host", default="127.0.0.1", help="address of the viewer")
+    sitl.add_argument("--port", type=int, default=8000, help="of the viewer")
+    sitl.add_argument(
+        "--listen", default="127.0.0.1:9002", help="where ArduPilot's packets arrive (UDP)"
+    )
+    sitl.add_argument("--log-dir", default="logs")
+    sitl.add_argument("--no-record", action="store_true", help="no flight logs")
+
+    for q in (fly, view, listing, tunnel, sitl):
         q.add_argument("--hangar", help="folder of your own aircraft (default: hangar)")
 
     args = p.parse_args(argv)
@@ -139,6 +153,16 @@ def main(argv=None):
         return
 
     os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
+    if args.cmd == "sitl":
+        from .sitl import start
+
+        _keep_compiled()
+        try:
+            session = start(args)
+        except (KeyError, ValueError, OSError) as e:
+            raise SystemExit(f"{type(e).__name__}: {e}") from None
+        _serve(create_app(session, args.log_dir), args.host, args.port)
+        return
     from .live import LiveSession
 
     session = LiveSession(

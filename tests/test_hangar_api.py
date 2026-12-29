@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 from starlette.testclient import TestClient
 
+from aircraftsim.aircraft import REGISTRY
 from aircraftsim.app.live import LiveSession
 from aircraftsim.hangar import parts, spec
 from aircraftsim.viz.hangar_api import _job_args
@@ -136,7 +137,8 @@ def test_an_own_aircraft_can_not_replace_a_built_in_one(client):
 def test_a_shipped_aircraft_can_only_be_copied(client):
     listed = {v["name"]: v for v in client.session.hello()["vehicles"]}
     assert listed["ultra_stick"]["copy"] and not listed["ultra_stick"]["own"]
-    assert not listed["aerosonde"]["copy"]
+    # JSBSim itself is another program, not an aircraft that could be edited.
+    assert {n for n, v in listed.items() if not v.get("copy")} == {"jsbsim_c172p"}
     assert client.get("/api/hangar").json()["aircraft"] == []
     data = client.get("/api/hangar/ultra_stick").json()["spec"]
     assert client.put("/api/hangar/ultra_stick", json=data).status_code == 403
@@ -144,6 +146,17 @@ def test_a_shipped_aircraft_can_only_be_copied(client):
     new = client.post("/api/hangar/ultra_stick/duplicate", json={}).json()["name"]
     assert [a["name"] for a in client.get("/api/hangar").json()["aircraft"]] == [new]
     assert client.delete(f"/api/hangar/{new}").status_code == 200
+
+
+def test_a_built_in_aircraft_can_be_copied(client):
+    new = client.post("/api/hangar/c172p/duplicate", json={}).json()["name"]
+    s = client.get(f"/api/hangar/{new}").json()
+    assert new not in REGISTRY and "copy" in new and s["report"]["ready"] and s["editable"]
+    listed = {v["name"]: v for v in client.session.hello()["vehicles"]}
+    assert listed[new]["own"] and listed["c172p"]["copy"] and len(listed) == len(set(listed))
+    assert client.delete(f"/api/hangar/{new}").status_code == 200
+    assert client.delete("/api/hangar/c172p").status_code in (403, 404)
+    assert spec.editable("c172p")
 
 
 def test_bad_input_is_refused(client, hangar):

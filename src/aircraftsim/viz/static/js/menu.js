@@ -8,6 +8,7 @@ export const SPAWNS = {
   runway: ["Runway", "Standing at the start of the runway."],
   launch: ["Hand launch", "Thrown at head height."],
   ground: ["On the ground", "Resting on the ground."],
+  floor: ["Floor behind the gate", "Resting on the ground, facing the start gate. The clock starts after the countdown."],
   gate: ["Start gate", "Already flying, in the start gate. The clock starts at zero."],
 };
 export const spawnName = (s) => (SPAWNS[s] || [s])[0];
@@ -145,6 +146,7 @@ export class Menu {
     const w = this.hello.world, course = !!w.course, lines = [];
     if (course && !w.suits.includes(this.hello.current)) lines.push(["wide warn", `This course was made for: ${this._suits(w)}.`]);
     lines.push(["wide", course ? `Race with ${w.gates.length - 1} gates${w.laps ? `, ${w.laps} laps` : ""}. Ghost: ${this.ghost || "none"}.` : "Free flight, no race."]);
+    if (this.hello.code) lines.push(["wide", `Flown by your code: ${this.hello.code.replace(/^\w+\//, "")}.`]);
     $("fly-facts").replaceChildren(...lines.map(([cls, text]) => el("span", cls, text)));
     document.querySelectorAll("#spawn-row .choice").forEach((b) => b.classList.toggle("active", b.dataset.value === spawn));
   }

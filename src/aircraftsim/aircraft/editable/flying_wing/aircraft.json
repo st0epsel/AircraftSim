@@ -1,0 +1,392 @@
+{
+ "format": 3,
+ "name": "flying_wing",
+ "title": "Flying wing 1.24 m, elevons, pusher (CFD + VLM)",
+ "kind": "fixed_wing",
+ "description": "Tailless foam wing with elevons and a pusher propeller. Hand-launched, lands on its belly.",
+ "color": "#e8a33d",
+ "source": {
+  "files": [],
+  "unit": "mm",
+  "forward": "+x",
+  "up": "+z"
+ },
+ "bodies": [
+  {
+   "name": "Wing",
+   "role": "wing",
+   "mass": 0.125,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false,
+   "weighs": true,
+   "airflow": true
+  },
+  {
+   "name": "Elevon left",
+   "role": "surface",
+   "mass": 0.01,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false,
+   "weighs": true,
+   "airflow": true
+  },
+  {
+   "name": "Elevon right",
+   "role": "surface",
+   "mass": 0.01,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false,
+   "weighs": true,
+   "airflow": true
+  },
+  {
+   "name": "Winglet left",
+   "role": "fin",
+   "mass": 0.004,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false,
+   "weighs": true,
+   "airflow": true
+  },
+  {
+   "name": "Winglet right",
+   "role": "fin",
+   "mass": 0.004,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false,
+   "weighs": true,
+   "airflow": true
+  },
+  {
+   "name": "Pod",
+   "role": "fuselage",
+   "mass": 0.02,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false,
+   "weighs": true,
+   "airflow": true
+  }
+ ],
+ "parts": [
+  {
+   "id": "motor",
+   "kind": "motor",
+   "name": "1600 Kv outrunner",
+   "mass": 0.05,
+   "pos": [
+    -0.37,
+    0.0,
+    0.06268
+   ],
+   "size": [
+    0.028,
+    0.028,
+    0.028
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {
+    "kv": 1600.0,
+    "R": 0.095,
+    "i0": 0.5,
+    "i_max": 60.0,
+    "diameter": 0.028
+   },
+   "color": "",
+   "source": "the built-in wing",
+   "weighs": true,
+   "airflow": false,
+   "propeller": {
+    "name": "7-inch propeller of the built-in wing",
+    "diameter": 0.1777999997138977,
+    "pitch": 0.1,
+    "mass": 0.008,
+    "CT": [
+     0.09357000142335892,
+     -0.060440000146627426,
+     -0.10790000110864639
+    ],
+    "CP": [
+     0.03286105766892433,
+     0.031227432191371918,
+     -0.10455220937728882
+    ],
+    "source": "the Aerosonde's curves (Beard and McLain)",
+    "side": "behind",
+    "offset": 0.02,
+    "weighs": true
+   },
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": true
+  },
+  {
+   "id": "battery",
+   "kind": "battery",
+   "name": "3S 2200 mAh",
+   "mass": 0.17,
+   "pos": [
+    -0.11,
+    0.0,
+    0.08268
+   ],
+   "size": [
+    0.105,
+    0.034,
+    0.024
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {
+    "cells": 3.0,
+    "capacity": 2.2,
+    "R": 0.02,
+    "v_cut": 3.3
+   },
+   "color": "",
+   "source": "our choice: the original has a constant 11.1 V and never runs empty",
+   "weighs": true,
+   "airflow": false,
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false
+  },
+  {
+   "id": "fpv",
+   "kind": "camera",
+   "name": "FPV camera 19 mm",
+   "mass": 0.008,
+   "pos": [
+    -0.05,
+    0.0,
+    0.05268
+   ],
+   "size": [
+    0.022,
+    0.019,
+    0.019
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {
+    "fov": 60.0
+   },
+   "color": "",
+   "source": "typical value",
+   "weighs": true,
+   "airflow": false,
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false
+  },
+  {
+   "id": "light_left",
+   "kind": "light",
+   "name": "Light, red",
+   "mass": 0.001,
+   "pos": [
+    -0.46349,
+    -0.63141,
+    0.01736
+   ],
+   "size": [
+    0.012,
+    0.006,
+    0.006
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {},
+   "color": "#ff3030",
+   "source": "typical value",
+   "weighs": true,
+   "airflow": false,
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false
+  },
+  {
+   "id": "light_right",
+   "kind": "light",
+   "name": "Light, green",
+   "mass": 0.001,
+   "pos": [
+    -0.46349,
+    0.63141,
+    0.01736
+   ],
+   "size": [
+    0.012,
+    0.006,
+    0.006
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {},
+   "color": "#30ff60",
+   "source": "typical value",
+   "weighs": true,
+   "airflow": false,
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false
+  },
+  {
+   "id": "rest",
+   "kind": "ballast",
+   "name": "Structure and equipment",
+   "mass": 0.439,
+   "pos": [
+    -0.25521,
+    0.0,
+    0.09817
+   ],
+   "size": [
+    0.49613,
+    0.99256,
+    0.03633
+   ],
+   "rot": [
+    -0.0,
+    -8.54565,
+    0.00002
+   ],
+   "data": {},
+   "color": "",
+   "source": "what is missing to weight, balance and inertia of the original",
+   "weighs": true,
+   "airflow": false,
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false
+  }
+ ],
+ "surfaces": [
+  {
+   "id": "e1",
+   "name": "Elevon left",
+   "body": 1,
+   "wing": 0,
+   "hinge": [
+    [
+     -0.50096,
+     -0.6215,
+     0.01573
+    ],
+    [
+     -0.31693,
+     -0.13,
+     0.06669
+    ]
+   ],
+   "gap": 1.0,
+   "up": 25.0,
+   "down": 25.0,
+   "speed": 345.0,
+   "lag": 0.03,
+   "neutral": 0.0,
+   "roll": 1.0,
+   "pitch": 1.0,
+   "yaw": 0.0,
+   "flap": 0.0,
+   "invert": false
+  },
+  {
+   "id": "e2",
+   "name": "Elevon right",
+   "body": 2,
+   "wing": 0,
+   "hinge": [
+    [
+     -0.31693,
+     0.13,
+     0.06669
+    ],
+    [
+     -0.50096,
+     0.6215,
+     0.01573
+    ]
+   ],
+   "gap": 1.0,
+   "up": 25.0,
+   "down": 25.0,
+   "speed": 345.0,
+   "lag": 0.03,
+   "neutral": 0.0,
+   "roll": 1.0,
+   "pitch": 1.0,
+   "yaw": 0.0,
+   "flap": 0.0,
+   "invert": false
+  }
+ ],
+ "control": {
+  "roll": 15.0,
+  "pitch": 15.0,
+  "yaw": 20.0,
+  "flap": 0.0,
+  "bank_max": 50.0,
+  "pitch_max": 25.0,
+  "pitch_offset": 2.0,
+  "kp_roll": 0.8,
+  "kd_roll": 0.08,
+  "kp_pitch": 1.2,
+  "ki_pitch": 0.5,
+  "kd_pitch": 0.12,
+  "k_yaw_damp": 0.0,
+  "trim": "auto",
+  "trim_speed": null
+ },
+ "controller": "quad_x250",
+ "cruise_speed": 14.0,
+ "aero": "estimate",
+ "laminar": true,
+ "fly_as": "expected",
+ "grid": null,
+ "experiments": null
+}

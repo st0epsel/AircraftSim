@@ -66,11 +66,17 @@ class RunStore:
             meta = _meta(p, p.stat().st_mtime_ns)
             if meta and meta["world"] == world and meta["course"] == w.course:
                 if vehicle in (None, meta["vehicle"]):
-                    out.append({**meta, "id": f"run/{p.name}", "kind": "run"})
+                    start = meta.get("start", "gate")  # the only one there was at first
+                    out.append({**meta, "start": start, "id": f"run/{p.name}", "kind": "run"})
         return sorted(out, key=lambda m: m["time"])
 
-    def best(self, world: str, vehicle: str) -> dict | None:
-        return next(iter(self.runs(world, vehicle)), None)
+    def best(
+        self, world: str, vehicle: str, start: str = "gate", code: str | None = None
+    ) -> dict | None:
+        """The best run from a start position (``gate`` or ``floor``), flown by the pilot or by
+        the flight code ``code``."""
+        fits = lambda r: r["start"] == start and r.get("code") == code
+        return next((r for r in self.runs(world, vehicle) if fits(r)), None)
 
     def flights(self, world: str) -> list[dict]:
         """The most recent recorded flights in a world (``logs/*.jsonl``)."""
@@ -135,23 +141,23 @@ class RunStore:
             return None
         return load_log(path, max_points) if path.suffix in (".jsonl", ".npz") else None
 
-    def trajectories(self, world: str, vehicle: str) -> list[dict]:
+    def trajectories(self, world: str, vehicle: str, start: str = "gate") -> list[dict]:
         """Everything that can be shown in a world, the guide for ``vehicle`` first."""
         out = []
         if (w := WORLDS.get(world)) and w.course and (e := _entry(vehicle)):
-            g = _guide(world, e)
+            g = _guide(world, e, start)
             out.append({"id": "guide", "kind": "guide", "vehicle": vehicle, "title": e.title,
                         "time": g["time"], "created": ""})  # fmt: skip
         return out + self.runs(world) + self.flights(world)
 
-    def load(self, ident: str, world: str, vehicle: str) -> dict | None:
+    def load(self, ident: str, world: str, vehicle: str, start: str = "gate") -> dict | None:
         """One trajectory as ``{id, vehicle, title, visual, time, splits, t, pos, quat}``."""
         if ident == "guide":
             w, e = WORLDS.get(world), _entry(vehicle)
             if w is None or not w.course or e is None:
                 return None
             return {"id": ident, "vehicle": vehicle, "title": e.title, "visual": e.visual,
-                    **_guide(world, e)}  # fmt: skip
+                    **_guide(world, e, start)}  # fmt: skip
         kind, _, name = ident.partition("/")
         folder = {"run": self.dir, "flight": self.log_dir}.get(kind)
         if folder is None:
@@ -184,9 +190,10 @@ def _entry(vehicle: str):
 
 
 @lru_cache(maxsize=64)
-def _guide(world: str, e: AircraftEntry) -> dict:
+def _guide(world: str, e: AircraftEntry, start: str) -> dict:
     w = WORLDS[world]
-    return guide_run(w.gates, e.kind, e.cruise_speed, laps=w.laps)
+    floor = w.floor_start[0] if start == "floor" else None
+    return guide_run(w.gates, e.kind, e.cruise_speed, laps=w.laps, floor=floor)
 
 
 @lru_cache(maxsize=2048)

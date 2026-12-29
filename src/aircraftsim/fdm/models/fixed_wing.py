@@ -443,6 +443,24 @@ class FixedWing(Vehicle):
         ctrl_next = jnp.stack([mode * i_th])
         return act_cmd, ctrl_next, {"theta_des": theta_des, "phi_des": phi_des, "mode": mode}
 
+    def from_torque(self, u, cmd):
+        """Shares of the travel of aileron, elevator and rudder, with the trim on top."""
+        g, u = self.gains, soft_clip(u[:4], jnp.asarray([-1.0, -1.0, -1.0, 0.0]), 1.0, 100.0)
+        da = (u[0] + cmd.trim[0]) * g.da_max
+        de = -(u[1] + cmd.trim[1]) * g.de_max
+        dr = -(u[2] + cmd.trim[2]) * g.dr_max
+        surf = self.mix_surfaces(jnp.stack([da, de, dr, cmd.aux[1] * g.flap_max]))
+        surf = limit_command(surf, self.act_min, self.act_max)
+        return jnp.concatenate([surf, (u[3] * jnp.clip(cmd.aux[2], 0.0, 1.0))[None]])
+
+    def from_actuators(self, u, cmd):
+        """Each surface as a share of its travel to that side, then the throttle."""
+        n = self.act_min.shape[0]
+        s = soft_clip(u[:n], -1.0, 1.0, 100.0)
+        surf = jnp.where(s >= 0, s * self.act_max, -s * self.act_min)
+        throttle = soft_clip(u[n], 0.0, 1.0, 200.0) * jnp.clip(cmd.aux[2], 0.0, 1.0)
+        return jnp.concatenate([surf, throttle[None]])
+
     # --- continuous dynamics
     def propulsion(self, rb, ext, throttle, ad):
         """Propeller part of ``dynamics``: derivative of the ``n_prop_states`` first entries of

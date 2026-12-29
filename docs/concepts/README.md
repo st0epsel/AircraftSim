@@ -16,6 +16,7 @@ These pages explain *what* the simulator models and *why*: the physics, the nume
 | [Electric power](electric-power.md) | Batteries, ESCs, brushless motors and their propellers; what a battery does to thrust; how to leave it out for training |
 | [Aircraft editor](aircraft-editor.md) | From an STL model to an aircraft that flies: weights, control surfaces, the quick aerodynamic estimate, checks |
 | [Wind tunnel](wind-tunnel.md) | The CFD sweep: which points, the method, how it corrects the estimate, how far to trust it |
+| [Signal channels and flight code](signal-channels.md) | Controllers of your own in Python, JAX or C++: what they can read, the three command levels, timing, who flies. The guide: [Writing controllers](../writing-controllers.md) |
 | [JSBSim](jsbsim.md) | What JSBSim does each time step, its units (**can it run in SI?**), how we import and compare against it |
 
 ## These pages are the specification

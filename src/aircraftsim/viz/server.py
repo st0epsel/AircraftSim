@@ -6,6 +6,7 @@ GET  /api/logs          all recordings, with world, aircraft, duration and outco
 GET  /api/logs/{name}   one of them as {meta, episodes:[{t, pos, quat}]} (decimated)
 GET  /api/trajectories  ghosts and lines available for a world and aircraft
 GET  /api/trajectory    one of them, by id
+     /api/code          the user's flight code, see code_api.py
      /api/hangar, /api/parts   the aircraft editor (``hangar_api.py``)
 """
 
@@ -24,6 +25,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from ..sim.worlds import WORLDS
+from .code_api import code_router
 from .hangar_api import create_router
 from .runs import RunStore
 
@@ -90,6 +92,7 @@ def create_app(session=None, log_dir: str | Path = "logs") -> FastAPI:
 
     hangar = create_router(session)
     app.include_router(hangar)
+    app.include_router(code_router(session))
 
     @app.get("/")
     async def index():
@@ -107,12 +110,12 @@ def create_app(session=None, log_dir: str | Path = "logs") -> FastAPI:
         return data
 
     @app.get("/api/trajectories")
-    def trajectories(world: str, vehicle: str):
-        return runs.trajectories(world, vehicle)
+    def trajectories(world: str, vehicle: str, start: str = "gate"):
+        return runs.trajectories(world, vehicle, start)
 
     @app.get("/api/trajectory")
-    def trajectory(id: str, world: str, vehicle: str):
-        data = runs.load(id, world, vehicle)
+    def trajectory(id: str, world: str, vehicle: str, start: str = "gate"):
+        data = runs.load(id, world, vehicle, start)
         if data is None:
             raise HTTPException(404, "trajectory not found")
         return data

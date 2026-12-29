@@ -30,7 +30,7 @@ AircraftSim has three layers:
  Editor:   STL + components ──hangar/──> hangar/<name>/*.json ──hangar/build.py──> Vehicle pytree
 ```
 
-The core is used the same way everywhere. The live app calls it for one vehicle at 60 frames per second. A training script would call it under `jax.vmap` for thousands of vehicles, or under `jax.grad` through a whole rollout. That second use is planned and not built yet.
+The core is used the same way everywhere. The live app calls it for one vehicle at 60 frames per second. A training script would call it under `jax.vmap` for thousands of vehicles, or under `jax.grad` through a whole rollout. `control.loop.rollout` does the second with a controller in the loop; `tools/train_quad_net.py` is an example.
 
 ## 2. Repository layout
 
@@ -39,6 +39,7 @@ pyproject.toml              dependencies (jax CPU by default; extras: cuda, edit
 README.md                   install, fly, Pocket setup
 docs/software-outline.md    this document
 docs/concepts/              model concepts (normative; each page ends with a Status table)
+docs/writing-controllers.md guide to flight code of your own, up to ArduPilot
 media/                      figures for docs/concepts (generated) + figures.json (quoted numbers)
 research/                   research summary; thesis PDF (reference for the later RL/BPTT API)
 tools/jsbsim_import.py      CLI: JSBSim aircraft -> aircraft/data/<model>.json
@@ -47,8 +48,11 @@ tools/make_figures.py       regenerates media/*.png from the current models
 tools/airfoil_benchmark.py      quick estimate and OpenFOAM against measured airfoils
 tools/make_flying_wing_stl.py   the built-in flying wing as STL files, to test editor and wind tunnel
 tools/make_small_planes.py  model, weights and aerodynamics of the aircraft in aircraft/shipped/
+tools/make_editable.py      the built-in aircraft in the editor's format, in aircraft/editable/
+tools/train_quad_net.py     trains the network of control/examples/quad_net.py in the closed loop
 tools/make_mini_talon.py    an X-UAV Mini Talon for the hangar, from ArduPilot's simulator model
 hangar/                     your own aircraft and controller designs (made by the editor, not in git)
+controllers/                your own flight code (not in git)
 tests/                      pytest suite (runs CPU-only by default)
 src/aircraftsim/
   frames.py                 NED/FRD <-> three.js conversion (the only Python definition)
@@ -74,11 +78,11 @@ src/aircraftsim/
                             optional battery
       assembled.py          AssembledAircraft: aircraft from the editor; SweepAero (tables over
                             alpha and beta, one per control surface), PlateBody beyond them
-    control/                (empty: planned home for stand-alone classical controllers)
   aircraft/                 sample vehicles: aerosonde, quad_x250 (+ Acro/Angle presets),
                             flying_wing (+ data/flying_wing.json, data/flying_wing_cfd.json),
                             c172p (+ data/c172p.json)
     shipped/                aircraft in the format of the editor (5.1), read-only, with sources
+    editable/               the registry's aircraft in that format: what a copy starts from
     __init__.py             REGISTRY of AircraftEntry (builder, visual, spawns, crash limits,
                             description), lookup() and entries() with your own aircraft, stats()
   hangar/                   your own aircraft (no JAX needed to edit; see 5.1)
@@ -102,14 +106,25 @@ src/aircraftsim/
     controllers.py          controller designs of quads as files, which quad uses which
     tuning.py               step responses, margins, damping, suggested values
     jobs.py                 estimate and wind tunnel as background processes
+  control/                  flight code of the user (concepts/signal-channels.md)
+    channels.py             the channels and commands, their places in one flat vector
+    loop.py                 closed loop in JAX: JaxController, rollout() for training
+    node.py                 Python scripts: @node, Sub, Pub, param; also their process
+    program.py              files, compiling C++, processes, limits, choice per aircraft
+    flying.py               switching it on and off in flight, time limits
+    export.py               a trained network as a C++ header
+    cpp/                    flight_code.h (the interface), host.cpp (the process here),
+                            ardupilot/ (adapters for Copter and Plane, install.py)
+    examples/               controllers to fly or copy
   importers/jsbsim.py       JSBSim XML parser -> JSON spec
   sources/                  things that produce StateFrames for the live app
     base.py                 SimSource protocol
     fdm_source.py           the JAX core, jit-compiled, one vehicle
     jsbsim_source.py        JSBSim itself (non-differentiable reference)
   app/
-    cli.py                  `aircraftsim fly | view | list | tunnel`
+    cli.py                  `aircraftsim fly | view | list | tunnel | sitl`
     live.py                 LiveSession: real-time loop, failsafe, HOLD, recording
+    sitl.py                 bridge: ArduPilot's firmware steps the simulation over UDP
   viz/
     protocol.py             StateFrame, ControlFrame, VehicleInfo (pydantic)
     server.py               FastAPI app: static files, log API, WebSocket
@@ -311,7 +326,7 @@ The registry has an optional slot for `rc_trainer`, which is planned. Modules th
 
 ### 5.1 Your own aircraft (`hangar/`)
 
-`lookup(name)` returns the entry of a built-in aircraft or of one from the hangar, and `entries()` lists all that can fly. An own aircraft is built again when one of its files has changed. The aircraft in `aircraft/shipped/` have the same format and go through the same code. They can't be changed, but copied.
+`lookup(name)` returns the entry of a built-in aircraft or of one from the hangar, and `entries()` lists all that can fly. An own aircraft is built again when one of its files has changed. The aircraft in `aircraft/shipped/` have the same format and go through the same code. They can't be changed, but copied. The aircraft of the registry are Python modules; what a copy of one starts from is in `aircraft/editable/` (`tools/make_editable.py`).
 
 Each one is a folder `hangar/<name>/`:
 
@@ -351,9 +366,10 @@ JSBSim stays a **reference oracle only**. It is never part of the differentiable
 
 | Command | Does |
 |---|---|
-| `aircraftsim fly [--vehicle NAME] [--spawn gate\|air\|runway\|launch\|ground] [--world flat\|gates\|canyon\|city\|hall\|airrace] [--port 8000] [--host 127.0.0.1] [--log-dir logs] [--no-record] [--frame-hz 60]` | Compiles the vehicle, then serves the viewer with a live session. |
+| `aircraftsim fly [--vehicle NAME] [--spawn gate\|floor\|air\|runway\|launch\|ground] [--world flat\|gates\|canyon\|city\|hall\|airrace] [--port 8000] [--host 127.0.0.1] [--log-dir logs] [--no-record] [--frame-hz 60]` | Compiles the vehicle, then serves the viewer with a live session. |
 | `aircraftsim view [LOG_DIR]` | Serves the viewer without a simulation, for browsing recorded logs. |
 | `aircraftsim list` | Lists the vehicles. |
+| `aircraftsim sitl [--vehicle NAME] [--spawn S] [--motors 1,4,2,3] [--listen 127.0.0.1:9002]` | ArduPilot's own firmware (SITL, `--model JSON`) flies the aircraft. Each of its packets with servo signals makes one physics step and gets the state as an answer. The viewer shows it and passes the sticks on. |
 | `aircraftsim tunnel NAME [--mesh coarse\|medium\|fine\|own] [--full] [--cores N] [--parallel N] [--plan]` | Runs or continues the wind tunnel for an own aircraft. `--cores` are the processes per point, `--parallel` the points computed at the same time. `--plan` only shows how much there is to do. `--alpha A [--beta B] [--speed V] [--deflect s1=10 ...]` computes a single test instead, `--mesh-only` only builds the mesh. `--mesh own` takes the settings from the editor. |
 
 All commands take `--hangar FOLDER` for the folder with your own aircraft (default `hangar`).
@@ -375,12 +391,13 @@ The live session runs as an asyncio task inside the web server.
 - **Sources** are created on first use and then cached, with `warmup()` run once. Switching vehicles therefore compiles only the first time. An own aircraft is compiled again after a change. `aircraftsim fly` also keeps JAX's compiled code on disk (`~/.cache/aircraftsim/jax`, at most 500 MB), which more than halves the wait for an aircraft that was flown on an earlier day.
 - **Loading.** `choose()` loads an aircraft in a thread of its own while the one before keeps flying, and everything else (map, start, menus) works meanwhile. The newest choice wins: an older one is given up between two steps of `warmup_steps()`. Also the first aircraft is loaded this way, so the page opens at once.
 - **Values that may change in flight.** `FDMSource` passes a quad's controller gains and the battery drain to the compiled step as arguments. A new controller design or "endless battery" therefore works at once, without compiling.
+- **Flight code.** A controller of the user's own that is chosen for an aircraft ([control/](../src/aircraftsim/control/flying.py)) gives the commands in place of the sticks. JAX controllers run inside the compiled frame; for Python and C++ `FDMSource` makes one physics step per call and asks their process in between. It is loaded with the aircraft and again on a reset after a change. `frame["code"]` = `{id, state, msg, load, debug}` ([signal channels](concepts/signal-channels.md)).
 - **Crash detection.** After each frame, a `CrashDetector` (from [sim/crash.py](../src/aircraftsim/sim/crash.py), built from the source's `crash_limits`) judges the frame's `contact` report. It emits `touchdown` and `crash` events and sets `frame["crash"]`, which stays latched until the next reset. It is display only: nothing in the simulation reacts to it.
 - **Gates.** A `GateDetector` (from [sim/gates.py](../src/aircraftsim/sim/gates.py), built from the world's gates) checks each frame's CG segment against the gates. A passage emits a `gate` event and updates `frame["gates"]` = `{passed, last}`, reset with the vehicle. Like the crash flag it only reports ([gates](concepts/gates.md)).
 - **Races.** In a world with a course, a `RaceDetector` ([sim/race.py](../src/aircraftsim/sim/race.py)) turns passages and strikes into a run and sets `frame["race"]`. Its events replace the raw gate events. The session keeps 30 poses per second of the run, and a `RunStore` ([viz/runs.py](../src/aircraftsim/viz/runs.py)) writes it to `<log dir>/runs/` if it succeeds ([races](concepts/races.md)).
-- **Start gate.** `spawns()` offers `gate` in addition to the source's own spawns if the aircraft fits through the course's start gate. Choosing a world with a course selects it.
+- **Start gate.** `spawns()` offers `gate` in addition to the source's own spawns if the aircraft fits through the course's start gate. Multirotors are also offered `floor`, on the ground behind that gate (`World.floor_start`), as their default. Choosing a world with a course selects the first one.
 - **World.** The session holds one `World` from [sim/worlds.py](../src/aircraftsim/sim/worlds.py). A `world` message switches it and resets the vehicle. An `ObstacleDetector` ([sim/obstacles.py](../src/aircraftsim/sim/obstacles.py)) compares the source's `body_points` with the obstacles and gate frames and hands a strike to the crash detector ([worlds](concepts/worlds.md)).
-- **Recording.** A new `Recorder` starts on every reset, vehicle change or recording toggle; on a course only when the start gate has been passed. It ends with a crash. The time of the start is in the meta data as `t0`. Logs with fewer than 3 frames are deleted. Saved logs are announced with an `event` message.
+- **Recording.** A new `Recorder` starts on every reset, vehicle change or recording toggle; on a course at once in a run from `gate` or `floor`, otherwise when the start gate has been passed. It ends with a crash. The time of the start is in the meta data as `t0`. Logs with fewer than 3 frames are deleted. Saved logs are announced with an `event` message.
 - **Threads.** `world` and `reset` messages can take a moment (trim, ground settling). The server runs them in a worker thread via `asyncio.to_thread`. `LiveSession._lock` guards the source and the recorder. Outgoing messages from other threads go through a thread-safe deque.
 
 ### 7.3 Sources (`sources/`)
@@ -427,6 +444,7 @@ HTTP routes:
 - `/api/logs` all recordings, newest first, with world, aircraft, duration, outcome and the reason of a crash (from the first and last line of each log); finished runs whose flight was not recorded are listed as `run/<file>`. Logs without a world count as the flat field. `/api/logs/{name}?max_points=3000` one of them, decimated, with `crash` = `{t, pos, msg}` if there was one
 - `/api/trajectories?world=&vehicle=` everything a ghost or a line can show in a world: computed line, stored runs (fastest first), recent flights; `/api/trajectory?id=&world=&vehicle=` one of them
 - `/api/status`
+- `/api/code...` flight code of an aircraft: choose, parameters, load again, copy an example ([code_api.py](../src/aircraftsim/viz/code_api.py)). Only files that are already in `controllers/`; the same header as below
 - `/api/hangar...`, `/api/parts...`, `/api/controllers...` the aircraft editor and the controller designer; all routes are listed at the top of [hangar_api.py](../src/aircraftsim/viz/hangar_api.py). Changes need a live session and the header `X-AircraftSim`, which pages of other sites can't send
 
 `create_app(session=None)` serves a view-only app (`aircraftsim view`).
@@ -442,7 +460,7 @@ There is no build step: ES modules with an import map, and three.js vendored und
 | Module | Role |
 |---|---|
 | `app.js` | Entry point. Wires the link, input and views; holds the phase (`menu` → `ready` → `countdown` → `flying` ⇄ `paused`, which continues through `countdown`; `flying` → `over` 5 s after a crash or the finish; `controls` are sent only while flying); runs the main loop and draws the chosen HUD with the *effective* flight mode, the *on ground*, *CRASH* and race clock pills, the banner after a crash or the finish and the gate toast. A window that opens during a flight, or an unplugged transmitter, pauses it. Exposes `window.aircraftsim` for debugging. |
-| `start.js` | `StartWindow`: the window shown in `ready` and `paused`; `ThrottleStart`: the throttle gesture (up through 50 %, back to 5 % or less). |
+| `start.js` | `StartWindow`: the window shown in `ready` and `paused`; `ThrottleStart`: the throttle gesture (up through 50 %, back to 5 % or less); `ThrottleBar`: the gesture with its bar, also in the result window. |
 | `keys.js` | `KeyMap`: which key does what, by physical key, shown in the pilot's keyboard layout; key response. One key or combination (`Ctrl+KeyR`) per function: giving it away leaves the old function without one. An assigned combination beats the browser's own; the others stay with the browser. Kept in localStorage. |
 | `controls.js` | `ControlsWindow` with the pages *Keyboard* and *Controller*. Keys and sticks can be tried there without changing the flight. |
 | `analyze.js` | `Analyze`: the page with recorded flights, filtered by map and aircraft; loads only what is ticked. "Select finished" ticks the races flown from start to finish. Also the small map on the start screen. |
@@ -452,19 +470,20 @@ There is no build step: ES modules with an import map, and three.js vendored und
 | `hud/fpv.js` | `FpvHud`: green full-screen display in the style of a fighter, without darkening the picture, with horizon and compass points, pitch ladder, flight-path marker, speed dial, height tape, roll scale, next gate. It uses the camera's focal length, so it lies exactly on the scene in the cockpit camera. |
 | `hud/light.js` | `LightHud`: the bright alternative to `FpvHud`: bank scale, moving speed and height tapes, pitch ladder on the scene, heading-up radar with course line, gates and distance, compass and throttle gauge, trim. |
 | `world.js` | `WorldModel`: sky, ground, and the obstacles, flags, gates (frame coloured by role, filling that turns from red to green) and course line of the current world. As a `model` (review) it has no sky and no trees and can be see-through. |
-| `race.js` | `Ghosts`: which ghost flies and which lines are drawn, kept in localStorage per world; the page to choose them; `ResultWindow` at the finish. |
+| `race.js` | `Ghosts`: which ghost flies and which lines are drawn, kept in localStorage per world; the page to choose them; `ResultWindow` at the end of a flight, which the start key or the throttle gesture leaves for the next one. |
 | `ghosts.js` | `GhostLayer`: the half-transparent aircraft, faded by its distance, and the trajectory lines. |
 | `ws.js` | `Link`: WebSocket with auto-reconnect and pub/sub. |
 | `gamepad.js` | `Input`: polls the Gamepad API (EdgeTX VID:PID 1209:4F54). Handles channel mapping, invert, deadband, expo and calibration (min/centre/max, which also fixes EdgeTX's centre asymmetry; switches use only the two ends). `learn()` finds the channel that the pilot moves and its direction. An aircraft can have its own channels (`route`, `setRoute`); all others use the common ones. Keyboard fallback. `throttle()`: the throttle keys also work with a transmitter; they take over from the stick's position until the stick is moved. Shortcut switches act when they are switched on. Settings live in localStorage. |
 | `models.js`, `meshes.js` | `buildVehicle(visual)`: procedural meshes (fixed-wing, flying wing with dihedral, elevons, winglets and pusher prop, multirotor) authored in FRD and mapped once, and imported models with moving surfaces and propellers. Control surfaces that are only drawn on a wing come from the server, cut out as solids (`loadCut()`). |
 | `editor/` | The aircraft editor: `editor.js` (the document, saving, undo), `panels.js` (the steps), `view.js` (3D view, moving and turning parts, what a camera sees), `sticks.js` (trying the controls, channels per aircraft), `wind.js` (the step *Wind tunnel*: mesh, points, results), `experiments.js` (the table of points), `tunnel.js` (map of the points, convergence, single tests), `grid.js` (mesh settings, the mesh in 3D with planes to drag), `flow.js` (pressure, cuts and streamlines in 3D), `forms.js`, `icons.js`, `chart.js`. |
+| `code.js` | `CodeWindow`: the window *Own code*; `CodeWatch`: the curves of `/debug` in flight. |
 | `controllers.js` | The controller designer for quads, as a page and as a panel beside the flight ("Tune"). |
 | `api.js` | Requests to the editor's routes. |
 | `store.js` | `TrajStore`: the loaded logs and the time scrubber, shared by the Cube and Top views. |
 | `views/live.js` | `LiveView`: the world, vehicle, trail, shadow dot below the CG and the cameras: follow, ground pilot, cockpit, orbit, and the slow turn on the start screen. Follow and cockpit use the cameras placed in the editor, if there are any. The ground pilot zooms in up to 5× to keep the aircraft at 1/20 of the screen width or more. The ground and runway are drawn as non-depth-writing layers with a logarithmic depth buffer, which avoids z-fighting. |
 | `views/motion.js` | `Motion`, `Smooth`: the aircraft is drawn between received frames, about 25 ms behind, and the camera's position relative to it is low-passed. Both together keep the picture steady when frames arrive unevenly. |
-| `views/cube.js` | `CubeView`: all trajectories in their bounding box inside the half-transparent map (slider "3D map"), crashes, OrbitControls, time scrubber. |
-| `views/topview.js` | `TopView`: 2D north-up tracks, metric grid, scale bar, start, end and crash markers, obstacles, gates, course line. |
+| `views/cube.js` | `CubeView`: all trajectories in their bounding box inside the half-transparent map (slider "3D map"), crashes, the aircraft scaled so that their largest dimension along x, y or z is the same share of the box (slider "Aircraft size"), OrbitControls, time scrubber. |
+| `views/topview.js` | `TopView`: 2D north-up tracks, metric grid, scale bar, start, end and crash markers, obstacles, gates, course line, aircraft as triangles of the same share of the map. |
 
 The tabs are **Menu** (the start screen) and **Fly**. The Analyze page opens from the start screen; `aircraftsim view` shows only that page.
 
@@ -513,8 +532,12 @@ Neither format needs the server. A headless machine writes files, and `aircrafts
 | `test_experiments.py` | Order of the points and what each starts from, below and beyond the stall; points left out; flows are kept only while they are needed; the change with the speed; scaled fields; streamlines in pairs. |
 | `test_solids.py` | Drawn control surfaces: closed from −30° to +30°, volume, flat ends, gap, fins; models that can't be cut. |
 | `test_shipped.py` | The shipped aircraft: published values come out, all fast modes damped, take-off, read-only but can be copied. |
+| `test_editable.py` | Copies of the built-in aircraft: weight, inertia, trim and response to the sticks as the original, at rest on the ground; the quads' thrust and motors. |
+| `test_control.py` | Flight code: channels and levels, signs, gradients and `vmap`, the same flight live and in training, C++ = Python = JAX, errors, time limits and takeover, the examples, files and routes, nearest obstacle and course point. |
+| `test_guide.py` | The code printed in [Writing controllers](writing-controllers.md) flies and trains; the ArduPilot installer. |
+| `test_sitl.py` | The ArduPilot bridge with a simulated client: packets, motor order, lost and repeated packets, flight. |
 | `test_docs.py` | Every relative link, image and `#anchor` in `README.md` and `docs/` resolves. |
-| `test_races.py` | Race rules (order, early, missed, wrong way, strikes, practice, splits and best), every course flown by the computed line of its aircraft without a strike, run store and API, the list of recordings with map, aircraft and outcome, a LiveSession race from start gate to stored run. |
+| `test_races.py` | Floor start (clear, dry, free way to the gate, ranked separately). Race rules (order, early, missed, wrong way, strikes, practice, splits and best), every course flown by the computed line of its aircraft without a strike, run store and API, the list of recordings with map, aircraft and outcome, a LiveSession race from start gate to stored run. |
 | `test_viewer.py` | Frame conventions, recorder round trips (including truncated lines and `.npz`), LiveSession HOLD and failsafe with a fake clock, reset, pause and recording, WebSocket and log API, view-only server. |
 
 ## 10. Not built yet
@@ -522,14 +545,13 @@ Neither format needs the server. A headless machine writes files, and `aircrafts
 These are placeholders in the layout. The design leaves room for them, and nothing written so far needs to change to add them. Most of them follow from the lessons of the thesis.
 
 - **`aircraft/rc_trainer.py`**: `TableAero` tables generated offline by `tools/gen_rc_trainer_aero.py` (AeroSandbox, `tools` extra).
-- **`fdm/sensors.py`, `fdm/delays.py`, `fdm/perturbations.py`**:
+- **`fdm/sensors.py`, `fdm/delays.py`, `fdm/perturbations.py`** (next, also for flight code and its training):
   - noisy, keyed measurements kept separate from the true state
   - measurement and actuation delay ring buffers
   - test-time wind, gusts, payload and actuator faults
 - **`sim/`**:
-  - `rollout.py`: separate control and physics rates (zero-order hold), truncated BPTT with a random cut phase, per-episode gradient norms
+  - truncated BPTT on top of `control.loop.rollout`, with a random cut phase, per-episode gradient norms
   - `distributions.py`: parameter distributions for plant classes and domain randomisation
   - `costs.py`
 - **`envs/`**: a functional (Gymnax-style) env, history windows for in-context policies, and a Gymnasium adapter.
-- **`fdm/control/`**: stand-alone classical controllers, e.g. LQR from `linearize()`.
 - **Verification and benchmarks**: the rigid body against MuJoCo (dev dependency already present), and a CPU vs GPU `vmap` throughput benchmark.

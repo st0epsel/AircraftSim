@@ -1,4 +1,4 @@
-// The start and pause window, and starting with the throttle stick.
+// The start and pause window, and starting with the throttle stick (also after a flight).
 const $ = (id) => document.getElementById(id);
 
 // Throttle up over 50 % and back to zero. It has to rise while we watch: a stick that is still
@@ -14,10 +14,27 @@ export class ThrottleStart {
   }
 }
 
+// The gesture with its bar on the screen (.start-throttle).
+export class ThrottleBar {
+  constructor(element) {
+    this.gesture = new ThrottleStart();
+    this.up = element.querySelector(".up");
+    this.fill = element.querySelector(".fill");
+  }
+  reset() { this.gesture.reset(); }
+  // Once per frame while its window is in front. True: the gesture is complete.
+  update(throttle) {
+    const go = this.gesture.update(throttle);
+    this.up.classList.toggle("done", this.gesture.step === 2);
+    this.fill.style.width = `${Math.round(throttle * 100)}%`;
+    return go;
+  }
+}
+
 export class StartWindow {
   // actions: start(), reset(), controls(), settings(), menu()
   constructor(actions) {
-    this.gesture = new ThrottleStart();
+    this.bar = new ThrottleBar($("start-window").querySelector(".start-throttle"));
     this.actions = actions;
     $("start-reset").addEventListener("click", () => actions.reset());
     $("start-controls").addEventListener("click", () => actions.controls());
@@ -26,7 +43,7 @@ export class StartWindow {
   }
   // "ready" (at the start), "paused" (in flight) or null
   show(state) {
-    this.gesture.reset();
+    this.bar.reset();
     $("start-window").classList.toggle("hidden", !state);
     if (!state) return;
     const paused = state === "paused";
@@ -36,10 +53,5 @@ export class StartWindow {
     $("start-reset").classList.toggle("hidden", !paused);
   }
   // Once per frame while the window is in front.
-  update(throttle) {
-    const go = this.gesture.update(throttle);
-    $("start-up").classList.toggle("done", this.gesture.step === 2);
-    $("start-throttle").style.width = `${Math.round(throttle * 100)}%`;
-    if (go) this.actions.start();
-  }
+  update(throttle) { if (this.bar.update(throttle)) this.actions.start(); }
 }

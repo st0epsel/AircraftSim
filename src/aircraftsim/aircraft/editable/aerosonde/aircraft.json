@@ -1,0 +1,599 @@
+{
+ "format": 3,
+ "name": "aerosonde",
+ "title": "Aerosonde UAV (Beard & McLain)",
+ "kind": "fixed_wing",
+ "description": "Long-endurance survey drone with a slender wing and a tricycle gear. Steady and efficient; lands fast for its size.",
+ "color": "#d9534f",
+ "source": {
+  "files": [],
+  "unit": "mm",
+  "forward": "+x",
+  "up": "+z"
+ },
+ "bodies": [
+  {
+   "name": "Wing",
+   "role": "wing",
+   "mass": 0.8,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false,
+   "weighs": true,
+   "airflow": true
+  },
+  {
+   "name": "Tail",
+   "role": "tail",
+   "mass": 0.075,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false,
+   "weighs": true,
+   "airflow": true
+  },
+  {
+   "name": "Fin",
+   "role": "fin",
+   "mass": 0.05,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false,
+   "weighs": true,
+   "airflow": true
+  },
+  {
+   "name": "Fuselage",
+   "role": "fuselage",
+   "mass": 0.75,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false,
+   "weighs": true,
+   "airflow": true
+  },
+  {
+   "name": "Aileron left",
+   "role": "surface",
+   "mass": 0.02,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false,
+   "weighs": true,
+   "airflow": true
+  },
+  {
+   "name": "Aileron right",
+   "role": "surface",
+   "mass": 0.02,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false,
+   "weighs": true,
+   "airflow": true
+  },
+  {
+   "name": "Flap left",
+   "role": "surface",
+   "mass": 0.02,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false,
+   "weighs": true,
+   "airflow": true
+  },
+  {
+   "name": "Flap right",
+   "role": "surface",
+   "mass": 0.02,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false,
+   "weighs": true,
+   "airflow": true
+  },
+  {
+   "name": "Elevator",
+   "role": "surface",
+   "mass": 0.02,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false,
+   "weighs": true,
+   "airflow": true
+  },
+  {
+   "name": "Rudder",
+   "role": "surface",
+   "mass": 0.02,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false,
+   "weighs": true,
+   "airflow": true
+  },
+  {
+   "name": "Nose wheel",
+   "role": "wheel",
+   "mass": 0.06,
+   "hollow": false,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false,
+   "weighs": true,
+   "airflow": true
+  },
+  {
+   "name": "Main wheel left",
+   "role": "wheel",
+   "mass": 0.06,
+   "hollow": false,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false,
+   "weighs": true,
+   "airflow": true
+  },
+  {
+   "name": "Main wheel right",
+   "role": "wheel",
+   "mass": 0.06,
+   "hollow": false,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false,
+   "weighs": true,
+   "airflow": true
+  }
+ ],
+ "parts": [
+  {
+   "id": "motor",
+   "kind": "motor",
+   "name": "145 Kv motor",
+   "mass": 0.6,
+   "pos": [
+    -0.03,
+    0.0,
+    -0.01
+   ],
+   "size": [
+    0.05,
+    0.07,
+    0.07
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {
+    "kv": 145.0,
+    "R": 0.037,
+    "i0": 1.5,
+    "i_max": 200.0,
+    "diameter": 0.07
+   },
+   "color": "",
+   "source": "as the propeller",
+   "weighs": true,
+   "airflow": false,
+   "propeller": {
+    "name": "20-inch propeller of the Aerosonde model",
+    "diameter": 0.508,
+    "pitch": 0.3,
+    "mass": 0.06,
+    "CT": [
+     0.09357000142335892,
+     -0.060440000146627426,
+     -0.10790000110864639
+    ],
+    "CP": [
+     0.03286105766892433,
+     0.031227432191371918,
+     -0.10455220937728882
+    ],
+    "source": "Beard and McLain, Small Unmanned Aircraft",
+    "side": "front",
+    "offset": 0.03,
+    "weighs": true
+   },
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false
+  },
+  {
+   "id": "battery",
+   "kind": "battery",
+   "name": "12S 10 Ah",
+   "mass": 2.8,
+   "pos": [
+    -0.48,
+    0.0,
+    -0.01
+   ],
+   "size": [
+    0.2,
+    0.12,
+    0.08
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {
+    "cells": 12.0,
+    "capacity": 10.0,
+    "R": 0.02,
+    "v_cut": 3.3
+   },
+   "color": "",
+   "source": "our choice: the original has a constant 44.4 V and never runs empty",
+   "weighs": true,
+   "airflow": false,
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false
+  },
+  {
+   "id": "fpv",
+   "kind": "camera",
+   "name": "FPV camera 19 mm",
+   "mass": 0.008,
+   "pos": [
+    -0.3,
+    0.0,
+    -0.14
+   ],
+   "size": [
+    0.022,
+    0.019,
+    0.019
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {
+    "fov": 60.0
+   },
+   "color": "",
+   "source": "typical value",
+   "weighs": true,
+   "airflow": false,
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false
+  },
+  {
+   "id": "light_left",
+   "kind": "light",
+   "name": "Light, red",
+   "mass": 0.001,
+   "pos": [
+    -0.62346,
+    -1.4478,
+    -0.10449
+   ],
+   "size": [
+    0.012,
+    0.006,
+    0.006
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {},
+   "color": "#ff3030",
+   "source": "typical value",
+   "weighs": true,
+   "airflow": false,
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false
+  },
+  {
+   "id": "light_right",
+   "kind": "light",
+   "name": "Light, green",
+   "mass": 0.001,
+   "pos": [
+    -0.62346,
+    1.4478,
+    -0.10449
+   ],
+   "size": [
+    0.012,
+    0.006,
+    0.006
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {},
+   "color": "#30ff60",
+   "source": "typical value",
+   "weighs": true,
+   "airflow": false,
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false
+  },
+  {
+   "id": "rest",
+   "kind": "ballast",
+   "name": "Structure and equipment",
+   "mass": 5.555,
+   "pos": [
+    -0.76062,
+    0.0,
+    -0.00091
+   ],
+   "size": [
+    0.73036,
+    0.3651,
+    0.16829
+   ],
+   "rot": [
+    -0.00017,
+    -28.83869,
+    -0.00004
+   ],
+   "data": {},
+   "color": "",
+   "source": "what is missing to weight, balance and inertia of the original",
+   "weighs": true,
+   "airflow": false,
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false
+  }
+ ],
+ "surfaces": [
+  {
+   "id": "a1",
+   "name": "Aileron left",
+   "body": 4,
+   "wing": 0,
+   "hinge": [
+    [
+     -0.7425,
+     -1.4,
+     -0.10967
+    ],
+    [
+     -0.7425,
+     -0.8,
+     -0.10553
+    ]
+   ],
+   "gap": 1.0,
+   "up": 25.0,
+   "down": 25.0,
+   "speed": 230.0,
+   "lag": 0.04,
+   "neutral": 0.0,
+   "roll": 1.0,
+   "pitch": 0.0,
+   "yaw": 0.0,
+   "flap": 0.0,
+   "invert": false
+  },
+  {
+   "id": "a2",
+   "name": "Aileron right",
+   "body": 5,
+   "wing": 0,
+   "hinge": [
+    [
+     -0.7425,
+     0.8,
+     -0.10553
+    ],
+    [
+     -0.7425,
+     1.4,
+     -0.10967
+    ]
+   ],
+   "gap": 1.0,
+   "up": 25.0,
+   "down": 25.0,
+   "speed": 230.0,
+   "lag": 0.04,
+   "neutral": 0.0,
+   "roll": 1.0,
+   "pitch": 0.0,
+   "yaw": 0.0,
+   "flap": 0.0,
+   "invert": false
+  },
+  {
+   "id": "f1",
+   "name": "Flap left",
+   "body": 6,
+   "wing": 0,
+   "hinge": [
+    [
+     -0.7425,
+     -0.78,
+     -0.10539
+    ],
+    [
+     -0.7425,
+     -0.12,
+     -0.10083
+    ]
+   ],
+   "gap": 1.0,
+   "up": 0.0,
+   "down": 30.0,
+   "speed": 29.0,
+   "lag": 0.3,
+   "neutral": 0.0,
+   "roll": 0.0,
+   "pitch": 0.0,
+   "yaw": 0.0,
+   "flap": 1.0,
+   "invert": false
+  },
+  {
+   "id": "f2",
+   "name": "Flap right",
+   "body": 7,
+   "wing": 0,
+   "hinge": [
+    [
+     -0.7425,
+     0.12,
+     -0.10083
+    ],
+    [
+     -0.7425,
+     0.78,
+     -0.10539
+    ]
+   ],
+   "gap": 1.0,
+   "up": 0.0,
+   "down": 30.0,
+   "speed": 29.0,
+   "lag": 0.3,
+   "neutral": 0.0,
+   "roll": 0.0,
+   "pitch": 0.0,
+   "yaw": 0.0,
+   "flap": 1.0,
+   "invert": false
+  },
+  {
+   "id": "e",
+   "name": "Elevator",
+   "body": 8,
+   "wing": 1,
+   "hinge": [
+    [
+     -1.85479,
+     -0.4,
+     -0.03
+    ],
+    [
+     -1.85479,
+     0.4,
+     -0.03
+    ]
+   ],
+   "gap": 1.0,
+   "up": 25.0,
+   "down": 25.0,
+   "speed": 230.0,
+   "lag": 0.04,
+   "neutral": 0.0,
+   "roll": 0.0,
+   "pitch": 1.0,
+   "yaw": 0.0,
+   "flap": 0.0,
+   "invert": false
+  },
+  {
+   "id": "r",
+   "name": "Rudder",
+   "body": 9,
+   "wing": 2,
+   "hinge": [
+    [
+     -1.84358,
+     0.0,
+     -0.03
+    ],
+    [
+     -1.86642,
+     0.0,
+     -0.32
+    ]
+   ],
+   "gap": 1.0,
+   "up": 25.0,
+   "down": 25.0,
+   "speed": 230.0,
+   "lag": 0.04,
+   "neutral": 0.0,
+   "roll": 0.0,
+   "pitch": 0.0,
+   "yaw": 1.0,
+   "flap": 0.0,
+   "invert": false
+  }
+ ],
+ "control": {
+  "roll": 20.0,
+  "pitch": 20.0,
+  "yaw": 20.0,
+  "flap": 30.0,
+  "bank_max": 50.0,
+  "pitch_max": 25.0,
+  "pitch_offset": 2.0,
+  "kp_roll": 0.9,
+  "kd_roll": 0.12,
+  "kp_pitch": 1.4,
+  "ki_pitch": 0.6,
+  "kd_pitch": 0.2,
+  "k_yaw_damp": 0.3,
+  "trim": "auto",
+  "trim_speed": null
+ },
+ "controller": "quad_x250",
+ "cruise_speed": 25.0,
+ "aero": "estimate",
+ "laminar": true,
+ "fly_as": "expected",
+ "grid": null,
+ "experiments": null
+}

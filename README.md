@@ -52,19 +52,31 @@ uv run aircraftsim tunnel my_wing              # wind tunnel for an aircraft of 
 
 Open **http://localhost:8000** in Chrome or Edge on Windows. WSL2 forwards localhost, so the browser on Windows talks to the simulator in WSL. The browser reads the transmitter and streams the sticks back to the sim, so no USB passthrough into WSL is needed.
 
-The **start screen** has four cards: *Aircraft* and *Map* to choose what and where to fly, *Fly*, and *Analyze* to look at recorded flights. After a click on *Fly* the aircraft waits at its start. **Enter** starts the 3 s countdown, and so does raising the throttle above 50 % and dropping it back to zero. **Esc** pauses; the same two ways continue the flight, again with the countdown. The options on the command line only set what is selected at first.
+The **start screen** has four cards: *Aircraft* and *Map* to choose what and where to fly, *Fly*, and *Analyze* to look at recorded flights. After a click on *Fly* the aircraft waits at its start. **Enter** starts the 3 s countdown, and so does raising the throttle above 50 % and dropping it back to zero. **Esc** pauses; the same two ways continue the flight, again with the countdown, and fly again after a crash or the finish. The options on the command line only set what is selected at first.
 
 **Settings** (start screen or toolbar) has three telemetry displays, *Classic* (artificial horizon, compass, rolling numbers), *FPV* (green head-up display of a fighter) and *FPV light* (soft scales, radar with the course, throttle gauge), and the camera: follow, ground pilot with automatic zoom, cockpit or orbit. The FPV displays are available with the cameras that fly along (follow and cockpit).
 
-**Ghost and lines** (start screen) chooses the ghost to race and the trajectories to draw as lines; **Include ghost** in the top bar switches the ghost on and off. In a race, R (or the transmitter's reset switch) puts you back in the start gate.
+**Ghost and lines** (start screen) chooses the ghost to race and the trajectories to draw as lines; **Include ghost** in the top bar switches the ghost on and off. In a race, Ctrl + R (or the transmitter's reset switch) puts you back at the start. Quads start on the floor behind the start gate, other aircraft flying in it; *Map* has the other start positions.
 
-**Analyze** shows recorded flights of one map in the 3D cube and the top view, side by side or one at a time. Choose the map and one or more aircraft at the top of the panel; the list below is grouped by aircraft and shows when, how long and how each flight ended, with the reason of a crash. A red cross marks where it happened. The map stands half transparent in the 3D cube; a slider makes it more or less opaque. **Select finished** picks the races flown from start to finish. The slider moves all of them through time.
+**Analyze** shows recorded flights of one map in the 3D cube and the top view, side by side or one at a time. Choose the map and one or more aircraft at the top of the panel; the list below is grouped by aircraft and shows when, how long and how each flight ended, with the reason of a crash. A red cross marks where it happened. The map stands half transparent in the 3D cube; a slider makes it more or less opaque. All aircraft are drawn equally large, whatever their real size, so that a small one can be seen on a large map; **Aircraft size** sets how large, in % of the map. **Select finished** picks the races flown from start to finish. The slider moves all of them through time.
 
 The sim freezes ("HOLD") until a browser is connected and sending controls. If controls stop for more than 0.25 s, the failsafe engages: neutral sticks, stabilized/angle mode, throttle cut. After 1 s without controls the sim freezes again. Every flight is recorded to `logs/` up to 5 s after a crash or the finish and appears on the Analyze page. On a course the recording starts at the start gate.
 
 **Headless server:** run `aircraftsim fly` on the server and tunnel the port with `ssh -L 8000:localhost:8000 <server>`. Alternatively, write logs there and view them later with `uv run aircraftsim view logs/`.
 
-### Your own aircraft
+### Your own controllers
+
+**Own code** (start screen or toolbar) flies an aircraft with a controller you wrote in **Python, C++ or JAX**. All three use the same channels; JAX controllers can be trained with gradients through the simulation. Your files are in `controllers/`. A key (`O`) or a transmitter switch gives you the controls back at any time.
+
+The C++ file runs unchanged inside ArduPilot, on the PC and on a flight controller:
+
+```bash
+uv run aircraftsim sitl --vehicle quad_x250    # ArduPilot's real firmware flies the simulated quad
+```
+
+From the first ten lines to the aircraft: **[Writing controllers](docs/writing-controllers.md)**.
+
+## Your own aircraft
 
 **Aircraft → + New aircraft** opens the editor. It saves by itself and has undo.
 
@@ -81,7 +93,7 @@ The sim freezes ("HOLD") until a browser is connected and sending controls. If c
 
 Aircraft with a battery show its charge in every display and get weaker as it empties. **Settings → Battery** has an endless one.
 
-Everything is kept in the folder `hangar/`, which git ignores, so your models stay on your computer. Copy a folder to another computer to take the aircraft with you.
+Everything is kept in the folder `hangar/`, which git ignores, so your models stay on your computer. The built-in aircraft can't be changed, but *Copy* makes one of them yours to edit. Copy a folder to another computer to take the aircraft with you.
 
 ### Wind tunnel
 
@@ -105,13 +117,13 @@ The map of points shows what is done and what is running. Click a point to see i
 
 ### Keyboard
 
-**Controls → Keyboard** shows all keys and changes them: click a key, then press the new one, alone or together with Ctrl, Shift, Alt or Meta (such as Ctrl + R). The defaults:
+**Controls → Keyboard** shows all keys and changes them: click a key, then press the new one, alone or together with Ctrl, Shift, Alt or Meta (such as Ctrl + K). The defaults:
 
 | Keys | Function |
 |---|---|
 | W S A D | left stick: throttle up / down, yaw |
 | ↑ ↓ ← → | right stick: nose down / up, roll |
-| Enter, Esc, R, C | start or continue, pause, reset, next camera |
+| Enter, Esc, Ctrl + R, C | start, continue or fly again, pause, reset, next camera |
 | 1, 2 | manual / acro, stabilised / angle |
 | T G, F, B, X | pitch trim, flaps, brake (hold), arm |
 
@@ -159,18 +171,20 @@ src/aircraftsim/
   aircraft/     sample vehicles (+ data/c172p.json from JSBSim; data/flying_wing.json from the
                 CFD fit and AeroSandbox, the CFD runs in data/flying_wing_cfd.json); shipped/ has
                 aircraft in the editor's format, each with a SOURCES.md
+  control/      flight code of your own: channels, Python / C++ / JAX, examples, ArduPilot adapters
   importers/    JSBSim XML -> JSON spec
   sources/      live sources for the viewer (JAX FDM, JSBSim)
   hangar/       your own aircraft: STL import, weights, parts catalogue, aerodynamic estimate,
                 wind tunnel (OpenFOAM), quad controller designs
-  app/          live session (pacing, failsafe, recording) and CLI
+  app/          live session (pacing, failsafe, recording), ArduPilot bridge, CLI
   viz/          FastAPI/WebSocket server, recorder, browser viewer (three.js, vendored)
   sim/          worlds, obstacles, gates, races, crash / touchdown detection (game layer)
-docs/           software outline; concepts/ (model concepts, normative)
+docs/           software outline; writing-controllers.md (guide); concepts/ (model concepts, normative)
 media/          documentation figures (generated by tools/make_figures.py)
 tools/          jsbsim_import.py, gen_flying_wing_aero.py, make_flying_wing_stl.py, make_small_planes.py,
-                make_mini_talon.py, make_figures.py
+                make_mini_talon.py, make_editable.py, train_quad_net.py, make_figures.py
 hangar/         your own aircraft (made by the editor, not in git)
+controllers/    your own controllers (not in git)
 tests/
 research/       research summary
 ```

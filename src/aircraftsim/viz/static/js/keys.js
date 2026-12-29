@@ -15,7 +15,7 @@ export const ACTIONS = {
   roll_right: ["right", "Roll right", "ArrowRight"],
   start: ["game", "Start / continue", "Enter"],
   pause: ["game", "Pause", "Escape"],
-  reset: ["game", "Reset (back to the start)", "KeyR"],
+  reset: ["game", "Reset (back to the start)", "Ctrl+KeyR"],
   camera: ["game", "Next camera", "KeyC"],
   mode_manual: ["aircraft", "Manual / Acro", "Digit1"],
   mode_stable: ["aircraft", "Stabilised / Angle", "Digit2"],
@@ -24,6 +24,7 @@ export const ACTIONS = {
   flaps: ["aircraft", "Flaps", "KeyF"],
   brake: ["aircraft", "Brake (hold)", "KeyB"],
   arm: ["aircraft", "Arm / disarm", "KeyX"],
+  code: ["aircraft", "Own code on / off", "KeyO"],
 };
 // The flying keys were the other way round at first (arrows = left stick). A map that still has
 // all of them gets the new ones; a map the pilot changed stays as it is.
@@ -56,7 +57,8 @@ export class KeyMap {
     try { saved = JSON.parse(localStorage.getItem(STORE_KEY)) || {}; } catch { /* ignore */ }
     const map = { ...(saved.map || {}) };
     if (!saved.sticks && Object.entries(FIRST).every(([id, code]) => map[id] === code)) for (const id of Object.keys(FIRST)) delete map[id];
-    if (map.reset === null) delete map.reset; // a flight ends with a reset: it gets R back if that is free
+    if (map.reset === null) delete map.reset; // a flight ends with a reset: it gets its key back if that is free
+    if ((saved.sticks || 0) < 3 && map.reset === "KeyR") delete map.reset; // the default was R at first
     this._fill(map, saved.feel || {});
     // Chrome and Edge know the letters of the keyboard layout (Z and Y are swapped on QWERTZ).
     const kb = navigator.keyboard;
@@ -73,7 +75,7 @@ export class KeyMap {
   }
   _tell() { this.listeners.forEach((fn) => fn(this)); }
   _save() {
-    try { localStorage.setItem(STORE_KEY, JSON.stringify({ sticks: 2, map: this.map, feel: this.feel })); } catch { /* ignore */ }
+    try { localStorage.setItem(STORE_KEY, JSON.stringify({ sticks: 3, map: this.map, feel: this.feel })); } catch { /* ignore */ }
     this._tell();
   }
   on(fn) { this.listeners.push(fn); fn(this); }

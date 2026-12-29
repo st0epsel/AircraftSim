@@ -156,8 +156,9 @@ class ElectricDrive(eqx.Module):
 
 class LinearDrive(eqx.Module):
     """Thrust units for early designs, in place of an ``ElectricDrive``: thrust is linear in the
-    throttle and doesn't depend on the speed. States: thrust of each as a share of its range,
-    times ``SCALE`` so that they are as big as propeller speeds (for the trim)."""
+    throttle and, with ``fade``, falls linearly with the airspeed. States: thrust of each as a
+    share of its range, times ``SCALE`` so that they are as big as propeller speeds (for the
+    trim)."""
 
     pos: Array  # (n, 3) relative to the CG, body axes [m]
     axis: Array  # (n, 3) unit vector of the thrust, body axes
@@ -165,6 +166,7 @@ class LinearDrive(eqx.Module):
     T1: Array  # (n,) at 100 %
     tau: Array  # (n,) [s]
     D: Array  # (n,) diameter of the jet [m]
+    fade: Array | None = None  # (n,) 1 / airspeed at which the thrust is gone [s/m]; 0: never
 
     battery = None
     SCALE = 500.0
@@ -187,6 +189,8 @@ class LinearDrive(eqx.Module):
         """As ``ElectricDrive.dynamics``."""
         x_dot = (self.SCALE * throttle - x) / self.tau
         thrust = self.T0 + (self.T1 - self.T0) * x / self.SCALE
+        if self.fade is not None:
+            thrust = thrust * softplus(1.0 - va * self.fade, 50.0)
         return x_dot, thrust, jnp.zeros_like(thrust), {}
 
 

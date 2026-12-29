@@ -7,6 +7,9 @@ import { buildVehicle } from "../models.js";
 import { TrajStore, indexAt } from "../store.js";
 import { WorldModel } from "../world.js";
 
+const MODELS = 100; // more aircraft than this are drawn as dots
+const DOT = new THREE.SphereGeometry(1, 8, 8);
+
 function label(text, color = "#cfd6e2") {
   const c = document.createElement("canvas");
   const g = c.getContext("2d"), font = "bold 34px sans-serif";
@@ -38,6 +41,8 @@ export class CubeView {
     this.scene.add(this.group);
     this.markers = new THREE.Group();
     this.scene.add(this.markers);
+    this.templates = new Map(); // visual -> {model, size}
+    this.share = 0.05; // largest dimension of the aircraft, as a share of the box
     this.builtVersion = -1;
     this.fitted = false;
     this.lastRebuild = 0;
@@ -47,6 +52,7 @@ export class CubeView {
 
   setWorld(world) { this.map.set(world); }
   setMap(share) { this.map.setOpacity(share); }
+  setAircraftSize(share) { this.share = share; this.updateMarkers(); }
 
   resize() {
     const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
@@ -130,26 +136,55 @@ export class CubeView {
     this.fitted = true;
   }
 
-  updateMarkers() {
+  // One model per kind of aircraft; the markers are copies that share its geometry. size: its
+  // largest dimension along x, y or z [m].
+  template(visual) {
+    const key = JSON.stringify(visual);
+    let t = this.templates.get(key);
+    if (t) return t;
+    const model = buildVehicle(visual);
+    const measure = () => {
+      const d = new THREE.Box3().setFromObject(model, true).getSize(new THREE.Vector3());
+      t.size = Math.max(d.x, d.y, d.z) || model.userData.size;
+    };
+    t = { model, size: 1 };
+    measure();
+    if (model.userData.ready) model.userData.ready.then(() => { measure(); this.buildMarkers(); }); // the mesh is here
+    this.templates.set(key, t);
+    return t;
+  }
+
+  buildMarkers() {
     this.scene.remove(this.markers);
     this.markers = new THREE.Group();
     this.scene.add(this.markers);
+    (this.eps || []).forEach((ep, k) => {
+      let m;
+      if (k < MODELS && ep.quat) {
+        const t = this.template(ep.visual);
+        m = t.model.clone();
+        m.userData.unit = 1 / t.size;
+      } else {
+        m = new THREE.Mesh(DOT, new THREE.MeshBasicMaterial({ color: ep.color }));
+        m.userData.unit = 0.12;
+      }
+      this.markers.add(m);
+    });
+    this.updateMarkers();
+  }
+
+  // Place and size of the aircraft. All are equally large, whatever their real size: a small one
+  // can be seen on a large map.
+  updateMarkers() {
     if (!this.eps || !this.eps.length) return;
     const time = this.store.scrubTime(this.eps);
     this.eps.forEach((ep, k) => {
-      const i = indexAt(ep.t, time);
+      const m = this.markers.children[k], i = indexAt(ep.t, time);
+      m.visible = i >= 0;
       if (i < 0) return;
-      if (k < 8 && ep.quat) {
-        const m = buildVehicle(ep.visual);
-        m.scale.setScalar(Math.max(1, this.scale / ((ep.visual.span || 2) * 25)));
-        m.position.copy(nedToThree(ep.pos[i]));
-        m.quaternion.copy(quatNedToThree(ep.quat[i]));
-        this.markers.add(m);
-      } else {
-        const s = new THREE.Mesh(new THREE.SphereGeometry(this.scale * 0.006, 8, 8), new THREE.MeshBasicMaterial({ color: ep.color }));
-        s.position.copy(nedToThree(ep.pos[i]));
-        this.markers.add(s);
-      }
+      m.scale.setScalar(this.share * this.scale * m.userData.unit);
+      m.position.copy(nedToThree(ep.pos[i]));
+      if (ep.quat) m.quaternion.copy(quatNedToThree(ep.quat[i]));
     });
     this.markerTime = time;
   }
@@ -158,7 +193,7 @@ export class CubeView {
     const now = performance.now();
     // Many logs may arrive one after the other: rebuild at most 4x per second.
     if (this.builtVersion !== this.store.version && now - this.lastRebuild > 250) {
-      this.rebuild(); this.lastRebuild = now; this.updateMarkers();
+      this.rebuild(); this.lastRebuild = now; this.buildMarkers();
     } else if (this.eps && this.store.scrubTime(this.eps) !== this.markerTime) {
       this.updateMarkers();
     }

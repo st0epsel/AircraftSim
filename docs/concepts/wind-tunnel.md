@@ -81,6 +81,8 @@ So a single point takes a third longer than on all cores, but two at once get up
 - A point waits until the one it starts from is done. **Beyond 10° that holds without exception**, so the way into the stall stays the same.
 - Below 10° the start only saves time. If nothing else is ready, a point there starts from another finished flow.
 
+The results stay the same. On the pylon racer (medium mesh, 25 m/s), the seven settled points computed both ways differ by at most 0.002 in lift coefficient, 0.0001 in drag and 0.0015 in pitching moment. The two unsettled ones, at 10° and 12°, differ by less than they swing. The whole sweep of 24 points took 2 h 34 min, with 1.7 points running on average.
+
 Points on the same mesh share its files. Each has its own settings, fields and log (`cfd/<shape>/lane1` and so on). The order of the points changes, so attached points can differ within the tolerance for settling.
 
 ### What it saves

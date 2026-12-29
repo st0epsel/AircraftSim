@@ -112,7 +112,7 @@ class Part(Model):
     id: str
     kind: PartKind
     name: str
-    mass: float = Field(0.0, ge=0, le=100)
+    mass: float = Field(0.0, ge=0, le=2000)
     pos: Vec3 = (0.0, 0.0, 0.0)  # centre
     size: Vec3 = (0.03, 0.02, 0.02)
     rot: Vec3 = (0.0, 0.0, 0.0)  # roll, pitch, yaw [deg]; motors have ``tilt`` and ``toe``
@@ -331,6 +331,15 @@ def slug(title: str) -> str:
 SHIPPED = Path(__file__).parents[1] / "aircraft" / "shipped"
 
 
+#: The built-in aircraft in this format, one folder each: what a copy of them starts from. The
+#: originals are code (``aircraft/*.py``) and stay as they are. By ``tools/make_editable.py``.
+EDITABLE = Path(__file__).parents[1] / "aircraft" / "editable"
+
+
+def editable(name: str) -> bool:
+    return valid_name(name) and (EDITABLE / name / "aircraft.json").is_file()
+
+
 def shipped(name: str) -> bool:
     return valid_name(name) and (SHIPPED / name / "aircraft.json").is_file()
 
@@ -431,14 +440,25 @@ def load_aero(name: str, source: str) -> dict | None:
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
 
 
+def _source(name: str) -> Path:
+    path = EDITABLE / name if editable(name) else folder(name)
+    if not (path / "aircraft.json").is_file():
+        raise KeyError(name)
+    return path
+
+
+def source_title(name: str) -> str:
+    """Title of an aircraft that can be copied, also of a built-in one."""
+    return json.loads((_source(name) / "aircraft.json").read_text(encoding="utf-8"))["title"]
+
+
 def duplicate(name: str, title: str, taken=()) -> Spec:
+    """A copy as an aircraft of the user's own. Of a built-in one: of its editable form."""
     with _lock:
-        spec = load(name)
+        source = _source(name)
         new = free_name(title, taken)
-        shutil.copytree(
-            folder(name), folder(new), ignore=shutil.ignore_patterns("*.tmp", "cfd", "*.md")
-        )
-        spec = spec.model_copy(update={"name": new, "title": title})
+        shutil.copytree(source, folder(new), ignore=shutil.ignore_patterns("*.tmp", "cfd", "*.md"))
+        spec = load(new).model_copy(update={"title": title})
         save(spec)
         return spec
 

@@ -54,14 +54,15 @@ friction       F_x = −μ_x N · v_x / √(v_x² + ε²)               (rolling
 
 ## 2. The crash flag
 
-The crash flag never feeds back into the physics: the aircraft flies, slides or falls on as if nothing had happened. But **a crash ends the flight**, 5 s of simulated time later ([the end of a flight](#the-end-of-a-flight)). It appears as a red **CRASH** banner with its reason (e.g. *"hard landing: left main wheel 3.4 m/s sink"*) and a *CRASH* status pill, latched until reset (R). There is also an *on ground* pill. Touchdowns appear as small toasts with their sink rate. Damage is deliberately not modelled yet.
+The crash flag never feeds back into the physics: the aircraft flies, slides or falls on as if nothing had happened. But **a crash ends the flight**, 5 s of simulated time later ([the end of a flight](#the-end-of-a-flight)). It appears as a red **CRASH** banner with its reason (e.g. *"hard landing: left main wheel 3.4 m/s sink"*) and a *CRASH* status pill, latched until reset (Ctrl + R). There is also an *on ground* pill. Touchdowns appear as small toasts with their sink rate. Damage is deliberately not modelled yet.
 
 ### The end of a flight
 
 The first **crash**, or the **finish** of a [race course](races.md) (successful or failed), starts a timer of 5 s of simulated time. A pause stops it.
 
 1. During the 5 s you keep flying and the recording goes on. A banner shows the reason and the seconds left.
-2. Then the simulation and the recording stop. The last picture stays, with a window above it: the reason of the crash or the result of the race, and the buttons **Reset** and **Menu**. It stays that way until a reset (R).
+2. Then the simulation and the recording stop. The last picture stays, with a window above it: the reason of the crash or the result of the race, and the buttons **Reset** and **Menu**.
+3. The start key (**Enter**) or the [throttle gesture](races.md#2-the-start) flies again: back to the start position, then the 3 s countdown. The gesture has to begin after the window has opened. A reset (Ctrl + R) does what it does in flight: on a course the aircraft waits in the start gate, anywhere else it flies again at once.
 
 This holds in every world, with and without a course, and for our models and JSBSim.
 

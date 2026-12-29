@@ -39,6 +39,7 @@ class ControlFrame(BaseModel):
     aux: list[float] = Field(
         default_factory=lambda: [0.0, 0.0, 1.0, 0.0]
     )  # brake, flaps, arm, spare
+    code: bool = True  # may the user's flight code fly, if there is some
     seq: int = 0
 
 

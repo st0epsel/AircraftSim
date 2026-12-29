@@ -204,11 +204,7 @@ class Multirotor(Vehicle):
         collective = thr * g.thrust_max_est
         wrench = jnp.concatenate([collective[None], torque])
         per_rotor = jnp.linalg.solve(self.allocation(), wrench)
-        sh = 40.0 / t_rotor_max  # smoothing sharpness in 1/N
-        lift = softplus(t_idle - smooth_min_all(per_rotor, sh), sh) * active
-        per_rotor = per_rotor + lift
-        per_rotor = per_rotor - softplus(smooth_max_all(per_rotor, sh) - t_rotor_max, sh)
-        per_rotor = soft_clip(per_rotor, t_idle, t_rotor_max, sh)
+        per_rotor = self._airmode(per_rotor, t_idle, t_rotor_max, active)
         w_cmd = safe_sqrt(per_rotor / self.k_thrust) * armed
         out = {
             "rates_des": rates_des,
@@ -217,6 +213,36 @@ class Multirotor(Vehicle):
             "mode": mode,
         }
         return w_cmd, jnp.concatenate([i_next, slow_next]), out
+
+    @staticmethod
+    def _airmode(per_rotor, low, high, active):
+        """Shift the thrusts of all rotors together so that each one stays within its range."""
+        sh = 40.0 / high  # smoothing sharpness in 1/N
+        lift = softplus(low - smooth_min_all(per_rotor, sh), sh) * active
+        per_rotor = per_rotor + lift
+        per_rotor = per_rotor - softplus(smooth_max_all(per_rotor, sh) - high, sh)
+        return soft_clip(per_rotor, low, high, sh)
+
+    def torque_factors(self) -> Array:
+        """(3, n) Effect of a roll, pitch and yaw command on each rotor, -1..1, like the factors
+        of ArduPilot's AP_MotorsMatrix."""
+        f = jnp.stack([-self.rotor_pos[:, 1], self.rotor_pos[:, 0], self.rotor_spin])
+        return f / jnp.max(jnp.abs(f), axis=1, keepdims=True)
+
+    def from_torque(self, u, cmd):
+        """The mixer of ArduPilot: shares of the largest thrust, see signal-channels.md."""
+        armed = jnp.clip(cmd.aux[2], 0.0, 1.0)
+        thr = soft_clip(u[3], 0.0, 1.0, 200.0)
+        turn = soft_clip(u[:3], -1.0, 1.0, 100.0)
+        share = thr + 0.5 * turn @ self.torque_factors()
+        active = armed * sigmoid((thr - 0.03) * 200.0)
+        share = self._airmode(share, self.gains.idle_frac, 1.0, active)
+        return self.w_max * safe_sqrt(share) * armed
+
+    def from_actuators(self, u, cmd):
+        """Shares of the largest rotor speed, like the signal to an ESC."""
+        armed = jnp.clip(cmd.aux[2], 0.0, 1.0)
+        return self.w_max * soft_clip(u[: self.n_act], 0.0, 1.0, 200.0) * armed
 
     # ---------------------------------------------------------------- dynamics
     def dynamics(self, rb, act, ext, act_cmd, cmd, env, gust):

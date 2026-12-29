@@ -253,6 +253,9 @@ def sample_quad(name: str, title: str) -> Spec:
         for i, m in enumerate(items[:4])
     ]
     items.append(new_part("battery1", "battery", find("batteries", "4S 1300"), (0, 0, -0.03)))
+    # Tilted up, because the quad leans forward to fly forward.
+    camera = find("other", "FPV camera 19 mm")
+    items.append(new_part("camera1", "camera", camera, (0.05, 0, -0.03), rot=(0, 25, 0)))
     rest = 0.6 - sum(p.mass + (p.propeller.mass if p.propeller else 0) for p in items)
     frame = {"name": "Frame and electronics", "mass": round(rest, 3), "size": (0.12, 0.05, 0.03)}
     items.append(new_part("ballast1", "ballast", frame, (0, 0, 0.005)))

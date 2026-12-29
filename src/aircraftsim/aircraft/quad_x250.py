@@ -22,12 +22,15 @@ DEG = jnp.pi / 180.0
 LOAD_LIMIT = 36.0  # backstop: ~1.5x the peak contact load of a drop at vn_gear (24 g)
 ARM = 0.125  # motor axis to centre [m]
 ROTOR_D = 0.127  # 5 inch
+CAMERA_TILT = 25.0  # [deg] of the FPV camera, up
 
 VISUAL = {
     "type": "multirotor",
     "arm": ARM,
     "rotor_diameter": ROTOR_D,
     "color": "#3a7bd5",
+    # Tilted up, because the quad leans forward to fly forward.
+    "cameras": {"fpv": {"pos": [0.05, 0.0, -0.03], "rot": [0.0, CAMERA_TILT, 0.0], "fov": 60.0}},
 }
 
 

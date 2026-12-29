@@ -40,6 +40,14 @@ class Vehicle(eqx.Module):
     def dynamics(self, rb, act, ext, act_cmd, cmd, env, gust):  # pragma: no cover - abstract
         raise NotImplementedError
 
+    def from_torque(self, u: Array, cmd: Command) -> Array:  # pragma: no cover - abstract
+        """``act_cmd`` for flight code that commands [roll, pitch, yaw, throttle]."""
+        raise NotImplementedError
+
+    def from_actuators(self, u: Array, cmd: Command) -> Array:  # pragma: no cover - abstract
+        """``act_cmd`` for flight code that commands every actuator as a share of its range."""
+        raise NotImplementedError
+
     def make_state(self, rb: RigidBodyState, act=None, ext=None, ctrl=None) -> SimState:
         z = lambda n: jnp.zeros((n,), dtype=rb.pos.dtype)
         return SimState(
@@ -103,6 +111,22 @@ def step(
 ) -> tuple[SimState, dict]:
     """Advance one physics step of length ``dt`` (pure, jit/vmap/grad-able)."""
     act_cmd, ctrl_next, ctrl_out = vehicle.controller(state, cmd, dt)
+    return advance(vehicle, env, state, cmd, act_cmd, ctrl_next, ctrl_out, key, dt, integrator)
+
+
+def advance(
+    vehicle: Vehicle,
+    env: Environment,
+    state: SimState,
+    cmd: Command,
+    act_cmd: Array,
+    ctrl_next: Array,
+    ctrl_out: dict,
+    key: Array,
+    dt: float,
+    integrator: str = "rk4",
+) -> tuple[SimState, dict]:
+    """The physics of one step, with the actuator command of whichever controller flies."""
     ad0 = air_data(state.rb, env, state.gust)
     gust_next = turbulence_step(state.gust, ad0.airspeed, env.turb_sigma, env.turb_length, key, dt)
 

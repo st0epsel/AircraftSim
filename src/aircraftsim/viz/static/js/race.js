@@ -2,6 +2,7 @@
 // browser, per world), the page to choose them, and the result window.
 // Rules and stored runs: sim/race.py and viz/runs.py. See docs/concepts/races.md.
 import { PALETTE } from "./store.js";
+import { ThrottleBar } from "./start.js";
 
 const $ = (id) => document.getElementById(id);
 const STORE_KEY = "aircraftsim.ghosts.v1";
@@ -26,11 +27,16 @@ function el(tag, cls, text) {
 
 export const shortName = (e) => (e.title || e.vehicle).replace(/\s*[(,].*$/, "");
 
+// Runs from the floor and from the start gate are ranked separately.
+export const startOf = (spawn) => (spawn === "floor" ? "floor" : "gate");
+
 export class Ghosts {
   // layer: GhostLayer of the live view
   constructor(layer) {
     this.layer = layer;
     this.world = this.vehicle = null;
+    this.start = "gate";
+    this.code = null; // the flight code that flies; its runs are ranked separately
     this.list = []; // everything the server offers for this world
     this.active = null; // entry of the ghost that is loaded
     this.stale = false; // a new run was stored: look again at the next start
@@ -60,27 +66,27 @@ export class Ghosts {
   }
 
   // The runs are sorted by time, so the first one of an aircraft is its personal best.
-  best() { return this.list.find((e) => e.kind === "run" && e.vehicle === this.vehicle); }
+  best() { return this.list.find((e) => e.kind === "run" && e.vehicle === this.vehicle && e.start === this.start && (e.code || null) === this.code); }
   // The entry the current choice stands for; a run that is gone falls back to automatic.
   resolve() {
     return this.list.find((e) => e.id === this.choice) || this.best() || this.list.find((e) => e.kind === "guide") || null;
   }
   color(id) { return PALETTE[Math.max(0, this.list.findIndex((e) => e.id === id)) % PALETTE.length]; }
 
-  async refresh(world = this.world, vehicle = this.vehicle) {
-    const turn = ++this._turn;
+  async refresh(world = this.world, vehicle = this.vehicle, spawn = this.start) {
+    const turn = ++this._turn, start = startOf(spawn);
     this.stale = false;
-    const q = new URLSearchParams({ world, vehicle });
+    const q = new URLSearchParams({ world, vehicle, start });
     let list = [];
     try { list = await (await fetch(`/api/trajectories?${q}`)).json(); } catch { /* offline: no ghosts */ }
     if (turn !== this._turn) return; // world or aircraft changed meanwhile
-    Object.assign(this, { world, vehicle, list });
+    Object.assign(this, { world, vehicle, start, list });
     this._changed();
     await this._apply();
   }
 
   async _load(id) {
-    const q = new URLSearchParams({ id, world: this.world, vehicle: this.vehicle });
+    const q = new URLSearchParams({ id, world: this.world, vehicle: this.vehicle, start: this.start });
     const key = q.toString();
     if (!this.cache.has(key)) {
       const r = await fetch(`/api/trajectory?${q}`);
@@ -136,7 +142,7 @@ export function buildGhostPage(ghosts, body) {
   const head = el("tr");
   head.append(...["Ghost", "Trajectory", "Aircraft", "Time", "Date", "Line"].map((t) => el("th", "", t)));
   const name = (e) => ({ guide: "Computed line", run: "Finished run", flight: "Recorded flight" })[e.kind];
-  const what = (e) => (e.kind === "guide" ? "The violet line at cruise speed" : e === ghosts.best() ? "Personal best" : "");
+  const what = (e) => (e.kind === "guide" ? "The violet line at cruise speed" : [e === ghosts.best() ? "Personal best" : "", e.start === "floor" ? "from the floor" : "", e.code ? `flown by ${e.code.replace(/^\w+\//, "")}` : ""].filter(Boolean).join(", "));
   const best = ghosts.best() || ghosts.list.find((e) => e.kind === "guide");
   body.replaceChildren(head,
     row(AUTO, "Automatic", "Personal best with the current aircraft, else the computed line", "", best ? formatTime(best.time) : "–", ""),
@@ -145,16 +151,21 @@ export function buildGhostPage(ghosts, body) {
 
 // ------------------------------------------------------------------ result window
 export class ResultWindow {
-  // actions: again(), menu()
+  // actions: again() = the next flight with its countdown, reset(), menu()
   constructor(actions) {
-    $("result-again").addEventListener("click", () => actions.again());
+    this.actions = actions;
+    this.bar = new ThrottleBar($("result").querySelector(".start-throttle"));
+    $("result-reset").addEventListener("click", () => actions.reset());
     $("result-menu").addEventListener("click", () => actions.menu());
   }
   get open() { return !$("result").classList.contains("hidden"); }
   hide() { $("result").classList.add("hidden"); }
+  // Once per frame while the window is in front.
+  update(throttle) { if (this.bar.update(throttle)) this.actions.again(); }
 
   // The flight has ended: the result of a race, or the reason of the crash.
   show(race, crash) {
+    this.bar.reset();
     const reason = crash ? crash.msg.replace(/^CRASH:\s*/, "") : null;
     const r = (race && race.result) || { ok: false, time: race ? race.clock : null, problems: [], best: null, crash: true };
     const problems = [...r.problems];
@@ -162,7 +173,7 @@ export class ResultWindow {
     $("result").className = r.ok ? "good" : "bad";
     $("result-title").textContent = r.crash ? "CRASH" : !r.ok ? "RUN FAILED" : r.new_best ? "NEW PERSONAL BEST" : r.practice ? "PRACTICE RUN" : "FINISH";
     $("result-time").textContent = r.time === null ? "" : formatTime(r.time);
-    $("result-note").textContent = r.practice ? "Not stored: only runs from the start gate count."
+    $("result-note").textContent = r.practice ? "Not stored: only runs that begin at the start of the course count."
       : r.best === null ? "" : `Personal best before: ${formatTime(r.best)}`;
     $("result-problems").replaceChildren(...problems.map((p) => el("li", "", p)));
     let lap = null;

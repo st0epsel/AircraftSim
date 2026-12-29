@@ -354,6 +354,8 @@ export class Editor {
     const p = { id, kind, name: e.name, mass: e.mass, size: e.size, data: e.data || {}, color: e.color || "", rot: [0, 0, 0], source: e.source || "", pos: [size && !["motor", "thruster"].includes(kind) ? -0.35 * size[0] : 0, 0, 0], propeller: null, tilt: 0, toe: 0, reverse: false, weighs: true, airflow: false };
     if (kind === "motor") { const q = same.length ? same[0].propeller : this.catalogue.propellers[1]; if (q) p.propeller = { name: q.name, diameter: q.diameter, pitch: q.pitch, mass: q.mass, CT: q.CT, CP: q.CP, source: q.source || "", side: q.side || "front", offset: q.offset ?? null, weighs: q.weighs ?? true }; }
     // The cameras start where the views look from without them.
+    // On a quad it looks up, because the quad leans forward to fly forward.
+    if (kind === "camera" && this.doc.kind === "multirotor") p.rot = [0, 25, 0];
     if (kind === "camera") p.pos = size ? [-0.03 * size[0], 0, -0.03 * size[0]].map((v) => +v.toFixed(4)) : [0.05, 0, -0.02];
     if (kind === "chase") {
       const wide = size ? Math.max(size[0], size[1]) : 0.4, cg = this.state.report.cg || [0, 0, 0];

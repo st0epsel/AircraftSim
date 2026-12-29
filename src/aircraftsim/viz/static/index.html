@@ -21,7 +21,6 @@
     <button data-tab="live">Fly</button>
   </nav>
   <div class="controls sim-only">
-    <select id="vehicle" title="vehicle"></select>
     <select id="spawn" title="spawn"></select>
     <button id="btn-reset">Reset</button>
     <button id="btn-pause">Pause</button>
@@ -29,6 +28,7 @@
     <label class="chk" title="Telemetry display"><span class="lbl">HUD</span> <select id="sel-hud"></select></label>
     <label class="chk" id="lbl-camera"><span class="lbl">Camera</span> <select id="sel-camera"></select></label>
     <button id="btn-tune" class="hidden" title="Change the flight controller of the quad while it flies">Tune</button>
+    <button id="btn-code" title="Your own controllers in Python, JAX or C++">Own code</button>
     <button id="btn-controls" title="Controls: keys, RC transmitter">Controls</button>
     <button id="btn-settings" title="Settings: telemetry display, camera, recording">⚙ Settings</button>
   </div>
@@ -75,6 +75,7 @@
       <div class="menu-row">
         <button id="menu-ghosts" class="menu-button">Ghost and lines</button>
         <button id="menu-controls" class="menu-button">Controls</button>
+        <button id="menu-code" class="menu-button">Own code</button>
         <button id="menu-settings" class="menu-button">⚙ Settings</button>
       </div>
     </div>
@@ -127,23 +128,25 @@
       <span id="st-hold" class="pill hidden bad" title="The sim is frozen because no controls arrived for over 1 s">HOLD · no controls</span>
       <span id="st-ground" class="pill hidden" title="At least one contact point touches the ground">on ground</span>
       <span id="st-gates" class="pill hidden" title="Race clock and gates flown through in order">gates 0</span>
+      <span id="st-code" class="pill hidden"></span>
       <span id="st-crash" class="pill hidden bad" title="Crash detected: the flight ends 5 s later">CRASH</span>
     </div>
     <div id="countdown" class="hidden"><b></b><span>Set your throttle. The flight starts at zero.</span></div>
     <div id="start-window" class="hidden">
       <b id="start-title"></b>
       <p class="start-key">Press <kbd data-key="start">Enter</kbd> to <span id="start-verb">start</span></p>
-      <div class="start-throttle"><span>or throttle</span> <span id="start-up">above 50 %</span> <span>and back to zero</span>
-        <div class="bar"><div class="mid"></div><div class="fill" id="start-throttle"></div></div></div>
+      <div class="start-throttle"><span>or throttle</span> <span class="up">above 50 %</span> <span>and back to zero</span>
+        <div class="bar"><div class="mid"></div><div class="fill"></div></div></div>
       <small id="start-note"></small>
       <div class="menu-row">
-        <button id="start-reset" class="menu-button">Back to the start (<span data-key="reset">R</span>)</button>
+        <button id="start-reset" class="menu-button">Back to the start (<span data-key="reset">Ctrl + R</span>)</button>
         <button id="start-controls" class="menu-button">Controls</button>
         <button id="start-settings" class="menu-button">⚙ Settings</button>
         <button id="start-menu" class="menu-button">Menu</button>
       </div>
     </div>
     <aside id="tune-dock"></aside>
+    <canvas id="code-watch" class="hidden"></canvas>
     <div id="live-msg" class="toast hidden"></div>
     <div id="end-banner" class="hidden"><b id="end-title"></b><span id="end-msg"></span><small id="end-note"></small></div>
     <div id="result" class="hidden">
@@ -152,7 +155,10 @@
       <ul id="result-problems"></ul>
       <table id="result-splits"></table>
       <small id="result-note"></small>
-      <div class="menu-row"><button id="result-again" class="menu-button go">Reset (<span data-key="reset">R</span>)</button><button id="result-menu" class="menu-button">Menu</button></div>
+      <p class="start-key">Press <kbd data-key="start">Enter</kbd> to fly again</p>
+      <div class="start-throttle"><span>or throttle</span> <span class="up">above 50 %</span> <span>and back to zero</span>
+        <div class="bar"><div class="mid"></div><div class="fill"></div></div></div>
+      <div class="menu-row"><button id="result-reset" class="menu-button">Reset (<span data-key="reset">Ctrl + R</span>)</button><button id="result-menu" class="menu-button">Menu</button></div>
     </div>
   </section>
 
@@ -231,6 +237,7 @@
       <div class="menu-head"><button class="menu-button" id="an-back">← Back</button><h2>Analyze</h2></div>
       <div id="an-views" class="segments"><button data-view="both">Both</button><button data-view="cube">3D Cube</button><button data-view="top">Top View</button></div>
       <label class="field" title="How opaque the map is in the 3D view"><span>3D map</span><input type="range" id="an-opacity" min="0" max="100" value="50"></label>
+      <label class="field" title="All aircraft are drawn equally large, whatever their real size: their largest dimension in % of the map"><span>Aircraft size</span><span class="slide"><input type="range" id="an-size" min="1" max="25" step="0.5" value="5"><output id="an-size-value"></output></span></label>
       <label class="field"><span>Map</span><select id="an-map"></select></label>
       <div class="field"><span>Aircraft</span>
         <details id="an-aircraft">
@@ -303,6 +310,19 @@
       </div>
     </div>
     <div class="win-foot"><span id="pad-note"></span><button class="menu-button" id="pad-defaults">Default channels and response</button></div>
+  </div>
+</dialog>
+
+<dialog id="code">
+  <div class="win-head">
+    <h2>Own code · <span id="code-title"></span></h2>
+    <form method="dialog"><button class="menu-button">Done</button></form>
+  </div>
+  <p class="hint">Your own controllers in Python, JAX or C++. They lie in <code id="code-folder"></code>; change them there with any editor. After a change a reset loads them again. <kbd data-key="code">O</kbd> or a switch of your transmitter gives the controls back to you.</p>
+  <p class="hint warn">These are programs that run with all your rights on the simulator's computer. Read code from others before you choose it.</p>
+  <div class="win-cols">
+    <div class="card"><h3>Who flies</h3><div id="code-list"></div></div>
+    <div class="card" id="code-about"></div>
   </div>
 </dialog>
 

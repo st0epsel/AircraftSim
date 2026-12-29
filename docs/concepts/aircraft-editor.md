@@ -47,7 +47,7 @@ A component in the airflow is a box of its size, a motor a cylinder. The quick e
 
 **Motor and propeller** have places of their own. The position of a motor is the middle of its case. The propeller turns *in front of* or *behind* it on the thrust line, by default 6 mm beyond the end of the case; the distance can be typed in. Thrust, slipstream and the propeller's weight act at the propeller. In front means in the direction of the thrust, so a quad's propellers in front are on top. In older files both had the same centre. When such a file is read, the motor stays and the propeller moves along the thrust line: behind it if the motor sits in the rear half of an aeroplane, else in front.
 
-**Simple thrust unit.** For early designs, when motor and battery aren't chosen yet: thrust is a straight line from one value at 0 % throttle to another at 100 %, whatever the airspeed. It needs no propeller, ESC or battery ([details](electric-power.md#simple-thrust)). An aeroplane has either motors or simple units, not both; quads need real motors.
+**Simple thrust unit.** For early designs, when motor and battery aren't chosen yet: thrust is a straight line from one value at 0 % throttle to another at 100 %. If you enter the airspeed at which no thrust is left, it falls in a straight line up to there; otherwise it is the same at any speed. It needs no propeller, ESC or battery ([details](electric-power.md#simple-thrust)). An aeroplane has either motors or simple units, not both; quads need real motors.
 
 **The list** can be sorted with the grips on the right. The order means nothing, with one exception: the first ESC feeds the first motor, the second the second, and the last one all that are left.
 
@@ -86,7 +86,7 @@ Neutral angles count from the surface's position in the CAD model. They use up t
 
 **Lights and cameras** are parts like the others, with a place and a direction. A new aeroplane gets a red light at the left wing tip and a green one at the right.
 
-- The **FPV camera** is on board and has a weight. The view "Cockpit" looks through it, with its direction and field of view. The horizon in the displays stays true to the picture, while the numbers show the attitude of the aircraft.
+- The **FPV camera** is on board and has a weight. The view "Cockpit" looks through it, with its direction and field of view. The horizon in the displays stays true to the picture, while the numbers show the attitude of the aircraft. On a multirotor it is tilted 25° up at first: the aircraft leans forward to fly forward, and a camera along the body axis would show only the ground.
 - The **following camera** isn't a real part. It is the place the view "Follow" looks from, relative to the centre of gravity: behind along the flight path (quads: along the heading), to the side and up. It looks at the aircraft, unless it is turned by hand.
 
 Rotations are given as roll, pitch and yaw in the order of [vehicle dynamics](vehicle-dynamics.md): first yaw, then pitch, then roll. A motor has the direction of its thrust line instead.
@@ -158,6 +158,8 @@ Three aircraft come with the program in the editor's own format ([aircraft/shipp
 | Ultra Stick 25e | published by the University of Minnesota, identified from flights and wind-tunnel tests. Beyond 8° the estimate's stall goes on from there |
 | Racing wing | quick estimate. Beard and McLain print coefficients of a similar wing, but say themselves that there are problems with them |
 | Pylon racer | quick estimate; dimensions from the rules of the class Quickie 500 |
+
+**The built-in aircraft** can be copied too. [aircraft/editable/](../../src/aircraftsim/aircraft/editable/) holds each of them in the editor's format, written by [make_editable.py](../../tools/make_editable.py); a copy starts from there, and the original stays as it is. Weight and inertia are the same: a plain block inside the model stands for everything else on board, and its size and place are calculated for that. Replace it by real parts when you know them. The quads are built from parts that give the same thrust, hover point and motor lag. The aerodynamic tables of the others are sampled from the original, **not computed from the shape**, so compute the estimate after you have changed the shape. The Cessna's piston engine becomes a simple thrust unit, and its slipstream acts on a part of the tail only: its copy needs less throttle and answers elevator and rudder 11 to 23 % more weakly under power. Each folder's `SOURCES.md` compares the copy with the original.
 
 **What this says about the quick estimate.** The Ultra Stick is the first aircraft with published values that went through it. Per radian, about the centre of gravity:
 

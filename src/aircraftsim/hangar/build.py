@@ -136,12 +136,19 @@ def aux_current(spec: Spec) -> float:
     return 0.2 + 0.1 * len(spec.of("servo"))
 
 
+def thrust_fade(p: Part) -> float:
+    """A simple thrust unit loses this share of its thrust per m/s of airspeed."""
+    v0 = p.data.get("v0", 0.0)
+    return 1.0 / v0 if v0 > 0 else 0.0
+
+
 def drive(spec: Spec, cg: np.ndarray, with_battery: bool = True) -> ElectricDrive | LinearDrive:
     if simple := engines(spec) if spec.of("thruster") else []:
         get = lambda k, other: f([p.data.get(k, other) for p in simple])
         return LinearDrive(
             pos=f([p.hub() - cg for p in simple]), axis=f([p.axis for p in simple]),
             T0=get("t0", 0.0), T1=get("t1", 10.0), tau=get("lag", 0.05), D=get("diameter", 0.2),
+            fade=f([thrust_fade(p) for p in simple]),
         )  # fmt: skip
     ms, parts = motors(spec), spec.of("motor")
     batt = battery(spec)
@@ -182,7 +189,11 @@ def operating_point(m: dict, volts: float, throttle: float, speed: float = 0.0) 
 def full_throttle(spec: Spec, throttle: float = 1.0, speed: float = 0.0, charge=0.8) -> dict:
     """All motors together on the sagging battery."""
     if simple := engines(spec) if spec.of("thruster") else []:
-        a, b = (sum(p.data.get(k, d) for p in simple) for k, d in (("t0", 0.0), ("t1", 10.0)))
+        left = [max(1.0 - speed * thrust_fade(p), 0.0) for p in simple]
+        a, b = (
+            sum(p.data.get(k, d) * s for p, s in zip(simple, left, strict=True))
+            for k, d in (("t0", 0.0), ("t1", 10.0))
+        )
         return {"thrust": a + throttle * (b - a)}
     b, ms = battery(spec), motors(spec)
     if b is None or not ms:

@@ -57,9 +57,10 @@ An early design has no motor yet. `LinearDrive` replaces the whole drive by a st
 ```
 T_target = T_0 + u (T_1 − T_0)          u = throttle, 0 to 1
 dT/dt    = (T_target − T) / τ
+F        = T · max(1 − V_a / V_0, 0)     only if V_0 is given
 ```
 
-T_0 and T_1 are the thrust at 0 % and 100 %. The airspeed plays no part, and there is no reaction torque, no gyroscopic moment and no current. So this drive is too good at high speed: a real propeller loses thrust there. Position, thrust line and slipstream (with a jet diameter) work as for a propeller. Disarmed counts as 0 %, so the unit still gives T_0.
+T_0 and T_1 are the thrust at 0 % and 100 %. Without V_0 the airspeed plays no part, so the drive is too good at high speed: a real propeller loses thrust there. V_0 is the airspeed at which the thrust is gone; in between it falls in a straight line. There is no reaction torque, no gyroscopic moment and no current. Position, thrust line and slipstream (with a jet diameter) work as for a propeller. Disarmed counts as 0 %, so the unit still gives T_0.
 
 ## 5. Quads
 
@@ -81,7 +82,7 @@ Charge in %, voltage and current, in all three displays, and only for aircraft w
 |---|---|---|
 | Battery with charge, sag, cut-off, endless mode, or none | done (`Battery`) | — |
 | N motors with ESC limit, freewheeling, own position and axis | done (`ElectricDrive`) | — |
-| Simple thrust: linear in the throttle | done (`LinearDrive`), aeroplanes only | — |
+| Simple thrust: linear in the throttle and, if wanted, in the airspeed | done (`LinearDrive`), aeroplanes only | — |
 | Slipstream over movable surfaces | done, `Δq = T/A` | over the fixed wing: only if flight data show the need |
 | Quad: battery limits rotor speed, computed motor lag | done (`RotorSupply`) | inflow effects, see the [rotor page](rotors-and-propellers.md) |
 | Batteries for the built-in aircraft | constant voltage | later |
