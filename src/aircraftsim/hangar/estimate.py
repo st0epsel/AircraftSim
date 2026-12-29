@@ -18,7 +18,16 @@ from . import spec as store
 from .jobs import polite
 from .spec import Spec
 from .stl import Mesh
-from .surfaces import CHORD_GRID, Flap, Lifting, host, lifting, silhouettes, split_tips
+from .surfaces import (
+    CHORD_GRID,
+    Flap,
+    Lifting,
+    hinge_axis,
+    host,
+    lifting,
+    silhouettes,
+    split_tips,
+)
 from .vlm import Lattice
 
 RAD = np.pi / 180
@@ -538,8 +547,10 @@ def _mirrored(tables: np.ndarray, flaps: list[Flap]) -> np.ndarray:
             other = np.stack([g.a, g.b])
             gap = min(np.abs(mine - other).max(), np.abs(mine[::-1] - other).max())
             if gap < 0.01:
-                # a rudder on the centre line is its own partner, moving to the other side
-                t = tables[j][:, ::-1] if i == j and abs(f.b[2] - f.a[2]) > 0.01 else tables[j]
+                # Rudders all move to the same side, so in the mirror to the other one. (On the
+                # centre line a rudder is its own partner.)
+                upright = abs(hinge_axis(f.a, f.b)[1]) <= 0.3
+                t = tables[j][:, ::-1] if upright else tables[j]
                 out[i] = 0.5 * (tables[i] + t * odd)
                 break
     return out
@@ -555,6 +566,7 @@ def run(name: str, progress=lambda share, text: None) -> dict:
     area = reference(lifting_surfaces(spec, mesh))["S"]
     speed = spec.cruise_speed or cruise_speed(max(total_mass(spec, mesh).mass, 0.05), area)
     out = estimate(spec, mesh, speed, progress)
+    store.take(name)
     store.write_text(store.folder(name) / "aero_estimate.json", json.dumps(out))
     return out
 

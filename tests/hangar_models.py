@@ -71,7 +71,15 @@ def quad(**kw):
     a = 0.125 / 2**0.5
     motor, esc = _find("motors", "V2306 V2 KV2400"), _find("escs", "35 A")
     items = [
-        part(f"m{i}", "motor", motor, (x * a, y * a, 0.0), propeller=propeller("DA4022"))
+        part(
+            f"m{i}",
+            "motor",
+            motor,
+            (x * a, y * a, 0.0),
+            propeller=propeller("DA4022"),
+            tilt=90.0,
+            reverse=x != y,
+        )
         for i, (x, y) in enumerate(((1, 1), (-1, 1), (-1, -1), (1, -1)))
     ]
     items += [part(f"e{i}", "esc", esc, (0, 0, 0.01)) for i in range(4)]
@@ -79,4 +87,4 @@ def quad(**kw):
     rest = 0.6 - sum(p.mass + (p.propeller.mass if p.propeller else 0) for p in items)
     frame = {"name": "Frame", "mass": rest, "size": (0.22, 0.22, 0.02), "data": {}, "source": ""}
     items.append(part("frame", "ballast", frame, (0, 0, 0.0)))
-    return spec.Spec(name="quad", title="Test quad", kind="multirotor", parts=items, **kw)
+    return spec.Spec(name="quad", title="Test quad", parts=items, **kw)

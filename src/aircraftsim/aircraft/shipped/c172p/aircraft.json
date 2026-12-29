@@ -1,10 +1,9 @@
 {
- "format": 3,
- "name": "aerosonde",
- "title": "Aerosonde UAV (Beard & McLain)",
- "kind": "fixed_wing",
- "description": "Long-endurance survey drone with a slender wing and a tricycle gear. Steady and efficient; lands fast for its size.",
- "color": "#d9534f",
+ "format": 4,
+ "name": "c172p",
+ "title": "Cessna 172P (JSBSim aero tables)",
+ "description": "Four-seat light aircraft in full size. Heavy and stable, needs a long take-off run.",
+ "color": "#e8e8e8",
  "source": {
   "files": [],
   "unit": "mm",
@@ -15,7 +14,7 @@
   {
    "name": "Wing",
    "role": "wing",
-   "mass": 0.8,
+   "mass": 77.0,
    "hollow": true,
    "material": "",
    "density": null,
@@ -23,12 +22,13 @@
    "fill": 1.0,
    "computed": false,
    "weighs": true,
-   "airflow": true
+   "airflow": true,
+   "mount": null
   },
   {
    "name": "Tail",
    "role": "tail",
-   "mass": 0.075,
+   "mass": 8.4,
    "hollow": true,
    "material": "",
    "density": null,
@@ -36,12 +36,13 @@
    "fill": 1.0,
    "computed": false,
    "weighs": true,
-   "airflow": true
+   "airflow": true,
+   "mount": null
   },
   {
    "name": "Fin",
    "role": "fin",
-   "mass": 0.05,
+   "mass": 5.6,
    "hollow": true,
    "material": "",
    "density": null,
@@ -49,12 +50,13 @@
    "fill": 1.0,
    "computed": false,
    "weighs": true,
-   "airflow": true
+   "airflow": true,
+   "mount": null
   },
   {
    "name": "Fuselage",
    "role": "fuselage",
-   "mass": 0.75,
+   "mass": 84.0,
    "hollow": true,
    "material": "",
    "density": null,
@@ -62,12 +64,13 @@
    "fill": 1.0,
    "computed": false,
    "weighs": true,
-   "airflow": true
+   "airflow": true,
+   "mount": null
   },
   {
    "name": "Aileron left",
    "role": "surface",
-   "mass": 0.02,
+   "mass": 2.8,
    "hollow": true,
    "material": "",
    "density": null,
@@ -75,12 +78,13 @@
    "fill": 1.0,
    "computed": false,
    "weighs": true,
-   "airflow": true
+   "airflow": true,
+   "mount": null
   },
   {
    "name": "Aileron right",
    "role": "surface",
-   "mass": 0.02,
+   "mass": 2.8,
    "hollow": true,
    "material": "",
    "density": null,
@@ -88,12 +92,13 @@
    "fill": 1.0,
    "computed": false,
    "weighs": true,
-   "airflow": true
+   "airflow": true,
+   "mount": null
   },
   {
    "name": "Flap left",
    "role": "surface",
-   "mass": 0.02,
+   "mass": 2.8,
    "hollow": true,
    "material": "",
    "density": null,
@@ -101,12 +106,13 @@
    "fill": 1.0,
    "computed": false,
    "weighs": true,
-   "airflow": true
+   "airflow": true,
+   "mount": null
   },
   {
    "name": "Flap right",
    "role": "surface",
-   "mass": 0.02,
+   "mass": 2.8,
    "hollow": true,
    "material": "",
    "density": null,
@@ -114,12 +120,13 @@
    "fill": 1.0,
    "computed": false,
    "weighs": true,
-   "airflow": true
+   "airflow": true,
+   "mount": null
   },
   {
    "name": "Elevator",
    "role": "surface",
-   "mass": 0.02,
+   "mass": 2.8,
    "hollow": true,
    "material": "",
    "density": null,
@@ -127,12 +134,13 @@
    "fill": 1.0,
    "computed": false,
    "weighs": true,
-   "airflow": true
+   "airflow": true,
+   "mount": null
   },
   {
    "name": "Rudder",
    "role": "surface",
-   "mass": 0.02,
+   "mass": 2.8,
    "hollow": true,
    "material": "",
    "density": null,
@@ -140,12 +148,13 @@
    "fill": 1.0,
    "computed": false,
    "weighs": true,
-   "airflow": true
+   "airflow": true,
+   "mount": null
   },
   {
    "name": "Nose wheel",
    "role": "wheel",
-   "mass": 0.06,
+   "mass": 8.4,
    "hollow": false,
    "material": "",
    "density": null,
@@ -153,12 +162,13 @@
    "fill": 1.0,
    "computed": false,
    "weighs": true,
-   "airflow": true
+   "airflow": true,
+   "mount": null
   },
   {
    "name": "Main wheel left",
    "role": "wheel",
-   "mass": 0.06,
+   "mass": 8.4,
    "hollow": false,
    "material": "",
    "density": null,
@@ -166,12 +176,13 @@
    "fill": 1.0,
    "computed": false,
    "weighs": true,
-   "airflow": true
+   "airflow": true,
+   "mount": null
   },
   {
    "name": "Main wheel right",
    "role": "wheel",
-   "mass": 0.06,
+   "mass": 8.4,
    "hollow": false,
    "material": "",
    "density": null,
@@ -179,24 +190,25 @@
    "fill": 1.0,
    "computed": false,
    "weighs": true,
-   "airflow": true
+   "airflow": true,
+   "mount": null
   }
  ],
  "parts": [
   {
-   "id": "motor",
-   "kind": "motor",
-   "name": "145 Kv motor",
-   "mass": 0.6,
+   "id": "engine",
+   "kind": "thruster",
+   "name": "Engine and propeller (simplified)",
+   "mass": 140.0,
    "pos": [
-    -0.03,
+    -0.35,
     0.0,
-    -0.01
+    0.27806
    ],
    "size": [
-    0.05,
-    0.07,
-    0.07
+    0.8,
+    0.7,
+    0.5
    ],
    "rot": [
     0.0,
@@ -204,74 +216,30 @@
     0.0
    ],
    "data": {
-    "kv": 145.0,
-    "R": 0.037,
-    "i0": 1.5,
-    "i_max": 200.0,
-    "diameter": 0.07
+    "t0": 101.0,
+    "t1": 1807.0,
+    "lag": 0.4,
+    "diameter": 1.905
    },
    "color": "",
-   "source": "as the propeller",
-   "weighs": true,
-   "airflow": false,
-   "propeller": {
-    "name": "20-inch propeller of the Aerosonde model",
-    "diameter": 0.508,
-    "pitch": 0.3,
-    "mass": 0.06,
-    "CT": [
-     0.09357000142335892,
-     -0.060440000146627426,
-     -0.10790000110864639
-    ],
-    "CP": [
-     0.03286105766892433,
-     0.031227432191371918,
-     -0.10455220937728882
-    ],
-    "source": "Beard and McLain, Small Unmanned Aircraft",
-    "side": "front",
-    "offset": 0.03,
-    "weighs": true
-   },
-   "tilt": 0.0,
-   "toe": 0.0,
-   "reverse": false
-  },
-  {
-   "id": "battery",
-   "kind": "battery",
-   "name": "12S 10 Ah",
-   "mass": 2.8,
-   "pos": [
-    -0.48,
-    0.0,
-    -0.01
-   ],
-   "size": [
-    0.2,
-    0.12,
-    0.08
-   ],
-   "rot": [
-    0.0,
-    0.0,
-    0.0
-   ],
-   "data": {
-    "cells": 12.0,
-    "capacity": 10.0,
-    "R": 0.02,
-    "v_cut": 3.3
-   },
-   "color": "",
-   "source": "our choice: the original has a constant 44.4 V and never runs empty",
+   "source": "mean thrust of the built-in Cessna up to 65 m/s",
    "weighs": true,
    "airflow": false,
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
-   "reverse": false
+   "reverse": false,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
   },
   {
    "id": "fpv",
@@ -279,9 +247,9 @@
    "name": "FPV camera 19 mm",
    "mass": 0.008,
    "pos": [
-    -0.3,
-    0.0,
-    -0.14
+    -2.0,
+    -0.25,
+    -0.62194
    ],
    "size": [
     0.022,
@@ -303,7 +271,18 @@
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
-   "reverse": false
+   "reverse": false,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
   },
   {
    "id": "light_left",
@@ -311,9 +290,9 @@
    "name": "Light, red",
    "mass": 0.001,
    "pos": [
-    -0.62346,
-    -1.4478,
-    -0.10449
+    -2.00374,
+    -5.4559,
+    -1.03406
    ],
    "size": [
     0.012,
@@ -333,7 +312,18 @@
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
-   "reverse": false
+   "reverse": false,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
   },
   {
    "id": "light_right",
@@ -341,9 +331,9 @@
    "name": "Light, green",
    "mass": 0.001,
    "pos": [
-    -0.62346,
-    1.4478,
-    -0.10449
+    -2.00374,
+    5.4559,
+    -1.03406
    ],
    "size": [
     0.012,
@@ -363,27 +353,38 @@
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
-   "reverse": false
+   "reverse": false,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
   },
   {
    "id": "rest",
    "kind": "ballast",
    "name": "Structure and equipment",
-   "mass": 5.555,
+   "mass": 495.74366,
    "pos": [
-    -0.76062,
-    0.0,
-    -0.00091
+    -2.08689,
+    -0.05857,
+    0.07177
    ],
    "size": [
-    0.73036,
-    0.3651,
-    0.16829
+    2.77458,
+    4.82244,
+    0.71485
    ],
    "rot": [
-    -0.00017,
-    -28.83869,
-    -0.00004
+    -0.54614,
+    29.60562,
+    0.09279
    ],
    "data": {},
    "color": "",
@@ -393,7 +394,18 @@
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
-   "reverse": false
+   "reverse": false,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
   }
  ],
  "surfaces": [
@@ -404,21 +416,21 @@
    "wing": 0,
    "hinge": [
     [
-     -0.7425,
-     -1.4,
-     -0.10967
+     -2.62051,
+     -5.2,
+     -1.07382
     ],
     [
-     -0.7425,
-     -0.8,
-     -0.10553
+     -2.84081,
+     -2.75,
+     -0.99607
     ]
    ],
    "gap": 1.0,
-   "up": 25.0,
-   "down": 25.0,
-   "speed": 230.0,
-   "lag": 0.04,
+   "up": 20.0,
+   "down": 15.0,
+   "speed": 2800.0,
+   "lag": 0.005,
    "neutral": 0.0,
    "roll": 1.0,
    "pitch": 0.0,
@@ -433,21 +445,21 @@
    "wing": 0,
    "hinge": [
     [
-     -0.7425,
-     0.8,
-     -0.10553
+     -2.84081,
+     2.75,
+     -0.99607
     ],
     [
-     -0.7425,
-     1.4,
-     -0.10967
+     -2.62051,
+     5.2,
+     -1.07382
     ]
    ],
    "gap": 1.0,
-   "up": 25.0,
-   "down": 25.0,
-   "speed": 230.0,
-   "lag": 0.04,
+   "up": 20.0,
+   "down": 15.0,
+   "speed": 2800.0,
+   "lag": 0.005,
    "neutral": 0.0,
    "roll": 1.0,
    "pitch": 0.0,
@@ -462,21 +474,21 @@
    "wing": 0,
    "hinge": [
     [
-     -0.7425,
-     -0.78,
-     -0.10539
+     -2.8525,
+     -2.6,
+     -0.99163
     ],
     [
-     -0.7425,
-     -0.12,
-     -0.10083
+     -2.8525,
+     -0.62,
+     -0.96141
     ]
    ],
    "gap": 1.0,
    "up": 0.0,
    "down": 30.0,
-   "speed": 29.0,
-   "lag": 0.3,
+   "speed": 5.0,
+   "lag": 1.0,
    "neutral": 0.0,
    "roll": 0.0,
    "pitch": 0.0,
@@ -491,21 +503,21 @@
    "wing": 0,
    "hinge": [
     [
-     -0.7425,
-     0.12,
-     -0.10083
+     -2.8525,
+     0.62,
+     -0.96141
     ],
     [
-     -0.7425,
-     0.78,
-     -0.10539
+     -2.8525,
+     2.6,
+     -0.99163
     ]
    ],
    "gap": 1.0,
    "up": 0.0,
    "down": 30.0,
-   "speed": 29.0,
-   "lag": 0.3,
+   "speed": 5.0,
+   "lag": 1.0,
    "neutral": 0.0,
    "roll": 0.0,
    "pitch": 0.0,
@@ -520,21 +532,21 @@
    "wing": 1,
    "hinge": [
     [
-     -1.85479,
-     -0.4,
-     -0.03
+     -7.10424,
+     -1.68,
+     -0.05194
     ],
     [
-     -1.85479,
-     0.4,
-     -0.03
+     -7.10424,
+     1.68,
+     -0.05194
     ]
    ],
    "gap": 1.0,
-   "up": 25.0,
-   "down": 25.0,
-   "speed": 230.0,
-   "lag": 0.04,
+   "up": 28.0,
+   "down": 23.0,
+   "speed": 2800.0,
+   "lag": 0.005,
    "neutral": 0.0,
    "roll": 0.0,
    "pitch": 1.0,
@@ -549,21 +561,21 @@
    "wing": 2,
    "hinge": [
     [
-     -1.84358,
+     -6.94422,
      0.0,
-     -0.03
+     -0.14194
     ],
     [
-     -1.86642,
+     -7.39578,
      0.0,
-     -0.32
+     -1.41194
     ]
    ],
    "gap": 1.0,
-   "up": 25.0,
-   "down": 25.0,
-   "speed": 230.0,
-   "lag": 0.04,
+   "up": 16.0,
+   "down": 16.0,
+   "speed": 2800.0,
+   "lag": 0.005,
    "neutral": 0.0,
    "roll": 0.0,
    "pitch": 0.0,
@@ -573,24 +585,53 @@
   }
  ],
  "control": {
-  "roll": 20.0,
-  "pitch": 20.0,
-  "yaw": 20.0,
+  "roll": 19.996,
+  "pitch": 27.995,
+  "yaw": 15.997,
   "flap": 30.0,
-  "bank_max": 50.0,
-  "pitch_max": 25.0,
-  "pitch_offset": 2.0,
-  "kp_roll": 0.9,
-  "kd_roll": 0.12,
-  "kp_pitch": 1.4,
-  "ki_pitch": 0.6,
-  "kd_pitch": 0.2,
-  "k_yaw_damp": 0.3,
   "trim": "auto",
   "trim_speed": null
  },
- "controller": "quad_x250",
- "cruise_speed": 25.0,
+ "setups": [
+  {
+   "id": "stabilised",
+   "title": "Stabilised",
+   "kind": "stabilised",
+   "controller": "",
+   "mode": null,
+   "values": {
+    "bank_max": 45.0,
+    "pitch_max": 20.0,
+    "pitch_offset": 3.0,
+    "kp_roll": 1.0,
+    "kd_roll": 0.3,
+    "kp_pitch": 1.5,
+    "kd_pitch": 0.5,
+    "k_yaw_damp": 0.5
+   },
+   "table": {},
+   "channels": {},
+   "names": {}
+  },
+  {
+   "id": "direct",
+   "title": "Direct",
+   "kind": "direct",
+   "controller": "",
+   "mode": null,
+   "values": {},
+   "table": {},
+   "channels": {},
+   "names": {}
+  }
+ ],
+ "setup": "stabilised",
+ "flight_direction": [
+  0.0,
+  0.0,
+  0.0
+ ],
+ "cruise_speed": 50.0,
  "aero": "estimate",
  "laminar": true,
  "fly_as": "expected",

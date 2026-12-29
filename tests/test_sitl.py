@@ -90,7 +90,7 @@ def test_the_radio_goes_through(quad):
     assert "rc" not in talk(b, 1, [1000] * 4)  # nobody there: ArduPilot's own radio counts
     quad.handle({"type": "controls", "sticks": [0.5, -1, 0, 0.25], "mode": 1, "code": False})
     rc = talk(b, 1, [1000] * 4, start=1)["rc"]
-    assert [rc[f"rc_{i}"] for i in range(1, 9)] == [1750, 1000, 1250, 1500, 1900, 1500, 1000, 1900]
+    assert [rc[f"rc_{i}"] for i in range(1, 9)] == [1750, 1000, 1250, 1500, 1900, 1000, 1000, 1900]
     now[0] += 1
     assert "rc" not in talk(b, 1, [1000] * 4, start=2)
     # Without a pilot nothing stands still, unlike when flying oneself.
@@ -118,4 +118,31 @@ def test_aeroplane_over_the_network(tmp_path):
     finally:
         client.close()
         server.close()
+        s.close()
+
+
+@pytest.mark.parametrize("name", ["winged_quad", "tiltrotor"])
+def test_aircraft_that_do_both_fly_as_quadplanes(name, tmp_path):
+    """Surfaces and throttle on outputs 1 to 4, lifting motors from 5, tilt servos on 9 and 10."""
+    s = session(name, tmp_path)
+    over = lambda reply: np.hypot(*reply["velocity"][:2])
+    try:
+        told = dict(p.split() for p in s.source.parameters())
+        assert told["Q_ENABLE"] == "1" and told["SERVO5_FUNCTION"] == "33"
+        assert ("Q_TILT_MASK" in told) == (name == "tiltrotor")
+        assert told["Q_FRAME_CLASS"] == {"winged_quad": "1", "tiltrotor": "7"}[name]
+        b = Bridge(s)
+        up = [1200, 1200] if name == "tiltrotor" else [0, 0]
+        still = [1500, 1500, 1000, 1500]
+        rest = talk(b, 60, [*still, *[1000] * 4, *up])
+        assert 0.1 < -rest["position"][2] < 0.2  # its CG, standing on its feet
+        rise = talk(b, 400, [*still, *[1650] * 4, *up], start=60)
+        assert rise["velocity"][2] < -0.3 and over(rise) < 0.5
+        if name == "tiltrotor":
+            ahead = talk(b, 300, [*still, *[1650] * 4, 1700, 1700], start=460)
+            assert over(ahead) > over(rise) + 0.5  # tilted forward it pulls
+        else:
+            ahead = talk(b, 300, [1500, 1500, 1900, 1500, *[1650] * 4, 0, 0], start=460)
+            assert over(ahead) > over(rise) + 0.5  # the pusher pushes
+    finally:
         s.close()

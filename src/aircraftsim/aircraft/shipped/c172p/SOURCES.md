@@ -1,6 +1,6 @@
-# Cessna 172P (JSBSim aero tables), editable: where the data come from
+# Cessna 172P (JSBSim aero tables): where the data come from
 
-Written by `tools/make_editable.py`. The built-in aircraft is the reference; this is what a copy of it starts from.
+Written by `tools/make_editable.py` from the same aircraft in Python, which stays the reference for tests.
 
 | What | Source |
 |---|---|
@@ -10,7 +10,7 @@ Written by `tools/make_editable.py`. The built-in aircraft is the reference; thi
 | Slipstream | JSBSim lets it act on the whole elevator and rudder, the editor's model only on the part behind the propeller. With power they are 11 to 23 % weaker here; in a glide they are equal |
 | Shape | drawn to span, wing area and wheel positions of the built-in one |
 
-| | built in | editable |
+| | in Python | here |
 |---|---|---|
 | Weight [kg] | 852.8 | 852.8 |
 | Inertia Jx [kg m²] | 2067 | 2067 |

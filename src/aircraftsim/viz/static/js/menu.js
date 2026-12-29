@@ -21,13 +21,11 @@ const minutes = (s) => (s.endurance ? [["Battery lasts", `${(s.endurance / 60).t
 function facts(v) {
   if (!v.stats) return [];
   const s = v.stats;
-  if (v.kind === "multirotor") {
-    return [["Weight", mass(s.mass)], ["Motor to motor", size(s.diagonal)], ["Thrust / weight", s.thrust_to_weight.toFixed(1)],
-      ["Rotors", `${s.rotors} × ${size(s.rotor_diameter)}`], ...(v.controller ? [["Controller", v.controller]] : []), ...minutes(s)];
-  }
+  const lift = v.hovers ? [["Thrust / weight", s.thrust_to_weight.toFixed(1)], ["Rotors", `${s.rotors} × ${size(s.rotor_diameter)}`]] : [];
+  if (!v.glides) return [["Weight", mass(s.mass)], ["Motor to motor", size(s.diagonal)], ...lift, ...minutes(s)];
   return [["Weight", mass(s.mass)], ["Wing span", size(s.span)], ["Cruise speed", `${s.cruise_speed.toFixed(0)} m/s`],
     ["Length", size(s.length)], ["Wing area", `${s.wing_area.toFixed(s.wing_area < 10 ? 2 : 1)} m²`],
-    ["Wing loading", `${s.wing_loading.toFixed(1)} kg/m²`], ["Aspect ratio", s.aspect_ratio.toFixed(1)], ...minutes(s)];
+    ["Wing loading", `${s.wing_loading.toFixed(1)} kg/m²`], ["Aspect ratio", s.aspect_ratio.toFixed(1)], ...lift, ...minutes(s)];
 }
 
 function el(tag, cls, text) {
@@ -68,8 +66,8 @@ export class Menu {
     this.actions = actions;
     this.hello = null;
     this.loading = null; // name of the aircraft being loaded
-    this.own = []; // aircraft of the hangar, finished or not
-    document.querySelectorAll("#new-aircraft [data-kind]").forEach((b) => b.addEventListener("click", () => this._create(b.dataset.kind)));
+    this.list = []; // all aircraft in the editor's format, finished or not
+    document.querySelectorAll("#new-aircraft [data-start]").forEach((b) => b.addEventListener("click", () => this._create(b.dataset.start)));
     $("card-aircraft").addEventListener("click", () => this.show("aircraft"));
     $("card-map").addEventListener("click", () => this.show("map"));
     $("card-fly").addEventListener("click", () => actions.fly());
@@ -91,6 +89,7 @@ export class Menu {
     if (this.hello && page === "ghosts") this.actions.ghosts();
   }
 
+  setSetup(setup) { this.setup = setup; if (this.hello && this.hello.world) this.setSpawn(this.spawn); }
   setGhost(text) { this.ghost = text; if (this.hello) this.setSpawn(this.spawn); }
 
   // Who the course was made for, as short names.
@@ -146,7 +145,7 @@ export class Menu {
     const w = this.hello.world, course = !!w.course, lines = [];
     if (course && !w.suits.includes(this.hello.current)) lines.push(["wide warn", `This course was made for: ${this._suits(w)}.`]);
     lines.push(["wide", course ? `Race with ${w.gates.length - 1} gates${w.laps ? `, ${w.laps} laps` : ""}. Ghost: ${this.ghost || "none"}.` : "Free flight, no race."]);
-    if (this.hello.code) lines.push(["wide", `Flown by your code: ${this.hello.code.replace(/^\w+\//, "")}.`]);
+    if (this.setup) lines.push(["wide", `Control: ${this.setup.title}${this.setup.kind === "code" ? ` (${this.setup.controller.replace(/^\w+\//, "")})` : ""}.`]);
     $("fly-facts").replaceChildren(...lines.map(([cls, text]) => el("span", cls, text)));
     document.querySelectorAll("#spawn-row .choice").forEach((b) => b.classList.toggle("active", b.dataset.value === spawn));
   }
@@ -162,34 +161,50 @@ export class Menu {
     return b;
   }
 
-  // Your own aircraft: also those that can't fly yet, with buttons to change them.
-  async _ownAircraft() {
-    try { this.own = (await api("/hangar")).aircraft; } catch (e) { return this.message(e.message); }
-    const h = this.hello, add = el("button", "option new");
-    add.append(el("span", "plus", "+"), el("span", "card-name", "New aircraft"), el("p", "", "Import your own model, or start from a quad."));
+  // All aircraft, also those that can't fly yet. They all have the same buttons: the first change
+  // to one that comes with the program makes a version of it in the hangar.
+  async _aircraftPage() {
+    try { this.list = (await api("/hangar")).aircraft; } catch (e) { return this.message(e.message); }
+    const h = this.hello, add = el("button", "option new"), known = new Set(this.list.map((a) => a.name));
+    add.append(el("span", "plus", "+"), el("span", "card-name", "New aircraft"), el("p", "", "From your own model, or from a quad."));
     add.addEventListener("click", () => { $("new-name").value = ""; $("new-message").textContent = ""; $("new-aircraft").showModal(); });
-    $("own-grid").replaceChildren(...this.own.map((a) => {
-      const v = h.vehicles.find((x) => x.name === a.name), box = el("div", "option own"), main = el("button", "option-main");
-      box.dataset.aircraft = a.name;
-      const pic = el("span", "picture"), img = el("img"), f = el("span", "facts");
-      img.alt = ""; pic.append(img);
-      if (a.visual) picture(img, () => aircraftPicture(a.visual));
-      main.append(pic, el("span", "card-name", a.title), el("p", a.ready ? "" : "warn", a.ready ? a.description || "Your own aircraft." : `Not finished: ${a.problems[0] || ""}`), f);
-      if (v) fillFacts(f, facts(v));
-      main.addEventListener("click", () => { if (!v) return this._edit(a); this._choose(a.name); });
-      const button = (text, go, cls = "") => { const b = el("button", `ed-button ${cls}`, text); b.addEventListener("click", () => go(b)); return b; };
-      const row = el("div", "btnrow");
-      row.append(button("Edit", () => this._edit(a)), button("Controls", () => this._edit(a, "controls")), button("Copy", () => this._change(async () => {
-        this.actions.copied(a.name, (await api(`/hangar/${a.name}/duplicate`, { method: "POST", json: {} })).name);
-      })), button("Delete", (b) => {
-        if (b.dataset.sure) return this._change(async () => { await api(`/hangar/${a.name}`, { method: "DELETE" }); this.actions.deleted(a.name); if (a.name === h.current) this.actions.aircraft(h.vehicles.find((x) => !x.own).name); });
-        b.dataset.sure = "1"; b.textContent = "Delete for good?";
-        setTimeout(() => { delete b.dataset.sure; b.textContent = "Delete"; }, 4000);
-      }, "danger"));
-      box.append(main, row);
-      return box;
-    }), add);
+    const sorted = [...this.list].sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }));
+    // What another program computes (JSBSim) has nothing to edit; neither has one just deleted.
+    const others = h.vehicles.filter((v) => !known.has(v.name)).map((v) => {
+      const b = this._option(false, () => aircraftPicture(v.visual), v.title, v.description || "", facts(v), () => this._choose(v.name));
+      b.dataset.aircraft = v.name;
+      return b;
+    });
+    $("aircraft-grid").replaceChildren(add, ...sorted.map((a) => this._tile(a)), ...others);
     this._marks();
+  }
+  _tile(a) {
+    const h = this.hello, v = h.vehicles.find((x) => x.name === a.name), box = el("div", "option own"), main = el("button", "option-main");
+    box.dataset.aircraft = a.name;
+    const pic = el("span", "picture"), img = el("img"), f = el("span", "facts");
+    img.alt = ""; pic.append(img);
+    if (a.visual) picture(img, () => aircraftPicture(a.visual));
+    main.append(pic, el("span", "card-name", a.title), el("p", a.ready ? "" : "warn", a.ready ? a.description || "" : `Not finished: ${a.problems[0] || ""}`), f);
+    if (v) fillFacts(f, facts(v));
+    main.addEventListener("click", () => { if (!v) return this._edit(a); this._choose(a.name); });
+    const button = (text, go, cls = "", title = "") => { const b = el("button", `ed-button ${cls}`, text); b.title = title; b.addEventListener("click", () => go(b)); return b; };
+    const row = el("div", "btnrow");
+    row.append(button("Edit", () => this._edit(a)), button("Controls", () => this._edit(a, "controls")), button("Copy", () => this._change(async () => {
+      await api(`/hangar/${a.name}/duplicate`, { method: "POST", json: {} });
+    })));
+    if (a.changed) {
+      const [text, sure, title] = a.shipped ? ["Reset", "Drop your changes?", "Back to the aircraft as it comes with the program"] : ["Delete", "Delete for good?", ""];
+      row.append(button(text, (b) => {
+        if (b.dataset.sure) return this._change(async () => {
+          await api(`/hangar/${a.name}`, { method: "DELETE" });
+          if (a.name === h.current) this.actions.aircraft(a.shipped ? a.name : h.vehicles.find((x) => x.name !== a.name).name);
+        });
+        b.dataset.sure = "1"; b.textContent = sure;
+        setTimeout(() => { delete b.dataset.sure; b.textContent = text; }, 4000);
+      }, "danger", title));
+    }
+    box.append(main, row);
+    return box;
   }
   _choose(name) {
     this.show("start");
@@ -200,36 +215,16 @@ export class Menu {
     this.message("");
     try { await fn(); } catch (e) { this.message(e.message); }
     this.actions.refresh();
-    this._ownAircraft();
+    this._aircraftPage();
   }
-  async _create(kind) {
+  async _create(start) {
     try {
-      const a = await api("/hangar", { method: "POST", json: { title: $("new-name").value.trim() || (kind === "multirotor" ? "My quad" : "My aircraft"), kind } });
+      const a = await api("/hangar", { method: "POST", json: { title: $("new-name").value.trim() || (start === "quad" ? "My quad" : "My aircraft"), start } });
       $("new-aircraft").close();
       this.actions.edit(a.name);
     } catch (e) { $("new-message").textContent = e.message; }
   }
   message(text) { $("menu-message").textContent = text; }
-
-  _aircraftPage() {
-    const h = this.hello;
-    this._ownAircraft();
-    $("aircraft-grid").replaceChildren(...h.vehicles.filter((v) => !v.own).map((v) => {
-      const b = this._option(false, () => aircraftPicture(v.visual), v.title, v.description || "", facts(v), () => this._choose(v.name));
-      if (!v.copy) { b.dataset.aircraft = v.name; return b; }
-      // In the editor's format: a copy becomes your own aircraft.
-      const box = el("div", "option own"), row = el("div", "btnrow"), copy = el("button", "ed-button", "Copy to My Aircraft");
-      b.className = "option-main"; box.dataset.aircraft = v.name;
-      copy.addEventListener("click", () => this._change(async () => {
-        const to = (await api(`/hangar/${v.name}/duplicate`, { method: "POST", json: {} })).name;
-        this.actions.copied(v.name, to);
-        this.message("Copied. It is under My Aircraft now, where you can change it.");
-      }));
-      row.append(copy); box.append(b, row);
-      return box;
-    }));
-    this._marks();
-  }
 
   _mapPage() {
     const h = this.hello;

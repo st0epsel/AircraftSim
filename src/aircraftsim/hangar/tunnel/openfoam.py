@@ -196,9 +196,14 @@ def thin_edges(tri: np.ndarray, near: float) -> np.ndarray:
     return p[np.unique(np.concatenate([a[facing], b[facing]]))]
 
 
+def seen(shape: Shape) -> Body:
+    """The shape as the mesh settings see it."""
+    return Body(shape.triangles, shape.chord, shape.ends, shape.gap, shape.ahead, shape.around)
+
+
 def write_case(shape: Shape, folder: Path, grid: Grid, n_proc: int) -> dict:
     """Everything the mesher and the solver read. Returns the sizes chosen."""
-    body = Body(shape.triangles, shape.chord, shape.ends, shape.gap)
+    body = seen(shape)
     tri = shape.triangles * TURN
     lo, hi = tri.reshape(-1, 3).min(0), tri.reshape(-1, 3).max(0)
     level, cube, cell = grid.steps, grid.base / 1000, grid.surface / 1000
@@ -261,8 +266,10 @@ hierarchical {{ n ({n_proc} 1 1); order xyz; }}
     near = [f"({x.distance / 1000:.6g} {level - x.coarser})" for x in shells]
     near = f"body {{ mode distance; levels ({' '.join(near)}); }}" if near else ""
     wake = max(0, level - grid.wake)
-    box_lo, box_hi = lo - [0.3 * c, 0.3 * c, 0.5 * c], hi + [grid.wake_length * c, 0.3 * c, 1.0 * c]
-    boxed = grid.wake_length > 0 and wake > 0
+    box_lo, box_hi = lo - [0.3 * c, 0.3 * c, 0.5 * c], hi + [0.3 * c, 0.3 * c, 1.0 * c]
+    way = -np.array(shape.ahead) * TURN * grid.wake_length * c  # downstream
+    box_lo, box_hi = np.minimum(box_lo, lo + way), np.maximum(box_hi, hi + way)
+    boxed = grid.wake_length > 0 and wake > 0 and not shape.around
     if boxed:
         names += f"\n    wake {{ type box; min {_vec(box_lo)}; max {_vec(box_hi)}; }}"
         fine += f"\n        wake {{ mode inside; level {wake}; }}"
@@ -562,13 +569,15 @@ class OpenFoam:
     def _grid(self, shape: Shape) -> Grid:
         if isinstance(self.mesh, Grid):
             return self.mesh
-        return preset(self.mesh, Body(shape.triangles, shape.chord, shape.ends, shape.gap))
+        return preset(self.mesh, seen(shape))
 
     def _key(self, shape: Shape, grid: Grid) -> str:
         """The mesh of another shape or size is of no use, nor one in another number of parts."""
         mark = hashlib.sha1(shape.triangles.astype(np.float32).tobytes())
         mark.update(b"faces by angle")  # goes with the way write_case refines
         only_mesh = grid.model_copy(update={"iterations": 700})  # doesn't change the mesh
+        if shape.around or shape.ahead != (1.0, 0.0, 0.0):
+            mark.update(repr((shape.around, shape.ahead)).encode())
         return f"{mark.hexdigest()} {digest(only_mesh)} {shape.half} {self.n_proc}"
 
     def prepare(self, shape: Shape, folder: Path, progress: Progress) -> dict:

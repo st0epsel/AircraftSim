@@ -25,7 +25,11 @@ def _locate(x: Array, xp: Array) -> tuple[Array, Array]:
     i = jnp.clip(jnp.searchsorted(xp, x, side="right") - 1, 0, n - 2)
     x0 = xp[i]
     x1 = xp[i + 1]
-    t = jnp.clip((x - x0) / (x1 - x0), 0.0, 1.0)
+    t = (x - x0) / (x1 - x0)
+    # Limited only at the ends of the table. Exactly on a breakpoint inside, where t = 0, a limit
+    # would halve the gradient; at an end that is right, the mean of both sides.
+    t = jnp.where(i > 0, t, jnp.maximum(t, 0.0))
+    t = jnp.where(i < n - 2, t, jnp.minimum(t, 1.0))
     return i, t
 
 

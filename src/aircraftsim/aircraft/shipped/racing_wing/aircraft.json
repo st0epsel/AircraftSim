@@ -1,8 +1,7 @@
 {
- "format": 3,
+ "format": 4,
  "name": "racing_wing",
  "title": "Racing wing",
- "kind": "fixed_wing",
  "description": "Foam racing wing of the Zagi kind: heavy for its size, strong motor, quick in roll. Thrown by hand, lands on its belly.",
  "color": "#f08c2e",
  "source": {
@@ -23,7 +22,8 @@
    "fill": 1.0,
    "computed": false,
    "weighs": true,
-   "airflow": true
+   "airflow": true,
+   "mount": null
   },
   {
    "name": "Winglet left",
@@ -36,7 +36,8 @@
    "fill": 1.0,
    "computed": false,
    "weighs": true,
-   "airflow": true
+   "airflow": true,
+   "mount": null
   },
   {
    "name": "Winglet right",
@@ -49,7 +50,8 @@
    "fill": 1.0,
    "computed": false,
    "weighs": true,
-   "airflow": true
+   "airflow": true,
+   "mount": null
   },
   {
    "name": "Pod",
@@ -62,7 +64,8 @@
    "fill": 1.0,
    "computed": false,
    "weighs": true,
-   "airflow": true
+   "airflow": true,
+   "mount": null
   },
   {
    "name": "Elevon left",
@@ -75,7 +78,8 @@
    "fill": 1.0,
    "computed": false,
    "weighs": true,
-   "airflow": true
+   "airflow": true,
+   "mount": null
   },
   {
    "name": "Elevon right",
@@ -88,7 +92,8 @@
    "fill": 1.0,
    "computed": false,
    "weighs": true,
-   "airflow": true
+   "airflow": true,
+   "mount": null
   }
  ],
  "parts": [
@@ -141,11 +146,23 @@
     "source": "J.B. Brandt, R.W. Deters, G.K. Ananda, O.D. Dantsker, and M.S. Selig, UIUC Propeller Database, Vols 1-4, University of Illinois at Urbana-Champaign, Department of Aerospace Engineering, retrieved from https://m-selig.ae.illinois.edu/props/propDB.html",
     "side": "front",
     "offset": null,
-    "weighs": true
+    "weighs": true,
+    "airflow": false
    },
    "tilt": 0.0,
    "toe": 0.0,
-   "reverse": true
+   "reverse": true,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
   },
   {
    "id": "esc",
@@ -178,7 +195,18 @@
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
-   "reverse": false
+   "reverse": false,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
   },
   {
    "id": "battery",
@@ -214,7 +242,18 @@
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
-   "reverse": false
+   "reverse": false,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
   },
   {
    "id": "rx",
@@ -244,7 +283,18 @@
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
-   "reverse": false
+   "reverse": false,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
   },
   {
    "id": "s1",
@@ -277,7 +327,18 @@
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
-   "reverse": false
+   "reverse": false,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
   },
   {
    "id": "s2",
@@ -310,7 +371,18 @@
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
-   "reverse": false
+   "reverse": false,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
   },
   {
    "id": "fpv",
@@ -342,7 +414,18 @@
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
-   "reverse": false
+   "reverse": false,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
   },
   {
    "id": "light_left",
@@ -372,7 +455,18 @@
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
-   "reverse": false
+   "reverse": false,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
   },
   {
    "id": "light_right",
@@ -402,7 +496,18 @@
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
-   "reverse": false
+   "reverse": false,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
   },
   {
    "id": "rest",
@@ -432,7 +537,18 @@
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
-   "reverse": false
+   "reverse": false,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
   }
  ],
  "surfaces": [
@@ -500,19 +616,44 @@
   "pitch": 11.0,
   "yaw": 0.0,
   "flap": 25.0,
-  "bank_max": 50.0,
-  "pitch_max": 25.0,
-  "pitch_offset": 2.0,
-  "kp_roll": 0.5,
-  "kd_roll": 0.03,
-  "kp_pitch": 0.9,
-  "ki_pitch": 0.5,
-  "kd_pitch": 0.06,
-  "k_yaw_damp": 0.0,
   "trim": "auto",
   "trim_speed": null
  },
- "controller": "quad_x250",
+ "setups": [
+  {
+   "id": "stabilised",
+   "title": "Stabilised",
+   "kind": "stabilised",
+   "controller": "",
+   "mode": null,
+   "values": {
+    "kp_roll": 0.5,
+    "kd_roll": 0.03,
+    "kp_pitch": 0.9,
+    "kd_pitch": 0.06
+   },
+   "table": {},
+   "channels": {},
+   "names": {}
+  },
+  {
+   "id": "direct",
+   "title": "Direct",
+   "kind": "direct",
+   "controller": "",
+   "mode": null,
+   "values": {},
+   "table": {},
+   "channels": {},
+   "names": {}
+  }
+ ],
+ "setup": "stabilised",
+ "flight_direction": [
+  0.0,
+  0.0,
+  0.0
+ ],
  "cruise_speed": 21.0,
  "aero": "estimate",
  "laminar": true,

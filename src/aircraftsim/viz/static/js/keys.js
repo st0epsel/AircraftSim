@@ -25,6 +25,8 @@ export const ACTIONS = {
   brake: ["aircraft", "Brake (hold)", "KeyB"],
   arm: ["aircraft", "Arm / disarm", "KeyX"],
   code: ["aircraft", "Own code on / off", "KeyO"],
+  transition: ["aircraft", "Hover / wing flight", "KeyV"],
+  setup: ["aircraft", "Next control setup", "KeyN"],
 };
 // The flying keys were the other way round at first (arrows = left stick). A map that still has
 // all of them gets the new ones; a map the pilot changed stays as it is.

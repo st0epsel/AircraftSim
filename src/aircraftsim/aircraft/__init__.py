@@ -1,5 +1,9 @@
-"""Sample vehicles. Each entry: builder (-> Vehicle pytree), viewer visual, spawn settings,
-crash limits (game logic, ``sim/crash.py``) and a description for the viewer's start screen."""
+"""All aircraft. Each entry: builder (-> Vehicle pytree), viewer visual, spawn settings, crash
+limits (game logic, ``sim/crash.py``) and a description for the viewer's start screen.
+
+Every aircraft that flies is in the editor's format, on the one model ``Airframe``: those in
+``aircraft/shipped`` and those in the user's hangar. ``REGISTRY`` has five of them written in
+Python as well. They are references for tests and for ``tools/make_editable.py``."""
 
 from __future__ import annotations
 
@@ -27,6 +31,16 @@ class AircraftEntry:
     trim_speed: float = 0.0  # m/s, at which centred sticks fly level and a flight begins; 0: cruise
     description: str = ""
     extra: dict = field(default_factory=dict)
+
+    @property
+    def hovers(self) -> bool:
+        """It can take off and hover on its motors."""
+        return self.extra.get("hovers", self.kind == "multirotor")
+
+    @property
+    def glides(self) -> bool:
+        """It has a wing to fly on."""
+        return self.extra.get("glides", self.kind != "multirotor")
 
 
 def _registry() -> dict[str, AircraftEntry]:
@@ -137,7 +151,7 @@ def _registry() -> dict[str, AircraftEntry]:
 REGISTRY = _registry()
 
 
-@lru_cache(maxsize=16)
+@lru_cache(maxsize=48)
 def _own(name: str, version: tuple) -> AircraftEntry:
     from ..hangar.build import entry
 
@@ -145,14 +159,11 @@ def _own(name: str, version: tuple) -> AircraftEntry:
 
 
 def lookup(name: str) -> AircraftEntry:
-    """A built-in aircraft, one that is shipped in the hangar's format (``aircraft/shipped``), or
-    one of the user's own (built again when its files have changed).
-    ``KeyError`` if there is none, ``hangar.build.BuildError`` if it can't fly yet."""
-    if name in REGISTRY:
-        return REGISTRY[name]
+    """An aircraft, built again when its files have changed. ``KeyError`` if there is none,
+    ``hangar.build.BuildError`` if it can't fly yet."""
     from ..hangar import spec
 
-    if not spec.valid_name(name) or not (spec.shipped(name) or name in spec.names()):
+    if not (spec.shipped(name) or spec.in_hangar(name)):
         raise KeyError(name)
     return _own(name, spec.version(name))
 
@@ -161,8 +172,8 @@ def entries() -> list[AircraftEntry]:
     """All aircraft that can fly."""
     from ..hangar import spec
 
-    out = list(REGISTRY.values())
-    for name in (*spec.shipped_names(), *spec.names()):
+    out = []
+    for name in spec.names():
         try:
             out.append(lookup(name))
         except (ValueError, KeyError, OSError):  # unfinished, or a damaged file
@@ -179,15 +190,17 @@ def stats(name: str) -> dict:
 def entry_stats(e: AircraftEntry) -> dict:
     v = e.build()
     out = {"mass": float(v.mass)}
-    if e.kind == "multirotor":
-        d = float(e.visual["rotor_diameter"])
+    if e.hovers:
+        own = hasattr(v, "lift")  # an aircraft in the editor's format
+        rotors = int(round(float(v.lift.sum()))) if own else v.n_act
+        most = float((v.top * v._up()).sum()) if own else rotors * float(v.rotor_thrust_max())
         out |= {
             "diagonal": 2 * float(e.visual["arm"]),
-            "rotor_diameter": d,
-            "rotors": v.n_act,
-            "thrust_to_weight": v.n_act * float(v.rotor_thrust_max()) / (out["mass"] * 9.80665),
+            "rotor_diameter": float(e.visual["rotor_diameter"]),
+            "rotors": rotors,
+            "thrust_to_weight": most / (out["mass"] * 9.80665),
         }
-    else:
+    if e.glides:
         area, span = float(v.aero.S), float(v.aero.b)
         out |= {
             "span": span,

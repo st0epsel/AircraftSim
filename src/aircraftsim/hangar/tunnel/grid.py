@@ -38,6 +38,8 @@ class Body:
     chord: float
     ends: np.ndarray = field(default_factory=nothing)  # side faces of drawn control surfaces
     gap: float = 0.0  # [mm] the narrowest gap beside them
+    ahead: tuple = (1.0, 0.0, 0.0)  # direction of flight; the wind blows against it
+    around: bool = False  # without a wing: the wind comes from every side in turn
 
     @cached_property
     def size(self) -> np.ndarray:
@@ -56,9 +58,9 @@ class Body:
         return n / np.maximum(a, 1e-30)[:, None], a / 2
 
     def facing(self, zone: Facing, rear=False) -> np.ndarray:
-        """Which faces look into the wind (or away from it) within the angle. The wind comes along
-        the aircraft's axis: one mesh serves all angles of attack."""
-        x = self.normals[0][:, 0] * (-1 if rear else 1)
+        """Which faces look into the wind (or away from it) within the angle. The wind comes
+        against the direction of flight: one mesh serves all angles of attack."""
+        x = self.normals[0] @ np.array(self.ahead) * (-1 if rear else 1)
         return (x >= np.cos(np.radians(zone.angle))) & (self.normals[1] > 0)
 
     @cached_property
@@ -146,10 +148,19 @@ def domain(grid: Grid, body: Body, half: bool) -> tuple[np.ndarray, np.ndarray]:
     cell, p = grid.base / 1000, body.tri.reshape(-1, 3) * TURN
     lo, hi = p.min(0), p.max(0)
     up = lambda x: np.ceil(x * body.span / cell - 1e-6).astype(int)
-    a = lo - np.array([up(grid.ahead), 0, up(grid.below)]) * cell
+    room = np.array([[grid.ahead, grid.beside, grid.below],
+                     [grid.behind, grid.beside, grid.above]])  # fmt: skip
+    wind = -np.array(body.ahead) * TURN
+    if body.around:
+        room[:] = max(grid.ahead, grid.beside)
+    elif abs(wind[0]) < 0.99:  # upstream and downstream lie elsewhere
+        room = np.maximum(room, grid.beside)
+        for k in np.flatnonzero(np.abs(wind) > 0.5):
+            room[:, k] = (grid.ahead, grid.behind)[:: 1 if wind[k] > 0 else -1]
+    a = lo - np.array([up(room[0, 0]), 0, up(room[0, 2])]) * cell
     n = np.ceil((hi - a) / cell - 1e-6).astype(int)
-    n += np.array([up(grid.behind), 0, up(grid.above)])
-    side = int(np.ceil((max(-lo[1], hi[1]) + grid.beside * body.span) / cell - 1e-6))
+    n += np.array([up(room[1, 0]), 0, up(room[1, 2])])
+    side = int(np.ceil((max(-lo[1], hi[1]) + room[:, 1].max() * body.span) / cell - 1e-6))
     a[1], n[1] = (0.0, side) if half else (-side * cell, 2 * side)
     return a, np.maximum(n, 1)
 
@@ -198,7 +209,7 @@ def guess(grid: Grid, body: Body) -> dict:
         size = min(big, s * 2**x.coarser)
         near += skin.sum() * max(0.0, x.distance / 1000 - at) / size**3
         at = max(at, x.distance / 1000)
-    if grid.wake_length:
+    if grid.wake_length and not body.around:
         box = body.size + np.array([0.3 + grid.wake_length, 0.6, 1.5]) * body.chord
         near += box.prod() / min(big, s * 2**grid.wake) ** 3
     out["near"] = float(near)

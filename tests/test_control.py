@@ -32,6 +32,7 @@ from aircraftsim.control.loop import (
 from aircraftsim.control.program import EXAMPLES, CodeError, Process
 from aircraftsim.fdm.types import Command, Environment
 from aircraftsim.fdm.vehicle import step
+from aircraftsim.hangar import setups
 from aircraftsim.sim.surroundings import Surroundings
 from aircraftsim.sim.worlds import WORLDS
 from aircraftsim.sources.fdm_source import FDMSource
@@ -79,7 +80,8 @@ def test_layout_and_what_the_channels_say():
     cmd = Command.make(roll=0.1, pitch=0.2, yaw=0.3, throttle=0.4, mode=1.0, brake=0.5, flaps=0.6)
     frame = jnp.arange(N_FRAME, dtype=jnp.float32)
     x = unpack(observe(s, Sensed.at_rest(s, ENV), cmd, ENV, 0.01, frame))
-    assert [round(float(a), 3) for a in x.rc] == [0.1, 0.2, 0.3, 0.4, 1.0, 1.0, 0.6, 0.5]
+    said = [round(float(a), 3) for a in jnp.concatenate([jnp.atleast_1d(a) for a in x.rc])]
+    assert said == [0.1, 0.2, 0.3, 0.4, 1.0, 1.0, 0.6, 0.5, 0.0, *[0.0] * 6]
     assert np.allclose(x.imu.accel, [0, 0, -9.80665]) and float(x.time.dt) == pytest.approx(0.01)
     assert np.allclose(x.attitude.euler, [0, 0, 0.5], atol=1e-6)
     assert np.allclose([*x.position.ned, x.position.height], [0, 0, -12, 12])
@@ -505,13 +507,14 @@ def test_files_choice_and_copies(folder):
     assert program.copy("example/quad_rate.cpp") == "own/quad_rate_2.cpp"
     program.copy("example/quad_net.cpp")
     assert (folder / "quad_net.h").is_file()
-    program.choose("aerosonde", "own/mine.py")
-    program.keep_value("aerosonde", "kp", 0.3)
-    assert program.values("aerosonde") == {"kp": 0.3}
-    program.choose("aerosonde", "example/quad_rate.py")
-    assert program.values("aerosonde") == {}  # values belong to a file
+    # What the first version kept there is still read, once, for the setups.
+    old = {"aerosonde": {"file": "own/mine.py", "params": {"own/mine.py": {"kp": 0.3}}}}
+    (folder / "settings.json").write_text(json.dumps(old))
+    book = setups.of("aerosonde")
+    assert book.first.controller == "own/mine.py" and book.first.values == {"kp": 0.3}
+    assert [s.kind for s in book.setups] == ["stabilised", "direct", "code"]
     (folder / "settings.json").write_text("{broken")
-    assert program.chosen("aerosonde") is None
+    assert setups.of("aerosonde").first.kind == "stabilised"
 
 
 def test_surroundings_against_a_fine_search():
@@ -543,42 +546,46 @@ def test_surroundings_against_a_fine_search():
 
 def test_live_session_and_routes(folder, tmp_path):
     write(folder, "zero.py", GOOD % "cmd.send(0, 0, 0, 0.3, 0)")
-    program.choose("quad_x250", "own/zero.py")
     s = LiveSession("quad_x250", log_dir=tmp_path / "logs", world="hall", record=False)
     s.select("quad_x250")
-    client = TestClient(create_app(s, tmp_path / "logs"))
-    hd = {"X-AircraftSim": "1"}
+    client, hd = TestClient(create_app(s, tmp_path / "logs")), {"X-AircraftSim": "1"}
+    at = "/api/setups/quad_x250"
+    send = lambda how, path, body=None: getattr(client, how)(path, json=body or {}, headers=hd)
+    stick = {"type": "controls", "sticks": [0, 0, 0, 0.3]}
     try:
-        assert s.hello()["code"] == "own/zero.py" and s.last_frame["code"]["state"] == "off"
-        s.handle({"type": "controls", "sticks": [0, 0, 0, 0.3]})
+        assert s.source.code is None and [x["id"] for x in s.hello()["setups"]] == ["stabilised"]
+        new = {"title": "Zero", "kind": "code", "controller": "own/zero.py"}
+        assert client.post(at, json=new).status_code == 403  # another site
+        page = send("post", at, new).json()
+        assert page["new"] == "zero" and page["setups"][1]["about"]["level"] == "sticks"
+        assert page["flies"] == "stabilised"  # it was only added
+        s.handle({"type": "setup", "id": "zero"})
+        assert s.hello()["setup"] == "zero"
+        s.handle(stick)
         assert s.tick()[-1]["code"]["state"] == "on"
-        s.handle({"type": "controls", "sticks": [0, 0, 0, 0.3], "code": False})
+        s.handle(stick | {"code": False})
         assert s.tick()[-1]["code"]["state"] == "off"
+        s.handle(stick)
         s.control_time -= 0.5  # the transmitter is silent: the failsafe flies, not the code
-        s.handle({"type": "controls", "sticks": [0, 0, 0, 0.3]})
-        s.control_time -= 0.5
         assert s.tick()[-1]["code"]["state"] == "off"
         assert s.source.surroundings[0] == 1  # there is a course
 
-        page = client.get("/api/code", params={"aircraft": "quad_x250"}).json()
-        assert page["chosen"] == "own/zero.py" and page["about"]["level"] == "sticks"
-        body = {"aircraft": "quad_x250", "id": "example/quad_rate.py"}
-        assert client.post("/api/code/choose", json=body).status_code == 403  # another site
-        page = client.post("/api/code/choose", json=body, headers=hd).json()
-        assert page["about"]["error"] is None and s.source.code.level == "torque"
-        value = {"aircraft": "quad_x250", "name": "kp", "value": 0.2}
-        page = client.post("/api/code/param", json=value, headers=hd).json()
-        assert page["changed"] == {"kp": 0.2}
-        page = client.post("/api/code/param", json=value | {"value": None}, headers=hd).json()
-        assert page["changed"] == {}
-        bad = value | {"name": "nothing"}
-        assert client.post("/api/code/param", json=bad, headers=hd).status_code == 422
-        bad = body | {"id": "own/../../x.py"}
-        assert client.post("/api/code/choose", json=bad, headers=hd).status_code == 404
-        copied = client.post("/api/code/copy", json={"id": body["id"]}, headers=hd).json()
+        page = send("put", f"{at}/zero", {"controller": "example/quad_rate.py"}).json()
+        assert page["setups"][1]["about"]["error"] is None and s.source.code.level == "torque"
+        kp = lambda p: next(c["now"] for c in p["setups"][1]["constants"] if c["name"] == "kp")
+        first = kp(page)
+        page = send("post", f"{at}/zero/value", {"name": "kp", "value": 0.2}).json()
+        assert kp(page) == 0.2 and s.source.code.about()["params"][0]["value"] is not None
+        assert kp(send("post", f"{at}/zero/value", {"name": "kp", "value": None}).json()) == first
+        bad = send("post", f"{at}/zero/value", {"name": "nothing", "value": 1})
+        assert bad.status_code == 422
+        assert send("put", f"{at}/zero", {"controller": "own/../../x.py"}).status_code == 404
+        copied = send("post", "/api/code/copy", {"id": "example/quad_rate.py"}).json()
         assert copied == {"id": "own/quad_rate.py"}
-        page = client.post("/api/code/choose", json=body | {"id": None}, headers=hd).json()
-        assert page["chosen"] is None and s.source.code is None
+        assert send("post", f"{at}/zero/default").json()["default"] == "zero"
+        page = client.delete(f"{at}/zero", headers=hd).json()
+        assert page["default"] == "stabilised" and s.source.code is None
+        assert client.delete(f"{at}/stabilised", headers=hd).status_code == 422  # the last one
         json.dumps(s.hello())
     finally:
         s.close()

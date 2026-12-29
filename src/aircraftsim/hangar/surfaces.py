@@ -367,6 +367,16 @@ def _shift(n: int, k: int) -> np.ndarray:
 
 
 # --------------------------------------------------------------------------- hinge lines
+def turning(rpy) -> np.ndarray:
+    """Rotation matrix of roll, pitch and yaw [deg]: its columns are the turned axes."""
+    (sr, sp, sy), (cr, cp, cy) = np.sin(np.radians(rpy)), np.cos(np.radians(rpy))
+    return np.array([
+        [cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr],
+        [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr],
+        [-sp, cp * sr, cp * cr],
+    ])  # fmt: skip
+
+
 def hinge_axis(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     """Unit vector along the hinge. A positive deflection turns right-handed about it: trailing
     edge down on wings and tails (axis to the right), to the right on fins (axis upwards)."""

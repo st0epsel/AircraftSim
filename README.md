@@ -11,16 +11,18 @@ What the models compute and why (dynamics, aerodynamics and ground effect, turbu
 | Vehicle | Model | Notes |
 |---|---|---|
 | `aerosonde` | Aerosonde UAV, linear derivatives + sigmoid post-stall blend (Beard & McLain) | Electric prop; manual and stabilized modes; air or runway spawn |
-| `quad_x250` | 250-class quad-X, rotor drag, motor lag, rotor inertia | Onboard Acro (rates) and Angle (self-level) controller in JAX, selected by the mode switch; air or ground spawn |
+| `quad_x250` | 250-class quad-X, rotor drag, motor lag, rotor inertia | Acro (rates) and Angle (self-level), selected by the mode switch; air or ground spawn |
 | `quad_x250_acro`, `quad_x250_angle` | The same quad, locked to Acro or Angle | The transmitter's mode switch is ignored |
 | `flying_wing` | 1.24 m, 0.85 kg flying wing (SD7037, 24° sweep, 6° dihedral); two reflex-rigged elevons, winglets, rear-mounted pusher, belly skids | Lift, drag and moment fitted to the design's CFD, damping and lateral derivatives from AeroSandbox (VLM + NeuralFoil, `tools/gen_flying_wing_aero.py`); air, hand-launch or ground spawn |
 | `ultra_stick` | Ultra Stick 25e, sport aerobatic aeroplane, 1.27 m, 1.96 kg | Aerodynamics, weight and propeller published by the University of Minnesota ([sources](src/aircraftsim/aircraft/shipped/ultra_stick/SOURCES.md)); stall shape, battery and electrical data are our own |
 | `racing_wing` | Zagi-like racing wing, 1.30 m, 1.55 kg, elevons, pusher | Computed with the quick estimate of the aircraft editor ([sources](src/aircraftsim/aircraft/shipped/racing_wing/SOURCES.md)) |
 | `pylon_racer` | Quickie-500-size racer, 1.30 m, 1.75 kg, electric | Dimensions from the class rules, aerodynamics from the quick estimate ([sources](src/aircraftsim/aircraft/shipped/pylon_racer/SOURCES.md)) |
-| `c172p` | Cessna 172P imported from JSBSim's XML (aero tables, mass, gear, prop) | Validated against JSBSim: aero forces within 1e-4 q̄S, trim within 0.03°, short-period / roll responses within a few % |
+| `c172p` | Cessna 172P imported from JSBSim's XML (aero tables, mass, gear, prop) | The version in Python is validated against JSBSim: aero forces within 1e-4 q̄S, trim within 0.03°, short-period / roll responses within a few %. The one that flies has its tables and a simpler engine ([sources](src/aircraftsim/aircraft/shipped/c172p/SOURCES.md)) |
+| `winged_quad` | Wing with four lifting motors and a pusher, 1.5 m | Hovers, changes to wing flight and back; own design ([sources](src/aircraftsim/aircraft/shipped/winged_quad/SOURCES.md)) |
+| `tiltrotor` | Two tilting motors and one at the tail, 1.5 m | The same with turning motors ([sources](src/aircraftsim/aircraft/shipped/tiltrotor/SOURCES.md)) |
 | `jsbsim_c172p` | JSBSim itself (reference, not differentiable) | Side-by-side comparison in the viewer |
 
-**Your own aircraft** come from the built-in editor: import a CAD model as STL, enter weights, add motors, propellers, battery and control surfaces, and fly it ([section below](#your-own-aircraft)). Quads get a flight controller you can design yourself. *Copy to My Aircraft* below some built-in aircraft makes a copy you can take apart and change.
+**Your own aircraft** come from the built-in editor: import a CAD model as STL, enter weights, add motors, propellers, battery and control surfaces, and fly it ([section below](#your-own-aircraft)). Aircraft that hover get a flight controller you can design yourself. All aircraft are in one list and work the same way: each can be opened in the editor, changed and copied, also those that come with the program. *Reset* brings the original of those back.
 
 All vehicles report touchdowns and show a **CRASH** banner on a hard landing, a structure strike or when they touch an obstacle. The flight ends 5 s after a crash or the finish of a race; R starts again (see [ground contact and crashes](docs/concepts/ground-contact-and-crashes.md)). Fixed-wing ground effect is modelled for all three aircraft.
 
@@ -66,7 +68,9 @@ The sim freezes ("HOLD") until a browser is connected and sending controls. If c
 
 ### Your own controllers
 
-**Own code** (start screen or toolbar) flies an aircraft with a controller you wrote in **Python, C++ or JAX**. All three use the same channels; JAX controllers can be trained with gradients through the simulation. Your files are in `controllers/`. A key (`O`) or a transmitter switch gives you the controls back at any time.
+Every aircraft has a list of **control setups** ([concept](docs/concepts/control-setups.md)): *direct* (sticks to surfaces and motors by a table), *stabilised* (the built-in controller with your values) or *code*, a controller you wrote in **Python, C++ or JAX**. You edit them in the step *Controls* of the editor; the button **Controls** below each aircraft leads there. In flight the bar at the top changes between them, and **Constants** opens the values of the active one. A transmitter switch, or `N`, changes them too; `V` changes between hover and wing flight.
+
+All kinds of code use the same channels; JAX controllers can be trained with gradients through the simulation. Your files are in `controllers/`, and one file can fly many aircraft, each with its own values. A key (`O`) or a transmitter switch gives you the controls back at any time.
 
 The C++ file runs unchanged inside ArduPilot, on the PC and on a flight controller:
 
@@ -86,14 +90,16 @@ From the first ten lines to the aircraft: **[Writing controllers](docs/writing-c
 4. **Control surfaces.** Hinge line, travel, what they do, and where they stand with the sticks centred. For a model in one piece, draw them on the wing.
 5. **Aerodynamics.** The quick estimate takes seconds.
 6. **Wind tunnel** (optional). Build the mesh and look at it, choose the points in a table (angles, sideslip, deflections, speeds), then start. It takes hours and runs beside everything else.
-7. **Controls.** Which channel of the transmitter moves what on this aircraft, with a live picture. The button *Controls* on the aircraft page leads straight here.
+7. **Controls.** The control setups of this aircraft: who turns the sticks into movements, with which values and channels, with a live picture. The button *Controls* on the aircraft page leads straight here.
 8. **Check and fly.** What is missing, and a last try of the sticks.
 
-**Quad flight controllers** (button on the aircraft page) shows the step responses, margins and motor output of a controller on any quad, and suggests values that fit its motors. During a flight, **Tune** opens the same values beside the picture.
+An aircraft with a wing glides, one whose motors can carry it hovers, and it can do both. Motors on a **tilt mount** turn between the two.
+
+**Hover controllers** (button on the aircraft page) shows the step responses, margins and motor output of a controller on any hovering aircraft, and suggests values that fit its motors.
 
 Aircraft with a battery show its charge in every display and get weaker as it empties. **Settings → Battery** has an endless one.
 
-Everything is kept in the folder `hangar/`, which git ignores, so your models stay on your computer. The built-in aircraft can't be changed, but *Copy* makes one of them yours to edit. Copy a folder to another computer to take the aircraft with you.
+Everything is kept in the folder `hangar/`, which git ignores, so your models stay on your computer. If you change an aircraft that comes with the program, your version of it is kept there too, and *Reset* removes it. Copy a folder to another computer to take the aircraft with you.
 
 ### Wind tunnel
 

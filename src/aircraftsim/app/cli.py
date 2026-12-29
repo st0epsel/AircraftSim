@@ -136,11 +136,10 @@ def main(argv=None):
     if args.cmd == "list":
         from ..aircraft import entries
 
+        does = lambda e: " + ".join(k for k in ("hovers", "glides") if getattr(e, k))
         for e in entries():
-            print(f"{e.name:14s} {e.kind:11s} {e.title}  spawns={','.join(e.spawns)}")
-        print(
-            f"{'jsbsim_c172p':14s} {'fixed_wing':11s} JSBSim reference c172p (non-differentiable)"
-        )
+            print(f"{e.name:14s} {does(e):15s} {e.title}  spawns={','.join(e.spawns)}")
+        print(f"{'jsbsim_c172p':14s} {'glides':15s} JSBSim reference c172p (non-differentiable)")
         return
 
     if args.cmd == "tunnel":

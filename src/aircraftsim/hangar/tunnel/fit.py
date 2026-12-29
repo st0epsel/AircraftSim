@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from .base import Flow
+
 ODD = np.array([1, -1, 1, -1, 1, -1.0])  # what a mirrored aircraft does with the coefficients
 UNSETTLED = 0.3  # weight of a point whose flow kept changing
 
@@ -164,6 +166,45 @@ def fit(est: dict, points: list[dict]) -> dict:
     }
 
 
+def fit_body(points: list[dict], ref: dict) -> dict | None:
+    """Table of an aircraft without a wing: force and moment over the whole sphere of directions,
+    between the points as a smooth surface through all of them. None: too few points yet.
+
+    ``body``: [force x, y, z over q S, moments over q S c] in body axes, over angle of attack and
+    sideslip. ``drag_area``: the drag from the front, the side and the top [m²], to compare."""
+    from scipy.interpolate import RBFInterpolator
+
+    if len(points) < 6:
+        return None
+    a = np.radians([p["alpha"] for p in points])
+    k = np.array([p["k"] for p in points])
+    move = Flow(1.0, np.degrees(a), np.array([p["beta"] for p in points])).motion.T
+    # From stability axes and three reference lengths to body axes and one.
+    ca, sa, scale = np.cos(a), np.sin(a), ref["b"] / ref["c"]
+    x, z = -k[:, 0] * ca + k[:, 2] * sa, -k[:, 0] * sa - k[:, 2] * ca
+    y = np.stack([x, k[:, 1], z, k[:, 3] * scale, k[:, 4], k[:, 5] * scale], 1)
+    if all(p.get("half") or not p["beta"] or p["beta"] > 0 for p in points):  # one side only
+        far = np.array([bool(p["beta"]) for p in points])
+        move = np.concatenate([move, move[far] * [1, -1, 1]])
+        y = np.concatenate([y, y[far] * [1, -1, 1, -1, 1, -1]])
+    _, first = np.unique(move.round(3), axis=0, return_index=True)
+    move, y = move[first], y[first]
+    if np.linalg.svd(move - move.mean(0), compute_uv=False)[-1] < 0.3:  # all in one plane
+        return None
+    through = RBFInterpolator(move, y, kernel="cubic", degree=1, smoothing=1e-4)
+    al, be = np.arange(-180.0, 181.0, 15.0), np.arange(-90.0, 91.0, 15.0)
+    aa, bb = np.meshgrid(al, be, indexing="ij")
+    table = through(Flow(1.0, aa.ravel(), bb.ravel()).motion.T).reshape(len(al), len(be), 6)
+    seen = np.eye(3)
+    drag = [-float(through(d[None])[0, :3] @ d) * ref["S"] for d in seen]
+    return {
+        "drag_area": [round(x, 6) for x in drag],
+        "body": {"S": ref["S"], "c": ref["c"], "point": list(ref["point"]),
+                 "alpha_deg": al.tolist(), "beta_deg": be.tolist(),
+                 "table": np.round(table, 6).tolist(), "points": len(points)},
+    }  # fmt: skip
+
+
 def _surfaces(est, tables, points, base, a, d) -> dict:
     """Correct the surface tables in place; returns the factors [force, moment] per surface."""
     runs = {}
@@ -196,8 +237,9 @@ def _surfaces(est, tables, points, base, a, d) -> dict:
         total = lambda k: sum(r[k] * np.sign(r[1]) for r in rows)  # noqa: B023
         factors[i] = _pair(total(2), total(3))
         tables[i] = tables[i] + np.array(change)
-        if j := partner[i]:
-            tables[j], factors[j] = tables[i] * ODD, factors[i]
+        if partner[i]:
+            j, turn = partner[i]
+            tables[j], factors[j] = tables[i][:, ::turn] * ODD, factors[i]
     for ids, rows in runs.items():  # one run: two factors for the whole table
         if len(rows) >= 4 or any(i in factors for i in ids):
             continue
@@ -221,11 +263,13 @@ def _pair(got: np.ndarray, want: np.ndarray) -> list[float]:
     return [round(_ratio(got[k], want[k]), 3) for k in (force, moment)]
 
 
-def _partner(tables: dict, i: str) -> str | None:
-    """The mirrored surface: in a symmetric estimate its table is the exact mirror image."""
-    for j, t in tables.items():
-        if j != i and np.abs(t - tables[i] * ODD).max() < 1e-5:
-            return j
+def _partner(tables: dict, i: str) -> tuple[str, int] | None:
+    """The mirrored surface: in a symmetric estimate its table is the exact mirror image. With -1
+    if that holds for the opposite deflection: twin rudders both move to the same side."""
+    for turn in (1, -1):
+        for j, t in tables.items():
+            if j != i and np.abs(t - tables[i][:, ::turn] * ODD).max() < 1e-5:
+                return j, turn
     return None
 
 

@@ -25,9 +25,9 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from ..sim.worlds import WORLDS
-from .code_api import code_router
 from .hangar_api import create_router
 from .runs import RunStore
+from .setups_api import setups_router
 
 STATIC = Path(__file__).parent / "static"
 log = logging.getLogger("aircraftsim.server")
@@ -92,7 +92,7 @@ def create_app(session=None, log_dir: str | Path = "logs") -> FastAPI:
 
     hangar = create_router(session)
     app.include_router(hangar)
-    app.include_router(code_router(session))
+    app.include_router(setups_router(session))
 
     @app.get("/")
     async def index():

@@ -15,7 +15,7 @@ import pytest
 
 from aircraftsim.hangar import build, solids, spec
 from aircraftsim.hangar.surfaces import edge_lines, lifting_rows, rotate
-from aircraftsim.hangar.tunnel import grid, openfoam, picture, sweep
+from aircraftsim.hangar.tunnel import experiments, grid, openfoam, picture, sweep
 from aircraftsim.hangar.tunnel.base import (
     RHO,
     Flow,
@@ -480,41 +480,81 @@ def test_one_at_a_time(wing):
         sweep.run("wing", Fake(wing))
 
 
-def test_quad_drag(tmp_path):
-    class Box:
-        name = "openfoam"
+AREA = np.array([0.01, 0.02, 0.03])  # from the front, the side and the top
 
-        def prepare(self, shape, folder, progress):
-            assert not shape.half
-            return {"cells": 1}
 
-        def run(self, shape, folder, flow, progress, start=None, lane=0):
-            area = np.array([0.01, 0.02, 0.03])
-            v = flow.motion
-            return Result(-0.5 * RHO * flow.speed**2 * area * v * np.abs(v), np.zeros(3))
+class Bluff:
+    """A solver that knows the answer for a body without a wing: drag of three plates."""
 
-        def keep(self, folder, name, only, lane=0):
-            pass
+    name = "openfoam"
 
-        def kept(self, folder):
-            return set()
+    def prepare(self, shape, folder, progress):
+        return {"cells": 1}
 
+    def run(self, shape, folder, flow, progress, start=None, lane=0):
+        v = flow.motion
+        return Result(-0.5 * RHO * flow.speed**2 * AREA * v * np.abs(v), np.zeros(3))
+
+    def keep(self, folder, name, only, lane=0):
+        pass
+
+    def kept(self, folder):
+        return set()
+
+
+@pytest.fixture
+def quad(tmp_path):
     old = spec.root()
     spec.set_root(tmp_path)
-    try:
-        s = models.quad()
-        _, mesh = models.wing()  # any model will do
-        s = s.model_copy(update={"bodies": [spec.Body(name=n) for n in mesh.names]})
-        spec.save(s)
-        mesh.save(spec.folder("quad") / "mesh.npz")
-        sweep.run("quad", Box())
-        np.testing.assert_allclose(
-            build.drag_areas(s, mesh, spec.load_aero("quad", "tunnel")),
-            [0.01, 0.02, 0.03],
-            rtol=1e-5,
-        )
-    finally:
-        spec.set_root(old)
+    s = models.quad()
+    _, mesh = models.wing()  # any model will do
+    s = s.model_copy(update={"bodies": [spec.Body(name=n) for n in mesh.names]})
+    spec.save(s)
+    mesh.save(spec.folder("quad") / "mesh.npz")
+    yield s, mesh
+    spec.set_root(old)
+
+
+def test_a_quad_is_blown_at_from_everywhere(quad):
+    """Its table covers every direction (docs/concepts/wind-tunnel.md, "Without a wing")."""
+    from aircraftsim.fdm.rigid_body import RigidBodyState
+    from aircraftsim.fdm.types import Environment
+    from aircraftsim.fdm.vehicle import air_data
+
+    s, mesh = quad
+    todo = experiments.plan(s, True)
+    assert len(todo) == 17 and {abs(t.alpha) for t in todo} >= {0.0, 90.0, 180.0}
+    sweep.run("quad", Bluff())
+    aero = spec.load_aero("quad", "tunnel")
+    np.testing.assert_allclose(build.drag_areas(s, mesh, aero), AREA, rtol=0.01)
+    spec.save(s.model_copy(update={"aero": "tunnel"}))
+    v = build.entry("quad").build(battery=False)
+    rng, env = np.random.default_rng(1), Environment.make(origin_alt=0.0)
+    for d in rng.normal(size=(20, 3)):
+        d /= np.linalg.norm(d)
+        ad = air_data(RigidBodyState.make(pos=(0, 0, -50.0), vel=tuple(12 * d)), env, np.zeros(3))
+        force = v.aero.forces_moments(ad, np.zeros(3), None, 50.0)[0]
+        q = 0.5 * float(ad.rho) * 144
+        assert np.abs(np.asarray(force) / q + AREA * d * np.abs(d)).max() < 0.08 * AREA.max()
+
+
+def test_turning_the_direction_of_flight_keeps_finished_points(quad):
+    s, _ = quad
+    assert experiments.true_angles(s, 10.0, 5.0) == pytest.approx((10.0, 5.0))
+    turned = s.model_copy(update={"flight_direction": (0.0, 30.0, 0.0)})
+    # A quad that flies with its nose 30 degrees down moves towards its own top: air from above.
+    a, b = experiments.true_angles(turned, 0.0, 0.0)
+    assert a == pytest.approx(-30.0) and b == pytest.approx(0.0, abs=1e-6)
+    for x in ((20.0, 10.0), (-60.0, 40.0), (150.0, -5.0)):
+        there = experiments.true_angles(turned, *x)
+        assert experiments.seen_angles(turned, *there) == pytest.approx(x, abs=1e-6)
+    sweep.run("quad", Bluff(), "coarse")
+    state = json.loads((spec.folder("quad") / "cfd" / "sweep.json").read_text())
+    spec.save(turned)
+    shown = sweep.preview("quad", False, "coarse")
+    assert len(state["points"]) == 17
+    old = {p["id"]: p for p in shown["points"] if p["id"] in state["points"]}
+    assert len(old) == 17 and any(p["seen"] != [p["alpha"], p["beta"]] for p in old.values())
 
 
 def test_smooth():

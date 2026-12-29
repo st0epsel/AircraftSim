@@ -30,7 +30,7 @@ Role = Literal["wing", "tail", "fin", "surface", "fuselage", "wheel", "skid", "p
 # "camera" is the one on board (view "Cockpit"), "chase" the place the view "Follow" looks from.
 PartKind = Literal[
     "battery", "esc", "motor", "thruster", "servo", "receiver", "ballast", "light", "camera",
-    "chase",
+    "chase", "tilt",
 ]  # fmt: skip
 LIFTING = ("wing", "tail", "fin")
 PROP_GAP = 0.006  # [m] between a motor's case and its propeller
@@ -84,6 +84,7 @@ class Body(Model):
     computed: bool = False
     weighs: bool = True  # counts for weight, centre of gravity and inertia
     airflow: bool = True  # is in the quick estimate and in the wind tunnel
+    mount: str | None = None  # id of the tilt mount it turns with
 
     @model_validator(mode="after")
     def _known_material(self):
@@ -103,6 +104,7 @@ class Propeller(Model):
     side: Literal["front", "behind"] = "front"  # of the motor, seen along the thrust
     offset: float | None = Field(None, ge=0, le=2)  # [m] from the motor's middle; None: beside it
     weighs: bool = True
+    airflow: bool = False  # stands still in the wind tunnel; normally it is left out
 
 
 class Part(Model):
@@ -126,6 +128,23 @@ class Part(Model):
     tilt: float = Field(0.0, ge=-180, le=180)  # thrust line, up from straight ahead
     toe: float = Field(0.0, ge=-90, le=90)  # to the right
     reverse: bool = False  # turns left-handed about the thrust line
+    mount: str | None = None  # id of the tilt mount that a motor or a servo belongs to
+    # tilt mounts only; ``pos`` is the pivot. The motor's own ``tilt`` and ``toe`` hold at 0 deg.
+    turns: Vec3 = (0.0, 1.0, 0.0)  # axis; (0, 1, 0): positive angles turn forward to up
+    low: float = Field(0.0, ge=-180, le=180)  # end stops [deg]
+    high: float = Field(100.0, ge=-180, le=180)
+    speed: float = Field(120.0, gt=1, le=5000)  # [deg/s] of its servo
+    lag: float = Field(0.05, ge=0.005, le=2.0)  # [s]
+    follows: str | None = None  # id of another mount whose servo turns this one, too
+
+    @model_validator(mode="after")
+    def _tilts(self):
+        if self.kind == "tilt":
+            if np.linalg.norm(self.turns) < 1e-3:
+                raise ValueError(f"{self.name}: the axis has no direction")
+            if self.high - self.low < 1:
+                raise ValueError(f"{self.name}: the end angles are too close together")
+        return self
 
     @property
     def turned(self) -> np.ndarray:
@@ -181,24 +200,38 @@ class Surface(Model):
 
 
 class Control(Model):
-    """Stick to surface (deg at full stick) and the stabilised mode. The gains are the built-in
-    flying wing's."""
+    """What the sticks do to the surfaces (deg at full stick), and their zero-points."""
 
     roll: float = Field(15.0, ge=0, le=60)
     pitch: float = Field(15.0, ge=0, le=60)
     yaw: float = Field(20.0, ge=0, le=60)
     flap: float = Field(25.0, ge=0, le=60)
-    bank_max: float = Field(50.0, gt=0, le=85)
-    pitch_max: float = Field(25.0, gt=0, le=60)
-    pitch_offset: float = Field(2.0, ge=-20, le=20)
-    kp_roll: float = Field(0.8, ge=0, le=20)
-    kd_roll: float = Field(0.08, ge=0, le=5)
-    kp_pitch: float = Field(1.2, ge=0, le=20)
-    ki_pitch: float = Field(0.5, ge=0, le=20)
-    kd_pitch: float = Field(0.12, ge=0, le=5)
-    k_yaw_damp: float = Field(0.0, ge=0, le=5)
     trim: Literal["auto", "own"] = "auto"  # zero-points: worked out for a speed, or ``neutral``
     trim_speed: float | None = Field(None, gt=1, le=150)  # [m/s] None: cruise
+
+
+class Route(Model):
+    """A channel of the transmitter; buttons follow after the channels. -1: none."""
+
+    axis: int = Field(ge=-1, le=200)
+    invert: bool = False
+
+
+class Setup(Model):
+    """A control setup (docs/concepts/control-setups.md). It names its controller and holds the
+    values of this aircraft; the controller itself is shared."""
+
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9_]{0,47}$")
+    title: str = Field(min_length=1, max_length=60)
+    kind: Literal["direct", "stabilised", "code"] = "stabilised"
+    #: stabilised: name of the hover values it starts from (``controllers``); code: "own/<file>"
+    controller: str = Field("", max_length=120)
+    mode: Literal["switch", "acro", "angle"] | None = None  # None: as the controller says
+    values: dict[str, float] = {}  # what differs from the controller's own
+    #: output id -> function -> degrees or share at full deflection, where it differs
+    table: dict[str, dict[str, Annotated[float, Field(ge=-180, le=180)]]] = {}
+    channels: dict[str, Route] = {}  # function -> channel, where it differs from the usual one
+    names: dict[str, Annotated[str, Field(max_length=30)]] = {}  # of the free functions
 
 
 class Shell(Model):
@@ -261,7 +294,8 @@ class Grid(Model):
         return self.base / 2**self.steps
 
 
-Angle = Annotated[float, Field(ge=-90, le=90, allow_inf_nan=False)]
+Angle = Annotated[float, Field(ge=-180, le=180, allow_inf_nan=False)]
+Side = Annotated[float, Field(ge=-90, le=90, allow_inf_nan=False)]
 
 
 class Experiment(Model):
@@ -269,7 +303,7 @@ class Experiment(Model):
 
     on: bool = True
     alpha: list[Angle] = Field(min_length=1, max_length=60)
-    beta: list[Angle] = Field([0.0], min_length=1, max_length=30)
+    beta: list[Side] = Field([0.0], min_length=1, max_length=30)
     speeds: list[Annotated[float, Field(ge=1, le=150)]] = Field([], max_length=12)  # []: cruise
     deflect: dict[str, Annotated[float, Field(ge=-60, le=60)]] = {}  # surface id -> degrees
     whole: bool = False  # the whole aircraft, also where half of it would do
@@ -281,15 +315,16 @@ class Experiments(Model):
     rows: list[Experiment] = Field([], max_length=60)
     off: list[str] = Field([], max_length=2000)  # ids of single points that are left out
     down: bool = False  # near the stall also on the way back, to see its hysteresis
+    tilt: float | None = Field(None, ge=-180, le=180)  # of all mounts; None: as in wing flight
 
 
 class Spec(Model):
     # 1: lights at the wing tips came by themselves, now they are parts
     # 2: motor and propeller had the same centre
-    format: int = 3
+    # 3: aeroplane or quad was a choice, with one set of controller values
+    format: int = 4
     name: str
     title: str = Field(min_length=1, max_length=80)
-    kind: Literal["fixed_wing", "multirotor"] = "fixed_wing"
     description: str = Field("", max_length=500)
     color: str = Field("#d8dde3", pattern=r"^#[0-9a-fA-F]{6}$")
     source: Import = Import()
@@ -297,7 +332,11 @@ class Spec(Model):
     parts: list[Part] = []
     surfaces: list[Surface] = []
     control: Control = Control()
-    controller: str = "quad_x250"  # quads: which controller design
+    setups: list[Setup] = Field([], max_length=30)  # []: the usual ones (``setups.usual``)
+    setup: str = ""  # id of the default one; "": the first
+    #: roll, pitch, yaw [deg] of the direction it normally moves in. The wind tunnel blows
+    #: against it; the aircraft's own axes stay.
+    flight_direction: Vec3 = (0.0, 0.0, 0.0)
     cruise_speed: float | None = Field(None, gt=1, le=150)  # None: from the wing loading
     aero: Literal["estimate", "tunnel"] = "estimate"
     laminar: bool = True  # wind tunnel: with the drag that laminar flow saves
@@ -310,6 +349,19 @@ class Spec(Model):
         ids = [p.id for p in self.parts] + [s.id for s in self.surfaces]
         if len(set(ids)) != len(ids):
             raise ValueError("two parts have the same id")
+        if len({s.id for s in self.setups}) != len(self.setups):
+            raise ValueError("two control setups have the same id")
+        mounts = {p.id: p for p in self.of("tilt")}
+        for p in (*self.parts, *self.bodies):
+            if p.mount is not None and p.mount not in mounts:
+                raise ValueError(f"{p.name}: its tilt mount doesn't exist")
+        for p in mounts.values():
+            if p.mount is not None:
+                raise ValueError(f"{p.name}: a mount can't be on another mount")
+            if p.follows is not None and (
+                p.follows not in mounts or p.follows == p.id or mounts[p.follows].follows
+            ):
+                raise ValueError(f"{p.name}: the mount it follows needs a servo of its own")
         n = len(self.bodies)
         for s in self.surfaces:
             for i in (s.body, s.wing):
@@ -320,6 +372,23 @@ class Spec(Model):
     def of(self, kind: str) -> list[Part]:
         return [p for p in self.parts if p.kind == kind]
 
+    @property
+    def glides(self) -> bool:
+        """It has a wing."""
+        return any(b.role == "wing" for b in self.bodies)
+
+    @property
+    def hovers(self) -> bool:
+        """Its lifting motors control lift, roll, pitch and yaw."""
+        from .hover import capable
+
+        return capable(self)
+
+    @property
+    def kind(self) -> str:
+        """What it is drawn and shown as."""
+        return "multirotor" if self.hovers and not self.glides else "fixed_wing"
+
 
 # ------------------------------------------------------------------------------- folder
 def slug(title: str) -> str:
@@ -327,21 +396,24 @@ def slug(title: str) -> str:
     return s or "aircraft"
 
 
-#: Aircraft that come with the program, in the same format; they can be copied but not changed.
+#: Aircraft that come with the program, one folder each. They are used like all others: the first
+#: change to one makes a version of it in the hangar (``take``), and the original stays here.
 SHIPPED = Path(__file__).parents[1] / "aircraft" / "shipped"
 
 
-#: The built-in aircraft in this format, one folder each: what a copy of them starts from. The
-#: originals are code (``aircraft/*.py``) and stay as they are. By ``tools/make_editable.py``.
-EDITABLE = Path(__file__).parents[1] / "aircraft" / "editable"
-
-
-def editable(name: str) -> bool:
-    return valid_name(name) and (EDITABLE / name / "aircraft.json").is_file()
-
-
 def shipped(name: str) -> bool:
+    """It comes with the program, changed or not."""
     return valid_name(name) and (SHIPPED / name / "aircraft.json").is_file()
+
+
+def in_hangar(name: str) -> bool:
+    """Its files are the user's: an aircraft of their own, or their version of a shipped one."""
+    return valid_name(name) and (_root / name / "aircraft.json").is_file()
+
+
+def original(name: str) -> bool:
+    """It comes with the program and nobody has changed it."""
+    return shipped(name) and not in_hangar(name)
 
 
 def shipped_names() -> list[str]:
@@ -355,17 +427,43 @@ def valid_name(name: str) -> bool:
 def folder(name: str) -> Path:
     if not valid_name(name):
         raise KeyError(name)
-    return SHIPPED / name if shipped(name) else _root / name
+    return SHIPPED / name if original(name) else _root / name
 
 
 def names() -> list[str]:
-    if not _root.is_dir():
-        return []
-    return sorted(
-        p.name
-        for p in _root.iterdir()
-        if valid_name(p.name) and (p / "aircraft.json").is_file() and not shipped(p.name)
-    )
+    """All aircraft."""
+    own = [p.name for p in _root.iterdir() if in_hangar(p.name)] if _root.is_dir() else []
+    return sorted({*own, *shipped_names()})
+
+
+#: What a copy of an aircraft leaves behind.
+_LEFT = ("*.tmp", "cfd", "*.md", "aircraft.format*.json", "setups.old.json")
+
+
+def take(name: str):
+    """Before an aircraft is changed: if it is an original, a version of it in the hangar."""
+    with _lock:
+        if not original(name):
+            return
+        from . import setups
+
+        spec = setups.taken_along(name, load(name))
+        _root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=_root, prefix=".new-") as tmp:
+            new = Path(tmp) / name
+            shutil.copytree(SHIPPED / name, new, ignore=shutil.ignore_patterns(*_LEFT))
+            if spec != load(name):
+                write_text(new / "aircraft.json", spec.model_dump_json(indent=1))
+            to = _root / name
+            if not to.exists():
+                new.rename(to)
+            else:  # a folder without an aircraft.json: that comes last, then it counts
+                files = sorted(new.iterdir(), key=lambda p: p.name == "aircraft.json")
+                for f in files:
+                    f.replace(to / f.name)
+        old = setups.old_file(name)  # from when their setups were kept apart
+        if old.is_file():
+            old.replace(_root / name / "setups.old.json")
 
 
 def free_name(title: str, taken=()) -> str:
@@ -393,7 +491,14 @@ def load(name: str) -> Spec:
     path = folder(name) / "aircraft.json"
     if not path.is_file():
         raise KeyError(name)
-    spec = Spec.model_validate_json(path.read_text(encoding="utf-8"))
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError("aircraft.json is damaged")
+    quad = raw.get("format", 1) < 4 and raw.get("kind") == "multirotor"
+    old = raw.get("format", 1)
+    if old < 4:
+        raw = _setups_apart(raw, name)
+    spec = Spec.model_validate(raw)
     spec = spec.model_copy(update={"name": name})  # a copied folder keeps working
     if spec.format < 2:
         from .importer import tip_lights
@@ -401,21 +506,58 @@ def load(name: str) -> Spec:
         mesh = load_mesh(name)
         # Without weight: the aircraft flies as before.
         lights = (
-            [p.model_copy(update={"mass": 0.0}) for p in tip_lights(spec, mesh)] if mesh else []
+            [p.model_copy(update={"mass": 0.0}) for p in tip_lights(spec, mesh)]
+            if mesh and not quad
+            else []
         )
         spec = spec.model_copy(update={"format": 2, "parts": [*spec.parts, *lights]})
     if spec.format < 3:
-        spec = _propellers_apart(spec, load_mesh(name))
-    return spec
+        spec = _propellers_apart(spec, load_mesh(name), quad)
+    return spec.model_copy(update={"format": 4}) if old < 4 else spec
 
 
-def _propellers_apart(spec: Spec, mesh: Mesh | None) -> Spec:
+#: What format 3 kept in ``control`` and is now among the values of a setup.
+GAINS = ("bank_max", "pitch_max", "pitch_offset", "kp_roll", "kd_roll", "kp_pitch", "ki_pitch",
+         "kd_pitch", "k_yaw_damp")  # fmt: skip
+
+
+def _setups_apart(raw: dict, name: str) -> dict:
+    """Format 3 to 4: no choice between aeroplane and quad, and control setups. A quad's motors
+    pointed up whatever they said, and turned as their corner wants it."""
+    from . import setups
+
+    raw = json.loads(json.dumps(raw))
+    quad = raw.pop("kind", "fixed_wing") == "multirotor"
+    design = raw.pop("controller", "quad_x250")
+    control = raw.get("control", {})
+    gains = {k: control.pop(k) for k in GAINS if k in control}
+    if quad:
+        ms = [p for p in raw.get("parts", []) if p["kind"] == "motor"]
+        for p in ms:
+            p |= {"tilt": 90.0, "toe": 0.0}
+        if len(ms) == 4:
+            x, y = np.mean([p["pos"][:2] for p in ms], axis=0)
+            corner = {(True, True): 0, (False, True): 1, (False, False): 2, (True, False): 3}
+            where = [corner[bool(p["pos"][0] > x), bool(p["pos"][1] > y)] for p in ms]
+            if sorted(where) == [0, 1, 2, 3]:
+                for p, i in zip(ms, where, strict=True):
+                    p["reverse"] = i % 2 == 1
+                order = iter([ms[where.index(i)] for i in range(4)])
+                raw["parts"] = [next(order) if p["kind"] == "motor" else p for p in raw["parts"]]
+        for b in raw.get("bodies", []):  # no wing: it never had one
+            if b.get("role") in LIFTING:
+                b["role"] = "other"
+    raw["setups"], raw["setup"] = setups.converted(name, quad, design, gains)
+    return raw
+
+
+def _propellers_apart(spec: Spec, mesh: Mesh | None, quad: bool) -> Spec:
     """Format 2 to 3: the propellers of pusher aircraft go behind their motors."""
     x = mesh.verts[:, 0] if mesh is not None else [p.pos[0] for p in spec.parts] or [0.0]
     middle = 0.5 * (np.min(x) + np.max(x))
     parts = []
     for p in spec.parts:
-        pusher = spec.kind == "fixed_wing" and p.pos[0] < middle and p.axis[0] > 0.5
+        pusher = not quad and p.pos[0] < middle and p.axis[0] > 0.5
         if p.propeller and pusher:
             prop = p.propeller.model_copy(update={"side": "behind"})
             p = p.model_copy(update={"propeller": prop})
@@ -424,10 +566,22 @@ def _propellers_apart(spec: Spec, mesh: Mesh | None) -> Spec:
 
 
 def save(spec: Spec):
-    if shipped(spec.name):
-        raise ValueError("this aircraft comes with the program: make a copy to change it")
+    take(spec.name)
     with _lock:
-        write_text(folder(spec.name) / "aircraft.json", spec.model_dump_json(indent=1))
+        path = folder(spec.name) / "aircraft.json"
+        _keep_old(path)
+        write_text(path, spec.model_dump_json(indent=1))
+
+
+def _keep_old(path: Path):
+    """Before a file of an older format is written anew: a copy of it stays beside it."""
+    try:
+        old = json.loads(path.read_text(encoding="utf-8")).get("format", 1)
+    except (OSError, ValueError, AttributeError):
+        return
+    kept = path.with_name(f"aircraft.format{old}.json")
+    if old < 4 and not kept.exists():
+        shutil.copyfile(path, kept)
 
 
 def load_mesh(name: str) -> Mesh | None:
@@ -440,34 +594,27 @@ def load_aero(name: str, source: str) -> dict | None:
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
 
 
-def _source(name: str) -> Path:
-    path = EDITABLE / name if editable(name) else folder(name)
-    if not (path / "aircraft.json").is_file():
-        raise KeyError(name)
-    return path
-
-
-def source_title(name: str) -> str:
-    """Title of an aircraft that can be copied, also of a built-in one."""
-    return json.loads((_source(name) / "aircraft.json").read_text(encoding="utf-8"))["title"]
-
-
 def duplicate(name: str, title: str, taken=()) -> Spec:
-    """A copy as an aircraft of the user's own. Of a built-in one: of its editable form."""
+    """A copy as a new aircraft."""
     with _lock:
-        source = _source(name)
+        if not (folder(name) / "aircraft.json").is_file():
+            raise KeyError(name)
         new = free_name(title, taken)
-        shutil.copytree(source, folder(new), ignore=shutil.ignore_patterns("*.tmp", "cfd", "*.md"))
+        shutil.copytree(folder(name), folder(new), ignore=shutil.ignore_patterns(*_LEFT))
+        from . import setups
+
         spec = load(new).model_copy(update={"title": title})
+        spec = setups.taken_along(name, spec)
         save(spec)
         return spec
 
 
 def delete(name: str):
-    """Remove an aircraft for good. Only ever a folder directly inside the hangar."""
+    """Remove an aircraft for good. Only ever a folder directly inside the hangar: of one that
+    comes with the program goes the user's version, and the original is back."""
     with _lock:
         path = folder(name)
-        if shipped(name) or not (path / "aircraft.json").is_file() or path.is_symlink():
+        if not in_hangar(name) or path.is_symlink():
             raise KeyError(name)
         shutil.rmtree(path)
 

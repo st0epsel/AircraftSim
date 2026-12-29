@@ -37,6 +37,7 @@ def store_file(name: str, file: str, data: bytes) -> dict:
     if not safe.lower().endswith(".stl"):
         raise ValueError(f"{file}: only STL files can be imported")
     n = sum(len(tri) for _, tri in read_stl(data, Path(safe).stem))
+    store.take(name)
     path = store.folder(name) / "source" / safe
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
@@ -73,7 +74,7 @@ def import_model(name: str, source: Import) -> Spec:
     # By the names in the files: the user may have renamed the bodies.
     known = last.names if last and len(last) == len(old.bodies) else [b.name for b in old.bodies]
     before = {n: (i, b) for i, (n, b) in enumerate(zip(known, old.bodies, strict=True))}
-    roles = guess_roles(mesh)
+    roles = guess_roles(mesh, wing=not old.hovers)
     bodies = [
         before[n][1] if n in before else Body(name=n, role=roles[i])
         for i, n in enumerate(mesh.names)
@@ -85,7 +86,7 @@ def import_model(name: str, source: Import) -> Spec:
             continue
         surfaces.append(s.model_copy(update={"body": where.get(s.body), "wing": where.get(s.wing)}))
     spec = old.model_copy(update={"source": source, "bodies": bodies, "surfaces": surfaces})
-    if spec.kind == "fixed_wing" and not surfaces:
+    if spec.glides and not surfaces:
         found = [i for i, b in enumerate(bodies) if b.role == "surface"]
         for i in found:
             try:
@@ -93,7 +94,7 @@ def import_model(name: str, source: Import) -> Spec:
             except ValueError:
                 continue
             spec = spec.model_copy(update={"surfaces": surfaces})
-    if spec.kind == "fixed_wing":
+    if spec.glides:
         if last is None and not spec.of("light"):
             spec = spec.model_copy(update={"parts": [*spec.parts, *tip_lights(spec, mesh)]})
         elif last is not None:  # another unit or direction: lights at the tips go along
@@ -104,6 +105,7 @@ def import_model(name: str, source: Import) -> Spec:
             ]
             spec = spec.model_copy(update={"parts": items})
     spec = build.weighed(Spec.model_validate(spec.model_dump()), mesh)
+    store.take(name)
     mesh.save(store.folder(name) / "mesh.npz")
     store.save(spec)
     return spec
@@ -116,7 +118,7 @@ def tips(mesh: Mesh) -> np.ndarray:
 
 def tip_lights(spec: Spec, mesh: Mesh) -> list[Part]:
     """A red light at the left wing tip and a green one at the right."""
-    if spec.kind != "fixed_wing" or spec.of("light"):
+    if spec.of("light"):
         return []
     entries = {e["name"]: e for e in parts.catalogue()["other"]}
     out = []
@@ -126,12 +128,13 @@ def tip_lights(spec: Spec, mesh: Mesh) -> list[Part]:
     return out
 
 
-def guess_roles(mesh: Mesh) -> list[str]:
+def guess_roles(mesh: Mesh, wing: bool = True) -> list[str]:
+    """``wing``: one of the bodies has to be the wing, whatever its name."""
     roles = []
     size = np.array([np.ptp(mesh.body(i)[0], axis=0) for i in range(len(mesh))])
     for n in mesh.names:
         roles.append(next((r for r, w in WORDS if re.search(w, n.lower())), "other"))
-    if "wing" not in roles:
+    if "wing" not in roles and wing:
         free = [i for i, r in enumerate(roles) if r in ("other", "fuselage")]
         if free:
             i = max(free, key=lambda i: size[i, 1])
@@ -245,7 +248,15 @@ def sample_quad(name: str, title: str) -> Spec:
     motor, esc = find("motors", "V2306 V2 KV1950"), find("escs", "35 A")
     prop = new_propeller(find("propellers", "DA4022"))
     items = [
-        new_part(f"motor{i + 1}", "motor", motor, (x * a, y * a, 0.0), propeller=prop)
+        new_part(
+            f"motor{i + 1}",
+            "motor",
+            motor,
+            (x * a, y * a, 0.0),
+            propeller=prop,
+            tilt=90.0,
+            reverse=x != y,
+        )
         for i, (x, y) in enumerate(((1, 1), (-1, 1), (-1, -1), (1, -1)))
     ]
     items += [
@@ -259,4 +270,19 @@ def sample_quad(name: str, title: str) -> Spec:
     rest = 0.6 - sum(p.mass + (p.propeller.mass if p.propeller else 0) for p in items)
     frame = {"name": "Frame and electronics", "mass": round(rest, 3), "size": (0.12, 0.05, 0.03)}
     items.append(new_part("ballast1", "ballast", frame, (0, 0, 0.005)))
-    return Spec(name=name, title=title, kind="multirotor", parts=items)
+    return Spec(name=name, title=title, parts=items)
+
+
+def new_quad(name: str, title: str) -> Spec:
+    """``sample_quad`` with the frame of the quad that comes with the program, in the hangar."""
+    folder = store.SHIPPED / "quad_x250"
+    frame = Spec.model_validate_json((folder / "aircraft.json").read_text(encoding="utf-8"))
+    mesh = Mesh.load(folder / "mesh.npz")
+    spec = sample_quad(name, title)
+    weight = sum(b.mass for b in frame.bodies if b.weighs)
+    rest = lambda p: p.model_copy(update={"name": "Electronics", "mass": round(p.mass - weight, 4)})
+    items = [rest(p) if p.kind == "ballast" else p for p in spec.parts]
+    spec = spec.model_copy(update={"bodies": frame.bodies, "parts": items})
+    store.save(spec)
+    mesh.save(store.folder(name) / "mesh.npz")
+    return spec

@@ -68,7 +68,7 @@ Three things describe a control surface: where it is, its hinge line, and what m
 
 Surfaces that are bodies of their own are only turned. They keep the shape and the gaps from the CAD model.
 
-**Mixing.** Each surface has a share of roll, pitch, yaw and flap. An elevon has roll and pitch, a V-tail yaw and pitch, a flaperon roll and flap. The two halves of a V-tail are two bodies marked as *tail*. The editor picks the signs so that right stick rolls right.
+**Mixing.** Each surface has a share of roll, pitch, yaw and flap. An elevon has roll and pitch, a V-tail yaw and pitch, a flaperon roll and flap. The two halves of a V-tail are two bodies marked as *tail*. The editor picks the signs so that right stick rolls right. This is where every [control setup](control-setups.md) starts from; a direct setup can change single cells.
 
 **Trying it.** In the steps "Control surfaces", "Controls" and "Check and fly" the aircraft in the picture follows the transmitter, the keys or the mouse. Surfaces move at the speed of their servos. Propellers turn in their real direction, faster with more throttle. For quads the picture shows which motors speed up at the first moment of a command; in flight the flight controller decides. Each function names its channel and what it moves.
 
@@ -80,7 +80,7 @@ Surfaces that are bodies of their own are only turned. They keep the shape and t
 
 Neutral angles count from the surface's position in the CAD model. They use up travel: with 10° up at neutral and 25° of travel, 15° up are left. They hold in the manual and in the stabilised mode. The trim keys act on top. A flight that begins in the air or at a gate begins at the trim speed.
 
-**Channels.** Which channel moves what is normally the same for all aircraft (*Controls → Controller*). An aircraft can have its own channel for any function. That belongs to the transmitter and not to the aircraft, so it is kept in the browser and not in the aircraft's folder.
+**Channels.** Which channel moves what is normally the same for all aircraft (*Controls → Controller*). A [control setup](control-setups.md#4-channels-and-the-table) can have its own channel for any function, and names for the free ones. It is stored with the setup in the aircraft's folder.
 
 **Servo.** For now a servo is a weight at a position. It drives the hinge directly, with the speed and the time lag from its data sheet. Its torque is not checked.
 
@@ -145,21 +145,31 @@ The editor lists what is missing and warns when:
 - the battery cannot deliver the full-throttle current;
 - a body has no weight.
 
-## 7. Quads
+## 7. Hovering, and both
 
-A quad needs a frame, four motors with propellers, a battery and a flight controller. Exactly four rotors, all pointing up. It uses the existing [multirotor model](rotors-and-propellers.md#3-quad-rotors-thrust--ω²). The hover point, thrust limit and motor lag come from the parts, the body drag from the shape. The controller's own model (inertia, maximum thrust) is filled in from the build, and its gains are the ones of `quad_x250` until another [controller design](rotors-and-propellers.md#6-designing-the-controller) is chosen.
+There is no type to choose. An aircraft **glides** if a body is marked as wing, and it **hovers** if its lifting motors can carry it and control roll, pitch, yaw and climb ([control setups](control-setups.md#1-one-kind-of-aircraft)). *Check and fly* says which of them it can do, and why it can't hover if it has lifting motors. Any number and arrangement of motors works, as long as it controls all four. The hover point, thrust limits and motor lags come from the parts, the body drag from the shape or the [wind tunnel](wind-tunnel.md#without-a-wing).
+
+**Tilt mount.** *Components → + Tilt mount* adds a mount with its servo; a selected motor becomes its child. You set the pivot, the axis, the two end angles (0° as drawn, 90° up for a normal mount) and the servo's speed. In the step *Components* the picture shows it moving. Another mount can follow the same servo. What is computed: [tilt mounts](control-setups.md#6-tilt-mounts).
+
+**The steps are the same for every aircraft.** One that has nothing to do for an aircraft is grey and says why: *Control surfaces* and *Aerodynamics* without a wing, *Airframe* and *Wind tunnel* without a model.
+
+**Controls** is the step for the [control setups](control-setups.md): who turns the sticks into movements, with which values, and on which channels.
 
 ## 8. Shipped aircraft
 
-Three aircraft come with the program in the editor's own format ([aircraft/shipped/](../../src/aircraftsim/aircraft/shipped/)). They fly with the same code as imported ones. They can't be changed, but *Copy* makes one your own. [make_small_planes.py](../../tools/make_small_planes.py) builds them, and each folder has a `SOURCES.md` that says where every number comes from.
+All aircraft are in one list, have the same file format and fly on the same model. Those that come with the program are in [aircraft/shipped/](../../src/aircraftsim/aircraft/shipped/), each with a `SOURCES.md` that says where every number comes from. They can be changed like any other: the first change makes a version of the aircraft in your hangar folder, and that one flies from then on. *Reset* deletes it, and the original is back.
+
+[make_small_planes.py](../../tools/make_small_planes.py) builds five of them:
 
 | Aircraft | Aerodynamics |
 |---|---|
 | Ultra Stick 25e | published by the University of Minnesota, identified from flights and wind-tunnel tests. Beyond 8° the estimate's stall goes on from there |
+| Winged quad 1.5 m | own design: a wing with four lifting motors and a pusher. The quick estimate |
+| Tiltrotor 1.5 m | own design: two tilting motors in front of the wing, one lifting motor at the tail. The quick estimate |
 | Racing wing | quick estimate. Beard and McLain print coefficients of a similar wing, but say themselves that there are problems with them |
 | Pylon racer | quick estimate; dimensions from the rules of the class Quickie 500 |
 
-**The built-in aircraft** can be copied too. [aircraft/editable/](../../src/aircraftsim/aircraft/editable/) holds each of them in the editor's format, written by [make_editable.py](../../tools/make_editable.py); a copy starts from there, and the original stays as it is. Weight and inertia are the same: a plain block inside the model stands for everything else on board, and its size and place are calculated for that. Replace it by real parts when you know them. The quads are built from parts that give the same thrust, hover point and motor lag. The aerodynamic tables of the others are sampled from the original, **not computed from the shape**, so compute the estimate after you have changed the shape. The Cessna's piston engine becomes a simple thrust unit, and its slipstream acts on a part of the tail only: its copy needs less throttle and answers elevator and rudder 11 to 23 % more weakly under power. Each folder's `SOURCES.md` compares the copy with the original.
+**Aerosonde, flying wing, Cessna and the 250-class quads** also exist in Python (`aircraft/*.py`), as a reference for the tests. [make_editable.py](../../tools/make_editable.py) writes them in the editor's format, and that is what flies. Weight and inertia are the same: plain blocks inside the model stand for everything else on board, and their size and place are calculated for that. Replace them by real parts when you know them. The quads have a simple frame with a canopy, and parts that give the same thrust, hover point and motor lag. The aerodynamic tables of the others, and the drag of the quads, are the original's and **not computed from the shape**. Compute the estimate after you have changed the shape of an aeroplane; a quad's drag then follows from its silhouettes. The Cessna's piston engine becomes a simple thrust unit, and its slipstream acts on a part of the tail only: it needs less throttle and answers elevator and rudder 11 to 23 % more weakly under power than the version in Python. Each folder's `SOURCES.md` compares the two.
 
 **What this says about the quick estimate.** The Ultra Stick is the first aircraft with published values that went through it. Per radian, about the centre of gravity:
 
@@ -186,11 +196,11 @@ Part of this is the shape: outline of fuselage and tail are drawn from the publi
 | Zero-points: a field per surface, found for a speed or typed in | done | — |
 | Weight from the material | done | parts of several materials |
 | Separate and drawn control surfaces, cut as solids | done | a slot along the hinge; servo torque and hinge moments |
-| Channels per aircraft, trying the controls | done | — |
+| Trying the controls; channels per [control setup](control-setups.md) | done | — |
 | Lights, FPV camera, following camera | done | several cameras of a kind |
-| Shipped aircraft in the same format | done (three) | — |
+| All aircraft in one format, one list and on one model; the first change to a shipped one makes a version in the hangar | done (tested) | — |
 | Quick estimate, wind tunnel table | done; how far to trust them: [wind tunnel](wind-tunnel.md#7-how-far-to-trust-it) | flight tests of a real aircraft |
 | Quad controller designer | done ([rotors and propellers](rotors-and-propellers.md#6-designing-the-controller)) | — |
 | Ranges for stall and drag, *Fly as*, random aircraft for training | done | neutral point, damping, control surfaces |
-| Quads | exactly four rotors | six and eight |
-| Self-written controllers, fixed-wing controller designer | not yet | planned |
+| Hovering with any number of motors, with or without a wing, tilt mounts | done | aircraft that stand on their tail |
+| Self-written controllers | done ([control setups](control-setups.md)) | designer for wing flight |

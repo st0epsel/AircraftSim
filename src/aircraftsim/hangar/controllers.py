@@ -3,8 +3,9 @@
 
 The gains command angular accelerations, so a design fits any quad: inertia and largest thrust
 come from the aircraft. The three designs of the built-in quads are templates and can't be
-changed. ``_assigned.json`` keeps which design a built-in quad flies with; own quads have that in
-their ``aircraft.json``. Concept: docs/concepts/rotors-and-propellers.md, section 6."""
+changed. A control setup (``setups.py``) starts from a design and holds what differs.
+``_assigned.json`` is from before there were setups.
+Concept: docs/concepts/rotors-and-propellers.md, section 6."""
 
 from __future__ import annotations
 
@@ -144,7 +145,17 @@ def delete(name: str):
     path.unlink()
 
 
+def base(name: str) -> Design:
+    """The design a control setup starts from; the default one if there is no such file."""
+    return load(name if name and exists(name) else DEFAULT)
+
+
 # ------------------------------------------------------------------- which quad uses which
+def assigned(aircraft: str) -> str:
+    """Name of the design that was chosen for a quad before there were control setups, or ""."""
+    return _assigned().get(aircraft, "")
+
+
 def _assigned() -> dict[str, str]:
     try:
         out = json.loads((_folder() / "_assigned.json").read_text(encoding="utf-8"))
@@ -153,51 +164,18 @@ def _assigned() -> dict[str, str]:
         return {}
 
 
-def quads() -> dict[str, str]:
-    """Name and title of every quad, built-in and own."""
-    from ..aircraft import REGISTRY
-
-    out = {e.name: e.title for e in REGISTRY.values() if e.kind == "multirotor"}
-    for name in store.names():
-        try:
-            spec = store.load(name)
-        except (ValueError, OSError):
-            continue
-        if spec.kind == "multirotor":
-            out[name] = spec.title
-    return out
-
-
-def chosen(aircraft: str) -> str:
-    """Name of the design a quad flies with."""
-    from ..aircraft import REGISTRY
-
-    if aircraft not in REGISTRY:
-        return store.load(aircraft).controller
-    own = _assigned().get(aircraft)
-    return own or (aircraft if aircraft in templates() else DEFAULT)
-
-
-def choose(aircraft: str, name: str):
-    from ..aircraft import REGISTRY
-
-    load(name)  # must exist
-    if aircraft not in quads():
-        raise KeyError(aircraft)
-    if aircraft not in REGISTRY:
-        store.save(store.load(aircraft).model_copy(update={"controller": name}))
-        return
-    table = _assigned() | {aircraft: name}
-    if name == aircraft:  # back to its own
-        del table[aircraft]
-    store.write_text(_folder() / "_assigned.json", json.dumps(table, indent=1))
-
-
 def used_by(name: str) -> dict[str, str]:
+    """Name and title of the aircraft with a control setup that starts from this design."""
+    from ..aircraft import entries
+    from . import setups
+
     out = {}
-    for quad, title in quads().items():
-        if chosen(quad) == name:
-            out[quad] = title
+    for e in entries():
+        try:
+            if any(s.controller == name for s in setups.of(e.name).setups):
+                out[e.name] = e.title
+        except (KeyError, ValueError, OSError):
+            continue
     return out
 
 
@@ -207,12 +185,6 @@ def exists(name: str) -> bool:
         return True
     except (KeyError, ValueError, OSError):
         return False
-
-
-def design_of(aircraft: str) -> Design:
-    """The design a quad flies with; the default one if its file is missing or damaged."""
-    name = chosen(aircraft)
-    return load(name if exists(name) else DEFAULT)
 
 
 # --------------------------------------------------------------------------------- gains
@@ -225,13 +197,3 @@ def gains(d: Design, own: MultirotorGains) -> MultirotorGains:
         tilt_max=f(d.tilt * rad), rate_center=f(np.multiply(d.rate_center, rad)),
         rate_max=f(np.multiply(d.rate_max, rad)),
     )  # fmt: skip
-
-
-def gains_for(name: str, inertia: np.ndarray, thrust_max: float):
-    """Gains of a design for a given quad, and the mode it is locked to (None: switchable)."""
-    d = load(name if exists(name) else DEFAULT)
-    f = lambda x: jnp.asarray(x, dtype=jnp.result_type(float))
-    own = dataclasses.replace(
-        quad_x250.build().gains, inertia_est=f(inertia), thrust_max_est=f(thrust_max)
-    )
-    return gains(d, own), LOCK[d.mode]

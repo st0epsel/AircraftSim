@@ -1,6 +1,6 @@
-# Flying wing 1.24 m, elevons, pusher (CFD + VLM), editable: where the data come from
+# Flying wing 1.24 m, elevons, pusher (CFD + VLM): where the data come from
 
-Written by `tools/make_editable.py`. The built-in aircraft is the reference; this is what a copy of it starts from.
+Written by `tools/make_editable.py` from the same aircraft in Python, which stays the reference for tests.
 
 | What | Source |
 |---|---|
@@ -9,7 +9,7 @@ Written by `tools/make_editable.py`. The built-in aircraft is the reference; thi
 | Weight, inertia, motor, propeller | the built-in wing |
 | Battery | our choice, 3S 2200 mAh. The original has a constant voltage |
 
-| | built in | editable |
+| | in Python | here |
 |---|---|---|
 | Weight [kg] | 0.85 | 0.85 |
 | Inertia Jx [kg m²] | 0.05747 | 0.05747 |

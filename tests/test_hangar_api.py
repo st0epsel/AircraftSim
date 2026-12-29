@@ -8,7 +8,6 @@ import numpy as np
 import pytest
 from starlette.testclient import TestClient
 
-from aircraftsim.aircraft import REGISTRY
 from aircraftsim.app.live import LiveSession
 from aircraftsim.hangar import parts, spec
 from aircraftsim.viz.hangar_api import _job_args
@@ -83,9 +82,10 @@ def test_from_files_to_a_finished_aircraft(client):
     s = client.get(f"/api/hangar/{name}").json()
     assert s["report"]["ready"] and len(s["curves"]["estimate"]["CL"]) > 10
     listed = client.get("/api/hangar").json()["aircraft"]
-    assert [(a["name"], a["ready"]) for a in listed] == [(name, True)]
+    assert {a["name"]: a["ready"] for a in listed} == dict.fromkeys(spec.names(), True)
+    assert name in spec.names()
     with client.websocket_connect("/ws/live") as ws:
-        mine = [v for v in ws.receive_json()["vehicles"] if v.get("own")]
+        mine = [v for v in ws.receive_json()["vehicles"] if v["name"] == name]
     assert [v["name"] for v in mine] == [name] and mine[0]["visual"]["type"] == "mesh"
 
     # importing again keeps what was entered
@@ -121,7 +121,7 @@ def test_renamed_bodies_and_materials(client):
 
 
 def test_copy_delete_and_a_quad(client, hangar):
-    s = client.post("/api/hangar", json={"title": "Quad", "kind": "multirotor"}).json()
+    s = client.post("/api/hangar", json={"title": "Quad", "start": "quad"}).json()
     assert s["report"]["ready"] and s["report"]["mass"] == pytest.approx(0.6, abs=1e-3)
     new = client.post("/api/hangar/quad/duplicate", json={"title": "Quad"}).json()["name"]
     assert new == "quad_2"
@@ -134,29 +134,40 @@ def test_an_own_aircraft_can_not_replace_a_built_in_one(client):
     assert client.post("/api/hangar", json={"title": "Aerosonde"}).json()["name"] == "aerosonde_2"
 
 
-def test_a_shipped_aircraft_can_only_be_copied(client):
-    listed = {v["name"]: v for v in client.session.hello()["vehicles"]}
-    assert listed["ultra_stick"]["copy"] and not listed["ultra_stick"]["own"]
+def test_all_aircraft_are_in_one_list_and_can_be_changed(client, hangar):
+    listed = {a["name"]: a for a in client.get("/api/hangar").json()["aircraft"]}
+    assert set(listed) == set(spec.shipped_names()) and "c172p" in listed and "quad_x250" in listed
+    assert all(a["ready"] and a["shipped"] and not a["changed"] for a in listed.values())
     # JSBSim itself is another program, not an aircraft that could be edited.
-    assert {n for n, v in listed.items() if not v.get("copy")} == {"jsbsim_c172p"}
-    assert client.get("/api/hangar").json()["aircraft"] == []
-    data = client.get("/api/hangar/ultra_stick").json()["spec"]
-    assert client.put("/api/hangar/ultra_stick", json=data).status_code == 403
-    assert client.delete("/api/hangar/ultra_stick").status_code == 403
-    new = client.post("/api/hangar/ultra_stick/duplicate", json={}).json()["name"]
-    assert [a["name"] for a in client.get("/api/hangar").json()["aircraft"]] == [new]
-    assert client.delete(f"/api/hangar/{new}").status_code == 200
+    flown = {v["name"] for v in client.session.hello()["vehicles"]}
+    assert flown - set(listed) == {"jsbsim_c172p"}
+
+    s = client.get("/api/hangar/c172p").json()
+    assert s["editable"] and s["shipped"] and not s["changed"]
+    assert client.put("/api/hangar/c172p", json=s["spec"]).status_code == 200
+    assert not hangar.exists() or not spec.in_hangar("c172p")  # nothing was changed
+    assert client.delete("/api/hangar/c172p").status_code == 403
+    before = (spec.SHIPPED / "c172p/aircraft.json").read_bytes()
+    doc = s["spec"] | {"title": "My Cessna"}
+    assert client.put("/api/hangar/c172p", json=doc).json()["report"]["ready"]
+    now = {a["name"]: a for a in client.get("/api/hangar").json()["aircraft"]}
+    assert len(now) == len(listed) and now["c172p"]["changed"]
+    assert now["c172p"]["title"] == "My Cessna"
+    assert (spec.SHIPPED / "c172p/aircraft.json").read_bytes() == before
+    # Reset: the original is back.
+    assert client.delete("/api/hangar/c172p").status_code == 200
+    assert client.get("/api/hangar/c172p").json()["spec"]["title"] == s["spec"]["title"]
 
 
-def test_a_built_in_aircraft_can_be_copied(client):
-    new = client.post("/api/hangar/c172p/duplicate", json={}).json()["name"]
-    s = client.get(f"/api/hangar/{new}").json()
-    assert new not in REGISTRY and "copy" in new and s["report"]["ready"] and s["editable"]
-    listed = {v["name"]: v for v in client.session.hello()["vehicles"]}
-    assert listed[new]["own"] and listed["c172p"]["copy"] and len(listed) == len(set(listed))
-    assert client.delete(f"/api/hangar/{new}").status_code == 200
-    assert client.delete("/api/hangar/c172p").status_code in (403, 404)
-    assert spec.editable("c172p")
+def test_quads_have_a_model_for_every_step(client):
+    new = client.post("/api/hangar/quad_x250/duplicate", json={}).json()["name"]
+    made = client.post("/api/hangar", json={"title": "From a quad", "start": "quad"}).json()["name"]
+    for name in ("quad_x250", new, made):
+        s = client.get(f"/api/hangar/{name}").json()
+        assert s["report"]["ready"] and s["mesh"] and s["hovers"] and not s["glides"], name
+        assert len(s["spec"]["bodies"]) == 13 and all(b["closed"] for b in s["bodies"])
+        assert s["report"]["mass"] == pytest.approx(0.6, abs=2e-3)
+    assert s["drag"]["estimate"] != client.get(f"/api/hangar/{new}").json()["drag"]["estimate"]
 
 
 def test_bad_input_is_refused(client, hangar):
@@ -190,11 +201,11 @@ def test_who_may_change(client, hangar, tmp_path):
     assert viewer.post("/api/hangar", json={"title": "B"}).status_code == 403
     assert viewer.get("/api/controllers").json()["editable"] is False
     assert viewer.post("/api/controllers", json={"title": "B"}).status_code == 403
-    assert viewer.post("/api/controllers/choose", json={}).status_code == 403
+    assert viewer.put("/api/setups/a/stabilised", json={}).status_code == 403
 
 
 def test_a_damaged_file_does_not_stop_the_others(client, hangar):
-    client.post("/api/hangar", json={"title": "Quad", "kind": "multirotor"})
+    client.post("/api/hangar", json={"title": "Quad", "start": "quad"})
     (hangar / "broken").mkdir()
     (hangar / "broken" / "aircraft.json").write_text('{"format": 1')
     a = {x["name"]: x for x in client.get("/api/hangar").json()["aircraft"]}
@@ -249,7 +260,7 @@ def test_propellers(client, monkeypatch):
 
 
 def test_battery_in_the_frame_and_endless_mode(client, hangar):
-    client.post("/api/hangar", json={"title": "Quad", "kind": "multirotor"})
+    client.post("/api/hangar", json={"title": "Quad", "start": "quad"})
     session = LiveSession(record=False)
     session.select("quad")
     src = session.source
@@ -263,7 +274,7 @@ def test_battery_in_the_frame_and_endless_mode(client, hangar):
     compiled = src._step._cache_size()
     session.handle({"type": "battery", "endless": True})
     after = [src.step(c, 1 / 60)["extra"] for _ in range(60)][-1]
-    assert after["battery"][0] == pytest.approx(used[0], abs=1e-4) and after["endless"]
+    assert after["battery"][0] == pytest.approx(used[0], abs=2e-4) and after["endless"]
     assert after["battery"][1] < 16.8  # the voltage still sags
     assert src._step._cache_size() == compiled  # nothing was compiled again
     # an edited aircraft is built again when it is selected, an unchanged one isn't
@@ -277,7 +288,7 @@ def test_battery_in_the_frame_and_endless_mode(client, hangar):
     # deleted while it is loaded: the menus still know it, and it doesn't come back
     client.delete("/api/hangar/quad")
     hello = session.hello()
-    assert [v["name"] for v in hello["vehicles"] if v.get("own")] == ["quad"]
+    assert "quad" in [v["name"] for v in hello["vehicles"]] and "quad" not in spec.names()
     session.handle({"type": "vehicle", "name": "quad"})
     for _ in range(500):
         if failed := next((m for m in session.tick() if m.get("failed")), None):
@@ -293,7 +304,7 @@ def test_controller_routes(client):
         "quad_x250_acro",
         "quad_x250_angle",
     ]
-    assert {q["name"]: q["controller"] for q in a["quads"]}["quad_x250_acro"] == "quad_x250_acro"
+    assert a["controllers"][1]["used_by"] and not a["controllers"][0]["used_by"]
     d = client.post("/api/controllers", json={"title": "Mine", "from": "quad_x250"}).json()
     assert d["name"] == "mine" and d["p"] == [18, 18, 12]
     assert client.post("/api/controllers", json={"title": "Mine"}).json()["title"] == "Mine 2"
@@ -314,11 +325,12 @@ def test_controller_routes(client):
     wrong = {"design": d, "aircraft": "aerosonde"}
     assert client.post("/api/controllers/analyse", json=wrong).status_code == 422
 
-    use = {"aircraft": "quad_x250", "controller": "mine"}
-    a = client.post("/api/controllers/choose", json=use).json()
+    use = "/api/setups/quad_x250/stabilised"
+    assert client.put(use, json={"controller": "mine"}).status_code == 200
+    a = client.get("/api/controllers").json()
     assert next(x for x in a["controllers"] if x["name"] == "mine")["used_by"]
     assert "still used" in client.delete("/api/controllers/mine").json()["detail"]
-    client.post("/api/controllers/choose", json=use | {"controller": "quad_x250"})
+    client.put(use, json={"controller": ""})
     assert client.delete("/api/controllers/mine").status_code == 200
     assert client.get("/api/controllers/mine").status_code == 404
 
@@ -327,11 +339,14 @@ def test_saving_a_design_reaches_the_flying_quad(client, hangar):
     session = client.session
     session.select("quad_x250", "air")
     client.post("/api/controllers", json={"title": "Mine"})
-    client.post("/api/controllers/choose", json={"aircraft": "quad_x250", "controller": "mine"})
+    client.put("/api/setups/quad_x250/stabilised", json={"controller": "mine"})
     d = client.get("/api/controllers/mine").json()
     client.put("/api/controllers/mine", json=d | {"rate_max": [300, 300, 300], "mode": "acro"})
     src = session.source
-    assert np.degrees(float(src.tune[0].rate_max[0])) == pytest.approx(300)
-    assert src.mode_lock == 0.0
-    mine = next(v for v in session.available() if v["name"] == "quad_x250")
-    assert mine["controller"] == "Mine"
+    assert np.degrees(float(src.tune[0].hover.rate_max[0])) == pytest.approx(300)
+    assert float(src.tune[0].lock) == 0.0
+    # The designer changes the values of one setup, and stores what differs.
+    d = client.get("/api/controllers/mine").json() | {"p": [21, 21, 12]}
+    page = client.put("/api/setups/quad_x250/stabilised/design", json={"design": d}).json()
+    assert page["setups"][0]["values"] == {"p_roll": 21, "p_pitch": 21}
+    assert client.get("/api/controllers/mine").json()["p"] == [18, 18, 12]

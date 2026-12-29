@@ -10,9 +10,10 @@ const SIZES = [["coarse", "Coarse: quick, for a first look"], ["medium", "Medium
 const hours = (m) => (m < 90 ? `${Math.max(1, Math.round(m / 5) * 5)} min` : `${(m / 60).toFixed(1)} hours`);
 const pct = (x) => `${(100 * x).toFixed(0)} %`;
 
+const tiltOf = (x) => { const m = / t(-?[\d.]+)$/.exec(x.shape); return m ? +m[1] : null; };
 function shapeText(ed, x) {
-  const turn = turned(ed, x.deflect);
-  return [turn || "Neutral", !x.half && ed.doc.kind !== "multirotor" && ed.sweep.shapes.some((o) => o.half) && "whole aircraft"].filter(Boolean).join(", ");
+  const turn = turned(ed, x.deflect), tilt = tiltOf(x);
+  return [turn || "Neutral", tilt !== null && `mounts at ${tilt}°`, !x.half && ed.sweep.shapes.some((o) => o.half) && "whole aircraft"].filter(Boolean).join(", ");
 }
 // The shape chosen in the list, or the one that is needed next.
 function chosen(ed) {
@@ -31,7 +32,7 @@ function meshPart(ed, f) {
     const x = chosen(ed);
     if (x.picture) return ed.showGrid(x.picture);
     ed.showMesh = true;
-    return ed.startJob({ kind: "tunnel", mesh: ed.tunnel.mesh, only_mesh: true, test: { deflect: Object.fromEntries(x.deflect), whole: !x.half } });
+    return ed.startJob({ kind: "tunnel", mesh: ed.tunnel.mesh, only_mesh: true, test: { deflect: Object.fromEntries(x.deflect), whole: !x.half, tilt: tiltOf(x) } });
   }, { class: "ed-button go" });
   const preview = button("Show what gets refined", () => ed.showGrid("sketch")), job = h("div", { class: "ed-job" });
   f.live(() => {
@@ -57,7 +58,7 @@ function meshPart(ed, f) {
 
 // ----------------------------------------------------------------------------- 2 the points
 function pointsPart(ed, f) {
-  const quad = ed.doc.kind === "multirotor", note = h("div", {}), job = h("div", { class: "ed-job" }), start = button("Start", () => ed.startJob({ kind: "tunnel", mesh: ed.tunnel.mesh, parallel: ed.tunnel.parallel || undefined }), { class: "ed-button go" });
+  const note = h("div", {}), job = h("div", { class: "ed-job" }), start = button("Start", () => ed.startJob({ kind: "tunnel", mesh: ed.tunnel.mesh, parallel: ed.tunnel.parallel || undefined }), { class: "ed-button go" });
   const lanes = h("select", {}, ...[0, 1, 2, 3, 4].map((n) => h("option", { value: n, text: n ? String(n) : "Automatic" })));
   lanes.addEventListener("change", () => { ed.tunnel.parallel = +lanes.value; lanes.blur(); ed.form.refresh(); });
   const atOnce = () => { const n = ed.tunnel.parallel || (ed.sweep && ed.sweep.parallel) || 1; return n > 1 ? 0.8 * n : 1; }; // each is a little slower
@@ -74,8 +75,8 @@ function pointsPart(ed, f) {
   });
   f.live(() => { if (ed.job && ed.job.mesh) job.replaceChildren(); else jobNote(ed, job, "tunnel"); });
   return section("2 · Points",
-    h("p", { class: "hint", text: quad ? "Computes the drag from the front, the side and the top, without propellers." : "Every row is computed at all its angles, sideslips and speeds. Click a row to change it." }),
-    quad ? null : experimentRows(ed, f), tunnelMap(ed, f), note, f.row("Points at once", lanes), h("div", { class: "btnrow" }, start), job, convergence(ed, f));
+    h("p", { class: "hint", text: `Every row is computed at all its angles, sideslips and speeds. Click a row to change it.${ed.state.glides ? "" : " Without a wing the wind comes from every side in turn. Propellers are left out, unless you put them in the airflow: then they stand still."}` }),
+    experimentRows(ed, f), tunnelMap(ed, f), note, f.row("Points at once", lanes), h("div", { class: "btnrow" }, start), job, convergence(ed, f));
 }
 
 // ---------------------------------------------------------------------------- 3 the results
@@ -114,18 +115,22 @@ export function laminarSwitch(ed, f) {
   f.live(() => old.classList.toggle("hidden", !!(ed.state.curves.tunnel && ed.state.curves.tunnel.laminar)));
   return h("div", {}, on, old);
 }
+const direction = (ed, f) => {
+  const now = h("p", { class: "hint" });
+  f.live(() => { const [r, p, y] = ed.doc.flight_direction || [0, 0, 0]; now.textContent = `Direction of flight: ${r || p || y ? [p && `${Math.abs(p)}° ${p > 0 ? "up" : "down"}`, y && `${Math.abs(y)}° ${y > 0 ? "right" : "left"}`, r && `rolled ${r}°`].filter(Boolean).join(", ") : "straight ahead"}. The wind blows against the thick arrow, and angles count from it. Finished points stay valid when you turn it.`; });
+  return h("div", {}, now, h("div", { class: "btnrow ed-heading" }, button("Turn it", () => ed.view.showRings(true), { disabled: ed.readonly })));
+};
 export function tunnelStep(ed, f) {
   setTimeout(() => ed.askTunnel());
-  const use = ed.state.curves.tunnel ? f.select({ label: "Fly with", key: "aero", options: [["estimate", "Quick estimate"], ["tunnel", "Wind tunnel"]], get: () => ed.doc.aero, set: (v, d) => { d.aero = v; } }) : null;
-  return [section(null, h("p", { class: "hint", text: "Computes the flow around the model itself instead of estimating it. It runs beside everything else, can be stopped at any time and goes on where it was." })),
-    meshPart(ed, f), pointsPart(ed, f), section("3 · Results", use, ed.state.curves.tunnel ? laminarSwitch(ed, f) : null, speedCurves(ed, f), ...looking(ed, f))];
+  const { glides } = ed.state, measured = () => (glides ? ed.state.curves.tunnel : ed.state.drag && ed.state.drag.tunnel);
+  const use = measured() ? f.select({ label: "Fly with", key: "aero", options: [["estimate", glides ? "Quick estimate" : "Estimate"], ["tunnel", "Wind tunnel"]], get: () => ed.doc.aero, set: (v, d) => { d.aero = v; } }) : null;
+  const results = glides ? [measured() ? laminarSwitch(ed, f) : null, speedCurves(ed, f)] : dragAreas(ed, f);
+  return [section(null, h("p", { class: "hint", text: "Computes the flow around the model itself instead of estimating it. It runs beside everything else, can be stopped at any time and goes on where it was." }), direction(ed, f)),
+    meshPart(ed, f), pointsPart(ed, f), section("3 · Results", use, ...results, ...looking(ed, f))];
 }
-// Quads with a model: only their drag comes from the shape.
-export function dragStep(ed, f) {
-  setTimeout(() => ed.askTunnel());
+// Without a wing: force and moment from every side. The drag areas are the figures to compare.
+function dragAreas(ed, f) {
   const cm2 = (v) => `${(10000 * v).toFixed(0)} cm²`;
   const line = (i, label) => f.output(label, () => { const d = ed.state.drag; return d && (d.tunnel ? `${cm2(d.tunnel[i])} (estimate ${cm2(d.estimate[i])})` : cm2(d.estimate[i])); });
-  return [section(null, h("p", { class: "hint", text: "The drag area is the drag coefficient times the area. The estimate takes the silhouette. The wind tunnel below computes the flow around the model." }), line(0, "From the front"), line(1, "From the side"), line(2, "From the top"),
-    ed.state.drag && ed.state.drag.tunnel ? f.select({ label: "Fly with", key: "aero", options: [["estimate", "Estimate"], ["tunnel", "Wind tunnel"]], get: () => ed.doc.aero, set: (v, d) => { d.aero = v; } }) : null),
-  meshPart(ed, f), pointsPart(ed, f), section("3 · Looking at it", ...looking(ed, f))];
+  return [h("p", { class: "hint", text: "The drag area is the drag coefficient times the area. The estimate takes the silhouette. The wind tunnel gives all forces and moments from every side; six points from different sides are enough for a first table." }), line(0, "Wind from the front"), line(1, "From the side"), line(2, "From above or below")];
 }

@@ -8,7 +8,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from aircraftsim.aircraft import entries, lookup, stats
+from aircraftsim.aircraft import REGISTRY, entries, lookup, stats
 from aircraftsim.fdm.trim import linearize, trim_fixed_wing
 from aircraftsim.fdm.types import Command, Environment
 from aircraftsim.hangar import build, spec
@@ -16,14 +16,15 @@ from aircraftsim.sources.fdm_source import FDMSource
 from aircraftsim.viz.protocol import ControlFrame
 
 NAMES = ("pylon_racer", "racing_wing", "ultra_stick")
+VTOL = ("tiltrotor", "winged_quad")  # they hover too: tests/test_airframe.py
 
 
 def test_they_are_there_and_small():
-    assert tuple(spec.shipped_names()) == NAMES
+    assert set(spec.shipped_names()) == {*NAMES, *VTOL, *REGISTRY}
     listed = {e.name: e for e in entries()}
     for n in NAMES:
         s = stats(n)
-        assert not listed[n].extra["own"] and s["span"] < 2 and s["mass"] < 2
+        assert s["span"] < 2 and s["mass"] < 2
         r = build.report(spec.load(n), spec.load_mesh(n))
         assert r["ready"] and not r["problems"] and 0.05 < r["margin"] < 0.2, (n, r)
         assert (spec.folder(n) / "SOURCES.md").is_file()
@@ -45,21 +46,27 @@ def test_hinges_and_parts_are_inside_the_model(name):
             assert near.min() - 0.005 < q.pos[2] < near.max() + 0.005, q.name
 
 
-def test_read_only_but_can_be_copied(tmp_path):
+def test_a_change_makes_a_version_in_the_hangar(tmp_path):
     old = spec.root()
-    spec.set_root(tmp_path)
+    spec.set_root(tmp_path / "hangar")
     try:
-        assert not spec.names() and spec.shipped("ultra_stick")
-        with pytest.raises(ValueError, match="copy"):
-            spec.save(spec.load("ultra_stick"))
+        name, first = "ultra_stick", lookup("ultra_stick")
+        assert spec.original(name) and spec.names() == spec.shipped_names()
         with pytest.raises(KeyError):
-            spec.delete("ultra_stick")
-        new = spec.duplicate("ultra_stick", "Ultra stick")
-        assert new.name != "ultra_stick" and spec.names() == [new.name]
-        assert spec.folder(new.name).parent == tmp_path
-        assert lookup(new.name).extra["own"]
-        spec.save(new.model_copy(update={"title": "Mine"}))
-        assert spec.load("ultra_stick").title == "Ultra Stick 25e"
+            spec.delete(name)
+        spec.take(name)
+        assert not spec.original(name) and lookup(name) is first  # the same files: no new build
+        spec.save(spec.load(name).model_copy(update={"title": "Mine"}))
+        assert lookup(name).title == "Mine" and spec.names() == spec.shipped_names()
+        assert spec.folder(name).parent == spec.root()
+        spec.delete(name)
+        assert lookup(name).title == "Ultra Stick 25e"
+        assert spec.folder(name).parent == spec.SHIPPED
+
+        new = spec.duplicate(name, "Ultra stick")
+        assert new.name != name and new.name in spec.names() and spec.original(name)
+        assert spec.folder(new.name).parent == spec.root()
+        assert not [p for p in spec.root().iterdir() if p.name.startswith(".")]
     finally:
         spec.set_root(old)
 
@@ -136,3 +143,21 @@ def test_files_are_plain_data():
     for n in NAMES:
         d = json.loads((spec.folder(n) / "aircraft.json").read_text())
         assert not d["source"]["files"] and "/home/" not in json.dumps(d)
+
+
+def test_twin_rudders_work_together():
+    """Both move to the right for a positive deflection, so their yawing moments add up. Averaging
+    left and right once took one for the mirror image of the other, and they cancelled."""
+    from aircraftsim.hangar.tunnel.fit import ODD, _partner
+
+    t = spec.load_aero("winged_quad", "estimate")
+    k = int(np.argmin(np.abs(np.array(t["alpha_deg"]) - 2)))
+    tables = {i: np.array(x) for i, x in t["surfaces"].items()}
+    left, right = tables["r1"], tables["r2"]
+    np.testing.assert_allclose(left, right[:, ::-1] * ODD, atol=2e-6)
+    for x in (left, right):
+        yaw, zero = x[k, :, 5], x.shape[1] // 2
+        assert yaw[zero] == 0 and yaw[zero - 1] * yaw[zero + 1] < 0
+        assert abs(yaw[zero + 1] - yaw[zero - 1]) > 0.005
+    assert np.sign(left[k, -1, 5]) == np.sign(right[k, -1, 5])
+    assert _partner(tables, "r1") == ("r2", -1) and _partner(tables, "a1") == ("a2", 1)

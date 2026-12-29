@@ -1,5 +1,5 @@
-"""Write the built-in aircraft in the editor's format, so that they can be copied and changed:
-aircraft/editable/<name>/. The originals, which are code, stay the reference.
+"""Write the aircraft that exist in Python (``aircraft/*.py``) in the editor's format, in which all
+aircraft fly: aircraft/shipped/<name>/. The ones in Python stay the reference.
 
     uv run python tools/make_editable.py [name ...]
 
@@ -7,6 +7,7 @@ aircraft/editable/<name>/. The originals, which are code, stay the reference.
   and equipment" has what the drawn parts leave over.
 * Aeroplanes get a simple model drawn to their dimensions. Their aerodynamics are the original's,
   sampled into tables at every angle. They don't follow from the model.
+* The quads get a simple frame with a canopy. Their drag is the original's, too.
 * What differs is compared at the end and lands in each SOURCES.md."""
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from pathlib import Path
 import jax
 import jax.numpy as jnp
 import numpy as np
-from make_flying_wing_stl import geometry, stl
+from make_flying_wing_stl import geometry, loft, stl
 from make_small_planes import body, both, camera, hinge_of, wheel, wing
 
 from aircraftsim.aircraft import REGISTRY, flying_wing
@@ -29,10 +30,10 @@ from aircraftsim.fdm.rigid_body import RigidBodyState
 from aircraftsim.fdm.trim import trim_fixed_wing
 from aircraftsim.fdm.types import Environment
 from aircraftsim.fdm.vehicle import air_data
-from aircraftsim.hangar import build, estimate, importer, spec
+from aircraftsim.hangar import build, controllers, estimate, importer, setups, spec
 from aircraftsim.hangar.stl import assemble
 
-OUT = Path(__file__).parents[1] / "src/aircraftsim/aircraft/editable"
+OUT = Path(__file__).parents[1] / "src/aircraftsim/aircraft/shipped"
 DEG = np.pi / 180
 
 
@@ -59,6 +60,12 @@ def rest_block(have, mass, center, inertia) -> dict:
            np.arctan2(axes[1, 0], axes[0, 0]))  # fmt: skip
     r = lambda v: tuple(round(float(x), 5) for x in v)
     return dict(mass=round(float(m), 5), pos=r(at), size=r(np.sqrt(sides)), rot=r(np.degrees(rot)))
+
+
+def control_setups(hovers: bool, values: dict) -> list:
+    out = setups.usual(hovers)
+    out[0].values = {k: x for k, x in values.items() if x != setups.WING[k][2]}
+    return out
 
 
 def with_rest(s, mesh, mass, center, inertia):
@@ -370,6 +377,8 @@ def make_plane(name: str):
     d = lambda x: round(float(x) / DEG, 3)
     control = spec.Control(
         roll=d(g.da_max), pitch=d(g.de_max), yaw=d(g.dr_max), flap=d(g.flap_max),
+    )  # fmt: skip
+    values = dict(
         bank_max=d(g.phi_max), pitch_max=d(g.theta_max), pitch_offset=d(g.theta_offset),
         **{a: round(float(getattr(g, b)), 4) for a, b in (
             ("kp_roll", "kp_phi"), ("kd_roll", "kd_p"), ("kp_pitch", "kp_theta"),
@@ -378,6 +387,7 @@ def make_plane(name: str):
     s = spec.Spec(
         name=name, title=e.title, description=e.description, color=p["color"], bodies=bodies,
         surfaces=surfaces, control=control, cruise_speed=p["cruise"],
+        setups=control_setups(False, values), setup="stabilised",
         parts=[q.model_copy(update={"pos": move(q.pos)}) for q in p["parts"]],
     )  # fmt: skip
     s = s.model_copy(update={"parts": [*s.parts, *importer.tip_lights(s, mesh)]})
@@ -455,24 +465,87 @@ def fitted_drive(s, v):
     return t
 
 
+def at_the_corners(rest) -> list:
+    """The same weight and inertia as four small blocks: a flat box as wide as the quad has most of
+    its weight near the motors."""
+    a, names = 0.018, ("front right", "rear right", "rear left", "front left")
+    x, y = (np.sqrt((k**2 - a**2) / 12) for k in rest.size[:2])
+    out = []
+    for i, (n, kx, ky) in enumerate(zip(names, (1, -1, -1, 1), (1, 1, -1, -1), strict=True)):
+        at = np.array(rest.pos) + rest.turned @ [kx * x, ky * y, 0.0]
+        out.append(rest.model_copy(update={
+            "id": f"rest{i + 1}", "name": f"Wiring and screws {n}", "mass": rest.mass / 4,
+            "pos": tuple(at.round(5).tolist()), "size": (a, a, rest.size[2])}))  # fmt: skip
+    return out
+
+
+def quad_frame(s) -> list[tuple[str, np.ndarray, str, float]]:
+    """(name, triangles, role, weight) of the bodies."""
+    canopy = body([(0.047, 0.012, 0.026, 0.045), (0.03, 0.016, 0.046, 0.066),
+                   (-0.035, 0.016, 0.046, 0.066), (-0.055, 0.01, 0.03, 0.045)])  # fmt: skip
+    out = [("Canopy", canopy, "fuselage", 0.045)]
+    names = ("front right", "rear right", "rear left", "front left")
+    th = np.linspace(0, 2 * np.pi, 25)[:-1]
+
+    def ring(at, d, h):
+        x, y = at[0] + d / 2 * np.cos(th), at[1] + d / 2 * np.sin(th)
+        return np.stack([x, y, np.full(24, h)], 1)
+
+    for name, m in zip(names, s.of("motor"), strict=True):
+        at = np.array(m.pos[:2])
+        r = np.linalg.norm(at)
+        c, k = at / r
+        arm = body([(r + 0.012, 0, 0.016, 0.006), (r - 0.02, 0, 0.016, 0.006),
+                    (0.0, 0, 0.02, 0.006)], power=8.0)  # fmt: skip
+        arm = arm @ np.array([[c, k, 0], [-k, c, 0], [0, 0, 1]]) + [0, 0, 0.014]
+        case = loft([ring(at, 0.028, 0.012), ring(at, 0.028, -0.009)])
+        foot = loft([ring(at, 0.008, 0.04), ring(at, 0.012, 0.015)])
+        out += [(f"Arm {name}", arm, "other", 0.012), (f"Motor case {name}", case, "other", 0.0),
+                (f"Foot {name}", foot, "skid", 0.002)]  # fmt: skip
+    return out
+
+
+def with_frame(s):
+    bodies = quad_frame(s)
+    mesh = assemble([(f"{n}.stl", stl(t)) for n, t, *_ in bodies], "mm", "+z", "+y")
+    # ``assemble`` puts the origin at the nose; the parts have it in the middle.
+    first = np.concatenate([t.reshape(-1, 3) for _, t, *_ in bodies])
+    mesh.verts += first.min(0) - mesh.verts.min(0)
+    known = {n: (role, m) for n, _, role, m in bodies}
+    rows = [spec.Body(name=n, role=known[n][0], mass=known[n][1], hollow=n == "Canopy",
+                      weighs="case" not in n) for n in mesh.names]  # fmt: skip
+    return s.model_copy(update={"bodies": rows}), mesh
+
+
 def make_quad(name: str):
     e = REGISTRY[name]
     v = e.build()
     s = importer.sample_quad(name, e.title)
     parts = [p for p in s.parts if p.id != "ballast1"]
-    s = s.model_copy(update={"parts": parts, "controller": name, "description": e.description})
+    design = "" if name == controllers.DEFAULT else name
+    s = s.model_copy(update={"parts": parts, "description": e.description, "setup": "stabilised",
+                             "color": e.visual["color"],
+                             "setups": setups.usual(True, design=design)})  # fmt: skip
     s = fitted_drive(s, v)
     mid = np.mean([p.pos for p in s.of("motor")], axis=0)
     # The rotors are level with the centre of gravity in the original.
-    s = with_rest(s, None, float(v.mass), mid, np.asarray(v.inertia, float))
+    s, mesh = with_frame(s)
+    s = with_rest(s, mesh, float(v.mass), mid, np.asarray(v.inertia, float))
+    s = s.model_copy(update={"parts": [*s.parts[:-1], *at_the_corners(s.parts[-1])]})
     spec.save(s)
+    mesh.save(spec.folder(name) / "mesh.npz")
+    aero = {"source": "estimate", "drag_area": np.asarray(v.cd_area, float).round(5).tolist(),
+            "fingerprint": estimate.fingerprint(s, mesh)}  # fmt: skip
+    (spec.folder(name) / "aero_estimate.json").write_text(json.dumps(aero))
     return s, v, [
         ("Weight, balance, inertia, size", "the built-in quad"),
         ("Motors and propellers", "fitted: they give the built-in quad's thrust, top speed and"
          " lag with a full battery. Choose real ones from the catalogue to see what those do"),
         ("ESCs, battery, camera", "real parts from the catalogue. The built-in quad's battery"
          " never runs empty; here the thrust falls as the battery empties"),
-        ("Drag", "typical for the size, scaled with the length of the arms, as in the original"),
+        ("Model", "a simple frame with a canopy, no real product"),
+        ("Drag", "typical for the size, as in the original: it doesn't follow from the model. As"
+         " soon as the shape is changed, the silhouettes of the model give the drag"),
     ]  # fmt: skip
 
 
@@ -491,7 +564,7 @@ def compare_plane(name, v, e):
 
 
 def compare_quad(v, w):
-    top = lambda q: float(q.k_thrust * q.w_max**2) * 4
+    top = lambda q: float(q.top.sum() if hasattr(q, "top") else q.k_thrust * q.w_max**2 * 4)
     return [
         ("Largest thrust / weight", *(top(q) / float(q.mass) / 9.80665 for q in (v, w))),
         ("Hover, share of the largest rotor speed [%]",
@@ -504,6 +577,7 @@ def main():
     names = sys.argv[1:] or [*PLANES, *QUADS]
     with tempfile.TemporaryDirectory() as tmp:
         spec.set_root(tmp)
+        spec.SHIPPED = Path(tmp) / "none"  # start from nothing, not from what is there
         for name in names:
             s, v, notes = (make_plane if name in PLANES else make_quad)(name)
             e = build.entry(name)
@@ -522,11 +596,11 @@ def main():
             print("   rest:", {k: getattr(s.parts[-1], k) for k in ("mass", "pos", "size", "rot")})
             for a, b, c in rows:
                 print(f"   {a:62s} {b:10.4g} {c:10.4g}")
-            text = [f"# {s.title}, editable: where the data come from\n",
-                    "Written by `tools/make_editable.py`. The built-in aircraft is the reference;"
-                    " this is what a copy of it starts from.\n", "| What | Source |\n|---|---|",
+            text = [f"# {s.title}: where the data come from\n",
+                    "Written by `tools/make_editable.py` from the same aircraft in Python, which"
+                    " stays the reference for tests.\n", "| What | Source |\n|---|---|",
                     *(f"| {a} | {b} |" for a, b in notes),
-                    "\n| | built in | editable |\n|---|---|---|",
+                    "\n| | in Python | here |\n|---|---|---|",
                     *(f"| {a} | {b:.4g} | {c:.4g} |" for a, b, c in rows), ""]  # fmt: skip
             to = OUT / name
             to.mkdir(parents=True, exist_ok=True)

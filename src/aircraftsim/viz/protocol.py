@@ -38,7 +38,7 @@ class ControlFrame(BaseModel):
     trim: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0])
     aux: list[float] = Field(
         default_factory=lambda: [0.0, 0.0, 1.0, 0.0]
-    )  # brake, flaps, arm, spare
+    )  # brake, flaps, arm, transition to wing flight, up to six free ones
     code: bool = True  # may the user's flight code fly, if there is some
     seq: int = 0
 
@@ -46,6 +46,8 @@ class ControlFrame(BaseModel):
 class VehicleInfo(BaseModel):
     name: str
     kind: str
+    hovers: bool = False
+    glides: bool = True
     title: str
     visual: dict[str, Any]
     spawns: list[str] = Field(default_factory=lambda: ["air", "runway"])

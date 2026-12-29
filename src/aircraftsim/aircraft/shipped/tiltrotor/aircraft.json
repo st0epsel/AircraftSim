@@ -1,0 +1,1305 @@
+{
+ "format": 4,
+ "name": "tiltrotor",
+ "title": "Tiltrotor 1.5 m",
+ "description": "Two motors at the wing tilt from hover to wing flight, the third at the rear only lifts. In hover it yaws by tilting left and right against each other.",
+ "color": "#d9a441",
+ "source": {
+  "files": [],
+  "unit": "mm",
+  "forward": "+x",
+  "up": "+z"
+ },
+ "bodies": [
+  {
+   "name": "Wing",
+   "role": "wing",
+   "mass": 0.42,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false,
+   "weighs": true,
+   "airflow": true,
+   "mount": null
+  },
+  {
+   "name": "Tail",
+   "role": "tail",
+   "mass": 0.035,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false,
+   "weighs": true,
+   "airflow": true,
+   "mount": null
+  },
+  {
+   "name": "Fin",
+   "role": "fin",
+   "mass": 0.018,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false,
+   "weighs": true,
+   "airflow": true,
+   "mount": null
+  },
+  {
+   "name": "Fuselage",
+   "role": "fuselage",
+   "mass": 0.32,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false,
+   "weighs": true,
+   "airflow": true,
+   "mount": null
+  },
+  {
+   "name": "Pod left",
+   "role": "other",
+   "mass": 0.03,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false,
+   "weighs": true,
+   "airflow": true,
+   "mount": null
+  },
+  {
+   "name": "Pod right",
+   "role": "other",
+   "mass": 0.03,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false,
+   "weighs": true,
+   "airflow": true,
+   "mount": null
+  },
+  {
+   "name": "Aileron left",
+   "role": "surface",
+   "mass": 0.018,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false,
+   "weighs": true,
+   "airflow": true,
+   "mount": null
+  },
+  {
+   "name": "Aileron right",
+   "role": "surface",
+   "mass": 0.018,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false,
+   "weighs": true,
+   "airflow": true,
+   "mount": null
+  },
+  {
+   "name": "Elevator",
+   "role": "surface",
+   "mass": 0.012,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false,
+   "weighs": true,
+   "airflow": true,
+   "mount": null
+  },
+  {
+   "name": "Rudder",
+   "role": "surface",
+   "mass": 0.007,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false,
+   "weighs": true,
+   "airflow": true,
+   "mount": null
+  },
+  {
+   "name": "Foot 1",
+   "role": "skid",
+   "mass": 0.015,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false,
+   "weighs": true,
+   "airflow": true,
+   "mount": null
+  },
+  {
+   "name": "Foot 2",
+   "role": "skid",
+   "mass": 0.015,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false,
+   "weighs": true,
+   "airflow": true,
+   "mount": null
+  },
+  {
+   "name": "Foot 3",
+   "role": "skid",
+   "mass": 0.01,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false,
+   "weighs": true,
+   "airflow": true,
+   "mount": null
+  }
+ ],
+ "parts": [
+  {
+   "id": "m1",
+   "kind": "motor",
+   "name": "Motor right",
+   "mass": 0.108,
+   "pos": [
+    -0.105,
+    0.3,
+    -0.025
+   ],
+   "size": [
+    0.0545,
+    0.0352,
+    0.0352
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {
+    "kv": 900.0,
+    "R": 0.082,
+    "i0": 1.2,
+    "i_max": 45.0,
+    "diameter": 0.0352
+   },
+   "color": "",
+   "source": "store.tmotor.com data sheet",
+   "weighs": true,
+   "airflow": false,
+   "propeller": {
+    "name": "APC Thin Electric 10x5",
+    "diameter": 0.254,
+    "pitch": 0.127,
+    "mass": 0.0246,
+    "CT": [
+     0.101804,
+     -0.076597,
+     -0.120043
+    ],
+    "CP": [
+     0.037666,
+     0.029078,
+     -0.110303
+    ],
+    "source": "J.B. Brandt, R.W. Deters, G.K. Ananda, O.D. Dantsker, and M.S. Selig, UIUC Propeller Database, Vols 1-4, University of Illinois at Urbana-Champaign, Department of Aerospace Engineering, retrieved from https://m-selig.ae.illinois.edu/props/propDB.html",
+    "side": "front",
+    "offset": null,
+    "weighs": true,
+    "airflow": false
+   },
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": true,
+   "mount": "t2",
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
+  },
+  {
+   "id": "m2",
+   "kind": "motor",
+   "name": "Motor left",
+   "mass": 0.108,
+   "pos": [
+    -0.105,
+    -0.3,
+    -0.025
+   ],
+   "size": [
+    0.0545,
+    0.0352,
+    0.0352
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {
+    "kv": 900.0,
+    "R": 0.082,
+    "i0": 1.2,
+    "i_max": 45.0,
+    "diameter": 0.0352
+   },
+   "color": "",
+   "source": "store.tmotor.com data sheet",
+   "weighs": true,
+   "airflow": false,
+   "propeller": {
+    "name": "APC Thin Electric 10x5",
+    "diameter": 0.254,
+    "pitch": 0.127,
+    "mass": 0.0246,
+    "CT": [
+     0.101804,
+     -0.076597,
+     -0.120043
+    ],
+    "CP": [
+     0.037666,
+     0.029078,
+     -0.110303
+    ],
+    "source": "J.B. Brandt, R.W. Deters, G.K. Ananda, O.D. Dantsker, and M.S. Selig, UIUC Propeller Database, Vols 1-4, University of Illinois at Urbana-Champaign, Department of Aerospace Engineering, retrieved from https://m-selig.ae.illinois.edu/props/propDB.html",
+    "side": "front",
+    "offset": null,
+    "weighs": true,
+    "airflow": false
+   },
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false,
+   "mount": "t1",
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
+  },
+  {
+   "id": "m3",
+   "kind": "motor",
+   "name": "Motor rear",
+   "mass": 0.108,
+   "pos": [
+    -0.83,
+    0.0,
+    -0.02
+   ],
+   "size": [
+    0.0545,
+    0.0352,
+    0.0352
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {
+    "kv": 900.0,
+    "R": 0.082,
+    "i0": 1.2,
+    "i_max": 45.0,
+    "diameter": 0.0352
+   },
+   "color": "",
+   "source": "store.tmotor.com data sheet",
+   "weighs": true,
+   "airflow": false,
+   "propeller": {
+    "name": "APC Thin Electric 10x5",
+    "diameter": 0.254,
+    "pitch": 0.127,
+    "mass": 0.0246,
+    "CT": [
+     0.101804,
+     -0.076597,
+     -0.120043
+    ],
+    "CP": [
+     0.037666,
+     0.029078,
+     -0.110303
+    ],
+    "source": "J.B. Brandt, R.W. Deters, G.K. Ananda, O.D. Dantsker, and M.S. Selig, UIUC Propeller Database, Vols 1-4, University of Illinois at Urbana-Champaign, Department of Aerospace Engineering, retrieved from https://m-selig.ae.illinois.edu/props/propDB.html",
+    "side": "front",
+    "offset": null,
+    "weighs": true,
+    "airflow": false
+   },
+   "tilt": 90.0,
+   "toe": 0.0,
+   "reverse": false,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
+  },
+  {
+   "id": "t1",
+   "kind": "tilt",
+   "name": "Tilt left",
+   "mass": 0.02,
+   "pos": [
+    -0.15,
+    -0.3,
+    -0.025
+   ],
+   "size": [
+    0.03,
+    0.03,
+    0.03
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {},
+   "color": "",
+   "source": "",
+   "weighs": true,
+   "airflow": false,
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 115.0,
+   "speed": 150.0,
+   "lag": 0.04,
+   "follows": null
+  },
+  {
+   "id": "t2",
+   "kind": "tilt",
+   "name": "Tilt right",
+   "mass": 0.02,
+   "pos": [
+    -0.15,
+    0.3,
+    -0.025
+   ],
+   "size": [
+    0.03,
+    0.03,
+    0.03
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {},
+   "color": "",
+   "source": "",
+   "weighs": true,
+   "airflow": false,
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 115.0,
+   "speed": 150.0,
+   "lag": 0.04,
+   "follows": null
+  },
+  {
+   "id": "esc1",
+   "kind": "esc",
+   "name": "Hobbywing Skywalker 40A V2",
+   "mass": 0.036,
+   "pos": [
+    -0.3,
+    0.3,
+    -0.025
+   ],
+   "size": [
+    0.06,
+    0.025,
+    0.008
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {
+    "i_max": 40.0,
+    "R": 0.005
+   },
+   "color": "",
+   "source": "Hobbywing Skywalker V2 manual; resistance: estimate",
+   "weighs": true,
+   "airflow": false,
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
+  },
+  {
+   "id": "esc2",
+   "kind": "esc",
+   "name": "Hobbywing Skywalker 40A V2",
+   "mass": 0.036,
+   "pos": [
+    -0.3,
+    -0.3,
+    -0.025
+   ],
+   "size": [
+    0.06,
+    0.025,
+    0.008
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {
+    "i_max": 40.0,
+    "R": 0.005
+   },
+   "color": "",
+   "source": "Hobbywing Skywalker V2 manual; resistance: estimate",
+   "weighs": true,
+   "airflow": false,
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
+  },
+  {
+   "id": "esc3",
+   "kind": "esc",
+   "name": "Hobbywing Skywalker 40A V2",
+   "mass": 0.036,
+   "pos": [
+    -0.7,
+    0.0,
+    0.025
+   ],
+   "size": [
+    0.06,
+    0.025,
+    0.008
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {
+    "i_max": 40.0,
+    "R": 0.005
+   },
+   "color": "",
+   "source": "Hobbywing Skywalker V2 manual; resistance: estimate",
+   "weighs": true,
+   "airflow": false,
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
+  },
+  {
+   "id": "battery",
+   "kind": "battery",
+   "name": "LiPo 4S 3300 mAh 40C",
+   "mass": 0.34,
+   "pos": [
+    -0.2896,
+    0.0,
+    0.025
+   ],
+   "size": [
+    0.135,
+    0.043,
+    0.029
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {
+    "cells": 4.0,
+    "capacity": 3.3,
+    "R": 0.0152,
+    "c_rating": 40.0,
+    "v_cut": 3.3
+   },
+   "color": "",
+   "source": "typical value; resistance: estimate",
+   "weighs": true,
+   "airflow": false,
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
+  },
+  {
+   "id": "rx",
+   "kind": "receiver",
+   "name": "Receiver with antennas",
+   "mass": 0.01,
+   "pos": [
+    -0.45,
+    0.0,
+    0.025
+   ],
+   "size": [
+    0.04,
+    0.025,
+    0.012
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {},
+   "color": "",
+   "source": "typical value",
+   "weighs": true,
+   "airflow": false,
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
+  },
+  {
+   "id": "s1",
+   "kind": "servo",
+   "name": "Hitec HS-65MG (6 V)",
+   "mass": 0.0119,
+   "pos": [
+    -0.45,
+    -0.5,
+    -0.035
+   ],
+   "size": [
+    0.023600000000000003,
+    0.0116,
+    0.024
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {
+    "speed": 545.5,
+    "lag": 0.03
+   },
+   "color": "",
+   "source": "Hitec data sheet",
+   "weighs": true,
+   "airflow": false,
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
+  },
+  {
+   "id": "s2",
+   "kind": "servo",
+   "name": "Hitec HS-65MG (6 V)",
+   "mass": 0.0119,
+   "pos": [
+    -0.45,
+    0.5,
+    -0.035
+   ],
+   "size": [
+    0.023600000000000003,
+    0.0116,
+    0.024
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {
+    "speed": 545.5,
+    "lag": 0.03
+   },
+   "color": "",
+   "source": "Hitec data sheet",
+   "weighs": true,
+   "airflow": false,
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
+  },
+  {
+   "id": "s3",
+   "kind": "servo",
+   "name": "Hitec HS-65MG (6 V)",
+   "mass": 0.0119,
+   "pos": [
+    -1.0,
+    -0.01,
+    0.025
+   ],
+   "size": [
+    0.023600000000000003,
+    0.0116,
+    0.024
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {
+    "speed": 545.5,
+    "lag": 0.03
+   },
+   "color": "",
+   "source": "Hitec data sheet",
+   "weighs": true,
+   "airflow": false,
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
+  },
+  {
+   "id": "s4",
+   "kind": "servo",
+   "name": "Hitec HS-65MG (6 V)",
+   "mass": 0.0119,
+   "pos": [
+    -1.0,
+    0.01,
+    0.025
+   ],
+   "size": [
+    0.023600000000000003,
+    0.0116,
+    0.024
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {
+    "speed": 545.5,
+    "lag": 0.03
+   },
+   "color": "",
+   "source": "Hitec data sheet",
+   "weighs": true,
+   "airflow": false,
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
+  },
+  {
+   "id": "s5",
+   "kind": "servo",
+   "name": "Hitec HS-65MG (6 V)",
+   "mass": 0.0119,
+   "pos": [
+    -0.18,
+    -0.3,
+    -0.025
+   ],
+   "size": [
+    0.023600000000000003,
+    0.0116,
+    0.024
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {
+    "speed": 545.5,
+    "lag": 0.03
+   },
+   "color": "",
+   "source": "Hitec data sheet",
+   "weighs": true,
+   "airflow": false,
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false,
+   "mount": "t1",
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
+  },
+  {
+   "id": "s6",
+   "kind": "servo",
+   "name": "Hitec HS-65MG (6 V)",
+   "mass": 0.0119,
+   "pos": [
+    -0.18,
+    0.3,
+    -0.025
+   ],
+   "size": [
+    0.023600000000000003,
+    0.0116,
+    0.024
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {
+    "speed": 545.5,
+    "lag": 0.03
+   },
+   "color": "",
+   "source": "Hitec data sheet",
+   "weighs": true,
+   "airflow": false,
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false,
+   "mount": "t2",
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
+  },
+  {
+   "id": "fpv",
+   "kind": "camera",
+   "name": "FPV camera 19 mm",
+   "mass": 0.008,
+   "pos": [
+    -0.03,
+    0.0,
+    -0.005
+   ],
+   "size": [
+    0.022,
+    0.019,
+    0.019
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {
+    "fov": 60.0
+   },
+   "color": "",
+   "source": "typical value",
+   "weighs": true,
+   "airflow": false,
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
+  },
+  {
+   "id": "light_left",
+   "kind": "light",
+   "name": "Light, red",
+   "mass": 0.001,
+   "pos": [
+    -0.37766,
+    -0.75,
+    -0.04195
+   ],
+   "size": [
+    0.012,
+    0.006,
+    0.006
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {},
+   "color": "#ff3030",
+   "source": "typical value",
+   "weighs": true,
+   "airflow": false,
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
+  },
+  {
+   "id": "light_right",
+   "kind": "light",
+   "name": "Light, green",
+   "mass": 0.001,
+   "pos": [
+    -0.37766,
+    0.75,
+    -0.04195
+   ],
+   "size": [
+    0.012,
+    0.006,
+    0.006
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {},
+   "color": "#30ff60",
+   "source": "typical value",
+   "weighs": true,
+   "airflow": false,
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
+  },
+  {
+   "id": "rest",
+   "kind": "ballast",
+   "name": "Wiring, glue, fittings",
+   "mass": 0.2248,
+   "pos": [
+    -0.2896,
+    0.0,
+    0.025
+   ],
+   "size": [
+    0.05,
+    0.02,
+    0.02
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {},
+   "color": "",
+   "source": "what is missing to the total weight",
+   "weighs": true,
+   "airflow": false,
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
+  }
+ ],
+ "surfaces": [
+  {
+   "id": "a1",
+   "name": "Aileron left",
+   "body": 6,
+   "wing": 0,
+   "hinge": [
+    [
+     -0.479,
+     -0.72,
+     -0.04784
+    ],
+    [
+     -0.496,
+     -0.38,
+     -0.02242
+    ]
+   ],
+   "gap": 1.0,
+   "up": 25.0,
+   "down": 25.0,
+   "speed": 300.0,
+   "lag": 0.03,
+   "neutral": 0.0,
+   "roll": 1.0,
+   "pitch": 0.0,
+   "yaw": 0.0,
+   "flap": 0.0,
+   "invert": false
+  },
+  {
+   "id": "a2",
+   "name": "Aileron right",
+   "body": 7,
+   "wing": 0,
+   "hinge": [
+    [
+     -0.496,
+     0.38,
+     -0.02242
+    ],
+    [
+     -0.479,
+     0.72,
+     -0.04784
+    ]
+   ],
+   "gap": 1.0,
+   "up": 25.0,
+   "down": 25.0,
+   "speed": 300.0,
+   "lag": 0.03,
+   "neutral": 0.0,
+   "roll": 1.0,
+   "pitch": 0.0,
+   "yaw": 0.0,
+   "flap": 0.0,
+   "invert": false
+  },
+  {
+   "id": "e",
+   "name": "Elevator",
+   "body": 8,
+   "wing": 1,
+   "hinge": [
+    [
+     -1.12841,
+     -0.26,
+     0.025
+    ],
+    [
+     -1.12841,
+     0.26,
+     0.025
+    ]
+   ],
+   "gap": 1.0,
+   "up": 25.0,
+   "down": 25.0,
+   "speed": 300.0,
+   "lag": 0.03,
+   "neutral": 0.0,
+   "roll": 0.0,
+   "pitch": 1.0,
+   "yaw": 0.0,
+   "flap": 0.0,
+   "invert": false
+  },
+  {
+   "id": "r",
+   "name": "Rudder",
+   "body": 9,
+   "wing": 2,
+   "hinge": [
+    [
+     -1.11637,
+     0.0,
+     -0.005
+    ],
+    [
+     -1.12981,
+     0.0,
+     -0.175
+    ]
+   ],
+   "gap": 1.0,
+   "up": 25.0,
+   "down": 25.0,
+   "speed": 300.0,
+   "lag": 0.03,
+   "neutral": 0.0,
+   "roll": 0.0,
+   "pitch": 0.0,
+   "yaw": 1.0,
+   "flap": 0.0,
+   "invert": false
+  }
+ ],
+ "control": {
+  "roll": 18.0,
+  "pitch": 16.0,
+  "yaw": 20.0,
+  "flap": 25.0,
+  "trim": "auto",
+  "trim_speed": null
+ },
+ "setups": [
+  {
+   "id": "stabilised",
+   "title": "Stabilised",
+   "kind": "stabilised",
+   "controller": "",
+   "mode": "angle",
+   "values": {
+    "kp_roll": 0.7,
+    "kd_roll": 0.06,
+    "kp_pitch": 1.0,
+    "kd_pitch": 0.1,
+    "k_yaw_damp": 0.1,
+    "p_roll": 7.5,
+    "p_pitch": 7.5,
+    "p_yaw": 3.9,
+    "i_roll": 3.1,
+    "i_pitch": 3.1,
+    "i_yaw": 3.0,
+    "d_roll": 0.0,
+    "d_pitch": 0.0,
+    "level": 2.8,
+    "tilt": 30.0,
+    "rate_center_roll": 90.0,
+    "rate_center_pitch": 90.0,
+    "rate_center_yaw": 60.0,
+    "rate_max_roll": 200.0,
+    "rate_max_pitch": 200.0,
+    "rate_max_yaw": 90.0
+   },
+   "table": {},
+   "channels": {},
+   "names": {}
+  }
+ ],
+ "setup": "stabilised",
+ "flight_direction": [
+  0.0,
+  0.0,
+  0.0
+ ],
+ "cruise_speed": 17.0,
+ "aero": "estimate",
+ "laminar": true,
+ "fly_as": "expected",
+ "grid": null,
+ "experiments": null
+}

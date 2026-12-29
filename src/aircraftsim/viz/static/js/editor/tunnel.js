@@ -18,8 +18,11 @@ export function turned(ed, deflect) {
   if (deflect.length > 1 && deflect.every(([i, d]) => d === deflect[0][1] && plain(i) === plain(deflect[0][0]))) return `${plain(deflect[0][0])}s ${sign(deflect[0][1])}`;
   return deflect.map(([i, d]) => `${name(i)} ${sign(d)}`).join(", ");
 }
+// Angles count from the direction of flight. The aircraft's own ones are stored.
+const seen = (p) => (p.seen ? p.seen : [p.alpha, p.beta]).map((v) => +v.toFixed(1));
 export function says(ed, p) {
-  return [`${deg(p.alpha)} angle of attack`, p.beta && `${deg(p.beta)} sideslip`, turned(ed, p.deflect), p.speed && `${p.speed} m/s`, p.down && "from above"].filter(Boolean).join(", ");
+  const [alpha, beta] = seen(p);
+  return [`${deg(alpha)} angle of attack`, beta && `${deg(beta)} sideslip`, p.tilt !== null && p.tilt !== undefined && `mounts at ${deg(p.tilt)}`, turned(ed, p.deflect), p.speed && `${p.speed} m/s`, p.down && "from above"].filter(Boolean).join(", ");
 }
 // The lift with its flutter, where the flow never comes to rest.
 const values = (p) => (p.CL === undefined ? "" : `lift ${p.CL.toFixed(3)}${p.spread > 0.01 ? ` ± ${p.spread.toFixed(2)}` : ""}, drag ${p.CD.toFixed(4)}`);
@@ -42,30 +45,30 @@ function runningTest(now) {
 const meshName = (m) => (m.startsWith("own") ? `own mesh ${m.slice(4)}` : `${m} mesh`);
 export function tunnelMap(ed, f) {
   const box = h("div", { class: "tn-map" });
-  let seen = "";
+  let shown = "";
   f.live(() => {
     const s = ed.sweep, all = runningPoints(ed), test = runningTest(all[0]);
-    if (!s || !s.points) { box.replaceChildren(); seen = ""; return; }
+    if (!s || !s.points) { box.replaceChildren(); shown = ""; return; }
     // Single tests are points like the others, in rows of their own.
     const same = (p) => test && p.id === test.id && p.mesh === test.mesh, tests = [...(s.tests || []).filter((p) => !same(p)), ...(test ? [test] : [])];
-    const points = [...s.points, ...tests], runs = (p) => (p.mesh ? p === test && all[0] : all.find((n) => n.id === p.id));
+    const points = [...s.points, ...tests].map((p) => ({ ...p, a: seen(p)[0], b: seen(p)[1] })), test_ = test && points[points.length - 1], runs = (p) => (p.mesh ? p === test_ && all[0] : all.find((n) => n.id === p.id));
     const key = JSON.stringify([points, all.map((n) => [n.id, Math.round(n.share * 50)]), ed.flow && ed.flow.point]);
-    if (key === seen) return;
-    seen = key;
-    const alphas = [...new Set(points.map((p) => p.alpha))].sort((a, b) => a - b), rows = new Map();
+    if (key === shown) return;
+    shown = key;
+    const alphas = [...new Set(points.map((p) => p.a))].sort((a, b) => a - b), rows = new Map();
     const halves = s.points.some((q) => q.id.startsWith("half"));
     for (const p of points) {
-      const whole = halves && p.id.startsWith("full") && !p.beta, plain = [p.beta ? `sideslip ${deg(p.beta)}` : "", turned(ed, p.deflect)].filter(Boolean).join(", ") || "straight";
+      const whole = halves && p.id.startsWith("full") && !p.b, plain = [p.b ? `sideslip ${deg(p.b)}` : "", p.tilt !== null && p.tilt !== undefined && `mounts ${deg(p.tilt)}`, turned(ed, p.deflect)].filter(Boolean).join(", ") || "straight";
       const name = [plain, p.speed && `${p.speed} m/s`, whole && "whole", p.down && "down"].filter(Boolean).join(", ");
       const row = p.mesh ? `Test ${p.mesh}: ${name}` : name.replace(/^./, (c) => c.toUpperCase());
       if (!rows.has(row)) rows.set(row, new Map());
-      rows.get(row).set(p.alpha, p);
+      rows.get(row).set(p.a, p);
     }
     const cell = (p) => {
       if (!p) return h("span", {});
-      const run = runs(p), state = run ? "running" : p.off ? "off" : p.state, choice = !p.mesh && !p.flow && !run && !ed.readonly && !!s.experiments;
+      const run = runs(p), state = run ? "running" : p.off ? "off" : p.state, choice = !p.mesh && !p.flow && !p.extra && !run && !ed.readonly && !!s.experiments;
       const b = h("button", { type: "button", class: `tn-point ${state}${(s.straight || []).includes(p.id) && !p.mesh ? " straight" : ""}${ed.flow && ed.flow.point === (run ? run.live || "live" : p.flow) ? " shown" : ""}`, disabled: !p.flow && !run && !choice, onclick: () => (choice ? switchPoint(ed, p.id) : ed.showFlow(run ? run.live || "live" : p.flow)),
-        title: [says(ed, p), p.mesh && `single test, ${meshName(p.mesh)}`, STATES[state], values(p), p.error, p.flow || run ? "Click to see the flow" : choice ? (p.off ? "Click to compute it, too" : "Click to leave it out") : state === "waiting" ? "" : "no picture of the flow", p.cells && `${Math.round(p.cells / 1000)},000 cells, ${p.iterations} iterations`, p.yplus && `y⁺ ${p.yplus[2]} on average, ${p.yplus[1]} at most`, p.again && "the first try failed; this is a second one from rest, with smaller steps", p.old && "computed with earlier settings of this mesh"].filter(Boolean).join("\n") });
+        title: [says(ed, p), p.mesh && `single test, ${meshName(p.mesh)}`, STATES[state], values(p), p.error, p.flow || run ? "Click to see the flow" : choice ? (p.off ? "Click to compute it, too" : "Click to leave it out") : state === "waiting" ? "" : "no picture of the flow", p.cells && `${Math.round(p.cells / 1000)},000 cells, ${p.iterations} iterations`, p.yplus && `y⁺ ${p.yplus[2]} on average, ${p.yplus[1]} at most`, p.again && "the first try failed; this is a second one from rest, with smaller steps", p.old && "computed with earlier settings of this mesh", p.extra && "from an earlier plan: it still counts"].filter(Boolean).join("\n") });
       if (run) b.style.setProperty("--share", `${360 * run.share}deg`);
       return b;
     };
@@ -126,11 +129,13 @@ export function ownTest(ed, f) {
     seen = key;
     list.replaceChildren(...(s.tests || []).map((p) => h("div", { class: `ed-item part${ed.flow && ed.flow.point === p.flow ? " active" : ""}`, onclick: () => p.flow && ed.showFlow(p.flow) }, h("b", { text: says(ed, p) }), h("span", { text: values(p) }))));
   });
-  const quad = ed.doc.kind === "multirotor";
+  const mounts = ed.doc.parts.some((p) => p.kind === "tilt"), tilt = h("input", { type: "number", step: 5, min: -180, max: 180, value: want.tilt ?? "", placeholder: "as it flies", "aria-label": "Angle of the tilt mounts" });
+  tilt.addEventListener("input", () => { const v = tilt.value === "" ? null : parseFloat(tilt.value), ok = v === null || Math.abs(v) <= 180; tilt.classList.toggle("bad", !ok); if (ok) want.tilt = v; });
   return h("details", { class: "ed-more", open: ed.wishOpen, ontoggle: (e) => { ed.wishOpen = e.target.open; } }, h("summary", { text: "Test of your own" }),
-    h("p", { class: "hint", text: "Any angle and deflection, just to look at the flow. It doesn't change the aircraft's data." }),
-    field("Angle of attack", () => want.alpha, (v) => { want.alpha = v; }, 90), field("Sideslip, wind from the right", () => want.beta, (v) => { want.beta = v; }, 90), f.row("Speed", speed, "m/s"),
-    ...(quad ? [] : ed.doc.surfaces.map((s) => field(s.name, () => want.deflect[s.id] || 0, (v) => { want.deflect[s.id] = v; }, 60))),
+    h("p", { class: "hint", text: "Any angle from the direction of flight and any deflection, just to look at the flow. It doesn't change the aircraft's data." }),
+    field("Angle of attack", () => want.alpha, (v) => { want.alpha = v; }, 180), field("Sideslip, wind from the right", () => want.beta, (v) => { want.beta = v; }, 90), f.row("Speed", speed, "m/s"),
+    mounts ? f.row("Tilt mounts at", tilt, "°") : null,
+    ...ed.doc.surfaces.map((s) => field(s.name, () => want.deflect[s.id] || 0, (v) => { want.deflect[s.id] = v; }, 60)),
     hint, h("div", { class: "btnrow" }, go), list);
 }
 
@@ -152,8 +157,8 @@ export class FlowPanel {
   // all with a picture.
   row() {
     const { ed } = this, s = ed.sweep || {}, all = [...(s.points || []), ...(s.tests || [])].filter((p) => p.flow), here = all.find((p) => p.flow === (ed.flow || {}).point);
-    const like = (p) => JSON.stringify([p.beta, p.deflect, p.mesh, p.speed, p.down]);
-    const row = here ? all.filter((p) => like(p) === like(here)).sort((a, b) => a.alpha - b.alpha) : all;
+    const like = (p) => JSON.stringify([seen(p)[1], p.tilt, p.deflect, p.mesh, p.speed, p.down]);
+    const row = here ? all.filter((p) => like(p) === like(here)).sort((a, b) => seen(a)[0] - seen(b)[0]) : all;
     return row.length > 1 ? row : all;
   }
   step(n) {

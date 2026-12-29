@@ -1,4 +1,4 @@
-"""Copies of the built-in aircraft in the editor's format (tools/make_editable.py)."""
+"""The aircraft that exist in Python too, in the editor's format (tools/make_editable.py)."""
 
 import jax
 import jax.numpy as jnp
@@ -6,10 +6,11 @@ import numpy as np
 import pytest
 
 from aircraftsim.aircraft import REGISTRY, lookup
+from aircraftsim.fdm.models.airframe import Airframe
 from aircraftsim.fdm.trim import trim_fixed_wing
 from aircraftsim.fdm.types import Command, Environment
 from aircraftsim.fdm.vehicle import substeps
-from aircraftsim.hangar import build, controllers, spec
+from aircraftsim.hangar import build, setups, spec
 from aircraftsim.viz.hangar_api import RESERVED
 
 PLANES = ("aerosonde", "flying_wing", "c172p")
@@ -31,10 +32,11 @@ def copied(name):
 
 
 def test_every_built_in_aircraft_has_one():
-    assert {n for n in REGISTRY if spec.editable(n)} == set(REGISTRY) == {*PLANES, *QUADS}
+    assert {n for n in REGISTRY if spec.shipped(n)} == set(REGISTRY) == {*PLANES, *QUADS}
     for n in REGISTRY:
-        assert (spec.EDITABLE / n / "SOURCES.md").is_file() and not spec.shipped(n)
-        assert spec.source_title(n) == REGISTRY[n].title
+        assert (spec.SHIPPED / n / "SOURCES.md").is_file()
+        assert spec.load(n).title == REGISTRY[n].title
+        assert isinstance(lookup(n).build(), Airframe)  # what flies is the common model
     with pytest.raises(KeyError):
         spec.duplicate("no_such_aircraft", "x")
 
@@ -48,7 +50,7 @@ def flight(v, seconds, dt=1 / 240):
 def test_copy_flies_like_the_original(name):
     s, mesh, e = copied(name)
     w, v, m = REGISTRY[name].build(), e.build(battery=False), build.total_mass(s, mesh)
-    assert e.extra["own"] and s.name.startswith("my_") and not build.report(s, mesh)["problems"]
+    assert s.name.startswith("my_") and not build.report(s, mesh)["problems"]
     np.testing.assert_allclose(m.mass, w.mass, rtol=1e-4)
     np.testing.assert_allclose(m.inertia, w.inertia, atol=2e-3 * float(np.max(w.inertia)))
     np.testing.assert_allclose(v.aero.ref, 0, atol=1e-3 * float(w.aero.b))
@@ -95,15 +97,25 @@ def test_quad_copy(name):
     w, v = REGISTRY[name].build(), e.build()
     np.testing.assert_allclose(v.mass, w.mass, rtol=1e-4)
     np.testing.assert_allclose(v.inertia, w.inertia, atol=2e-5)
-    for k in ("k_thrust", "k_torque", "w_max", "motor_tau"):
-        assert float(getattr(v, k)) == pytest.approx(float(getattr(w, k)), rel=0.02), k
-    np.testing.assert_allclose(v.rotor_pos, w.rotor_pos, atol=2e-3)
-    assert s.controller == name and controllers.design_of(s.name).name == name
+    np.testing.assert_allclose(v.top, float(w.rotor_thrust_max()), rtol=0.03)
+    # The copy knows how high its propellers are above the CG; the original has them at its CG.
+    np.testing.assert_allclose(v.prop.pos[:, :2], w.rotor_pos[:, :2], atol=2e-3)
+    assert -0.04 < float(v.prop.pos[0, 2]) < 0
+    assert float(v.hover_throttle()) == pytest.approx(float(w.hover_throttle()), abs=0.01)
+    a, b = (setups.design(setups.of(n).first) for n in (name, s.name))
+    assert a.model_dump() == b.model_dump()  # it flies with the same values
     assert e.visual["cameras"]["fpv"]["rot"][1] == 25
+    np.testing.assert_allclose(v.aero.cd_area, w.cd_area, rtol=1e-3)
+    # Only while the shape is the one that the drag belongs to.
+    bare = [b.model_copy(update={"airflow": b.name != "Canopy"}) for b in s.bodies]
+    other = build.drag_areas(s.model_copy(update={"bodies": bare}), mesh, build.table(s))
+    assert np.all(other < 0.5 * np.asarray(w.cd_area))
     if name != "quad_x250":
         return
     # Half a second of full roll in Acro.
     cmd = Command.make(roll=1.0, throttle=0.35)
     ends = [flight(q, 0.5, 1 / 480)(q.hover_state(20.0), cmd) for q in (w, v)]
     np.testing.assert_allclose(ends[1].omega, ends[0].omega, atol=0.25)
-    np.testing.assert_allclose(ends[1].pos, ends[0].pos, atol=0.05)
+    # Height differs more: the copy's propellers lose thrust when they climb, the original's don't.
+    np.testing.assert_allclose(ends[1].pos, ends[0].pos, atol=0.15)
+    np.testing.assert_allclose(ends[1].pos[:2], ends[0].pos[:2], atol=0.05)

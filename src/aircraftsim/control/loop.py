@@ -11,6 +11,7 @@ import equinox as eqx
 import jax
 import jax.numpy as jnp
 
+from ..fdm.models.airframe import all_aux
 from ..fdm.rotations import euler_from_quat, quat_to_dcm
 from ..fdm.types import Command, Environment, SimState
 from ..fdm.vehicle import Vehicle, advance, air_data, step
@@ -56,11 +57,13 @@ def observe(state: SimState, sensed: Sensed, cmd: Command, env: Environment, dt,
     """The channels as one vector. ``frame``: the part of the game layer (course, obstacles)."""
     rb = state.rb
     ad = air_data(rb, env, state.gust)
+    aux = all_aux(cmd.aux)
     v = jnp.concatenate(
         [
             jnp.stack([state.t, jnp.asarray(dt, state.t.dtype)]),
             cmd.sticks,
-            jnp.stack([cmd.mode, cmd.aux[2], cmd.aux[1], cmd.aux[0]]),
+            jnp.stack([cmd.mode, aux[2], aux[1], aux[0]]),
+            aux[3:],
             rb.omega,
             sensed.accel,
             rb.quat,
@@ -96,10 +99,10 @@ def commanded_step(
         after, out = step(vehicle, env, state, flown, key, dt)
     else:
         if level == "torque":
-            act, throttle = vehicle.from_torque(u, cmd), u[3]
+            act, throttle = vehicle.from_torque(u, cmd, env, state), u[3]
             cmd = Command(sticks=u[:4], mode=cmd.mode, trim=cmd.trim, aux=cmd.aux)
         else:
-            act, throttle = vehicle.from_actuators(u, cmd), cmd.sticks[3]
+            act, throttle = vehicle.from_actuators(u, cmd, env, state), cmd.sticks[3]
         # The built-in controller starts afresh when it takes over again.
         ctrl = vehicle.make_state(state.rb).ctrl
         info = {"mode": cmd.mode, "throttle": throttle}

@@ -1,8 +1,7 @@
 {
- "format": 3,
+ "format": 4,
  "name": "flying_wing",
  "title": "Flying wing 1.24 m, elevons, pusher (CFD + VLM)",
- "kind": "fixed_wing",
  "description": "Tailless foam wing with elevons and a pusher propeller. Hand-launched, lands on its belly.",
  "color": "#e8a33d",
  "source": {
@@ -23,7 +22,8 @@
    "fill": 1.0,
    "computed": false,
    "weighs": true,
-   "airflow": true
+   "airflow": true,
+   "mount": null
   },
   {
    "name": "Elevon left",
@@ -36,7 +36,8 @@
    "fill": 1.0,
    "computed": false,
    "weighs": true,
-   "airflow": true
+   "airflow": true,
+   "mount": null
   },
   {
    "name": "Elevon right",
@@ -49,7 +50,8 @@
    "fill": 1.0,
    "computed": false,
    "weighs": true,
-   "airflow": true
+   "airflow": true,
+   "mount": null
   },
   {
    "name": "Winglet left",
@@ -62,7 +64,8 @@
    "fill": 1.0,
    "computed": false,
    "weighs": true,
-   "airflow": true
+   "airflow": true,
+   "mount": null
   },
   {
    "name": "Winglet right",
@@ -75,7 +78,8 @@
    "fill": 1.0,
    "computed": false,
    "weighs": true,
-   "airflow": true
+   "airflow": true,
+   "mount": null
   },
   {
    "name": "Pod",
@@ -88,7 +92,8 @@
    "fill": 1.0,
    "computed": false,
    "weighs": true,
-   "airflow": true
+   "airflow": true,
+   "mount": null
   }
  ],
  "parts": [
@@ -141,11 +146,23 @@
     "source": "the Aerosonde's curves (Beard and McLain)",
     "side": "behind",
     "offset": 0.02,
-    "weighs": true
+    "weighs": true,
+    "airflow": false
    },
    "tilt": 0.0,
    "toe": 0.0,
-   "reverse": true
+   "reverse": true,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
   },
   {
    "id": "battery",
@@ -180,7 +197,18 @@
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
-   "reverse": false
+   "reverse": false,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
   },
   {
    "id": "fpv",
@@ -212,7 +240,18 @@
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
-   "reverse": false
+   "reverse": false,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
   },
   {
    "id": "light_left",
@@ -242,7 +281,18 @@
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
-   "reverse": false
+   "reverse": false,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
   },
   {
    "id": "light_right",
@@ -272,7 +322,18 @@
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
-   "reverse": false
+   "reverse": false,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
   },
   {
    "id": "rest",
@@ -302,7 +363,18 @@
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
-   "reverse": false
+   "reverse": false,
+   "mount": null,
+   "turns": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "low": 0.0,
+   "high": 100.0,
+   "speed": 120.0,
+   "lag": 0.05,
+   "follows": null
   }
  ],
  "surfaces": [
@@ -370,19 +442,39 @@
   "pitch": 15.0,
   "yaw": 20.0,
   "flap": 0.0,
-  "bank_max": 50.0,
-  "pitch_max": 25.0,
-  "pitch_offset": 2.0,
-  "kp_roll": 0.8,
-  "kd_roll": 0.08,
-  "kp_pitch": 1.2,
-  "ki_pitch": 0.5,
-  "kd_pitch": 0.12,
-  "k_yaw_damp": 0.0,
   "trim": "auto",
   "trim_speed": null
  },
- "controller": "quad_x250",
+ "setups": [
+  {
+   "id": "stabilised",
+   "title": "Stabilised",
+   "kind": "stabilised",
+   "controller": "",
+   "mode": null,
+   "values": {},
+   "table": {},
+   "channels": {},
+   "names": {}
+  },
+  {
+   "id": "direct",
+   "title": "Direct",
+   "kind": "direct",
+   "controller": "",
+   "mode": null,
+   "values": {},
+   "table": {},
+   "channels": {},
+   "names": {}
+  }
+ ],
+ "setup": "stabilised",
+ "flight_direction": [
+  0.0,
+  0.0,
+  0.0
+ ],
  "cruise_speed": 14.0,
  "aero": "estimate",
  "laminar": true,

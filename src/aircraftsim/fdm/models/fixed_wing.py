@@ -443,7 +443,7 @@ class FixedWing(Vehicle):
         ctrl_next = jnp.stack([mode * i_th])
         return act_cmd, ctrl_next, {"theta_des": theta_des, "phi_des": phi_des, "mode": mode}
 
-    def from_torque(self, u, cmd):
+    def from_torque(self, u, cmd, env=None, state=None):
         """Shares of the travel of aileron, elevator and rudder, with the trim on top."""
         g, u = self.gains, soft_clip(u[:4], jnp.asarray([-1.0, -1.0, -1.0, 0.0]), 1.0, 100.0)
         da = (u[0] + cmd.trim[0]) * g.da_max
@@ -453,7 +453,7 @@ class FixedWing(Vehicle):
         surf = limit_command(surf, self.act_min, self.act_max)
         return jnp.concatenate([surf, (u[3] * jnp.clip(cmd.aux[2], 0.0, 1.0))[None]])
 
-    def from_actuators(self, u, cmd):
+    def from_actuators(self, u, cmd, env=None, state=None):
         """Each surface as a share of its travel to that side, then the throttle."""
         n = self.act_min.shape[0]
         s = soft_clip(u[:n], -1.0, 1.0, 100.0)

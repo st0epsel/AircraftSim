@@ -97,6 +97,8 @@ All saturations are smooth (softplus, soft-clip, log-sum-exp min/max), so the st
 
 ## 6. Designing the controller
 
+Aircraft from the editor use the same controller with a mixer for any arrangement of motors ([control setups](control-setups.md#5-the-built-in-controller)). Their values belong to the aircraft: a stabilised setup starts from shared values and stores what differs.
+
 The structure of section 5 is fixed. Its values are a **design**: a small file that can be edited in the viewer and used on any quad.
 
 | Value | Unit | What it does |
@@ -138,7 +140,7 @@ The designer doesn't use this formula for its numbers. It takes the linearised *
 
 ## 7. What is not modelled (yet)
 
-At a fixed rotor speed, real rotor thrust depends on the inflow through the disc. Momentum theory gives `T = 2ρA v_i (V_c + v_i)`, and for our 5″ props the hover induced velocity is `v_h = √(T/2ρA)` ≈ 6.9 m/s. Bottom right of the figure:
+At a fixed rotor speed, real rotor thrust depends on the inflow through the disc. Momentum theory gives `T = 2ρA v_i (V_c + v_i)`, and for our 5″ props the hover induced velocity is `v_h = √(T/2ρA)` ≈ 6.9 m/s. Bottom right of the figure. This table is about the quads written in Python (`quad_x250`). Every aircraft from the editor, also a copied quad, uses measured propeller curves and motors instead: thrust falls with the speed along the axis and rises against it.
 
 | Effect | Real rotor | Our quad |
 |---|---|---|
@@ -146,7 +148,7 @@ At a fixed rotor speed, real rotor thrust depends on the inflow through the disc
 | Fast descent, 0.5–1.5 v_h (≈ 3.5–10 m/s) | **vortex ring state**: thrust fluctuates and drops; a known cause of quad "wobble" and crashes in steep descents | not modelled |
 | Forward flight | translational lift: more thrust per ω at a moderate edgewise speed | not modelled; only rotor drag |
 | Ground effect | Cheeseman–Bennett: `T_IGE/T_OGE = 1/(1 − (R/4z)²)`, +7 % at z = R | not modelled |
-| Battery | voltage sag under load lowers ω_max | own quads: [battery model](electric-power.md); built-in quads: constant ω_max |
+| Battery | voltage sag under load lowers ω_max | [battery model](electric-power.md); quads in Python: constant ω_max |
 | Motor, ESC | current limit, non-linear ESC response | first-order lag |
 
 Fixed-wing propellers already have the inflow dependence through `C_T(J)`. For the quad, the natural next step is to reuse that: a `C_T(J_axial)` correction, or blade-element momentum with an inflow state, plus a VRS-region thrust loss. Each is a smooth function and fits the differentiable core.
@@ -159,6 +161,7 @@ Fixed-wing propellers already have the inflow dependence through `C_T(J)`. For t
 | Piston engine + JSBSim C_T/C_P tables | done (C172) | — |
 | Quad: T = k_T ω², Q = k_Q ω², motor lag, rotor inertia, rotor drag | done | — |
 | Thrust-linear mixer, airmode, Acro/Angle, mode lock | done | — |
-| Controller designs, margins, step responses, suggested values | done ([controllers.py](../../src/aircraftsim/hangar/controllers.py), [tuning.py](../../src/aircraftsim/hangar/tuning.py)) | self-written controllers, fixed-wing designs |
-| Quad inflow (axial, VRS, translational lift), rotor ground effect | **not modelled** | planned next for multirotors |
-| Battery sag, motor current limit | done for own aircraft ([power.py](../../src/aircraftsim/fdm/power.py)); built-in quads have an ideal supply | — |
+| Controller designs, margins, step responses, suggested values | done ([controllers.py](../../src/aircraftsim/hangar/controllers.py), [tuning.py](../../src/aircraftsim/hangar/tuning.py)) | fixed-wing designs |
+| Quad inflow along the axis | done for aircraft of the editor (tested) | — |
+| Vortex ring state, translational lift, rotor ground effect | **not modelled** | open |
+| Battery sag, motor current limit | done ([power.py](../../src/aircraftsim/fdm/power.py)); the quads in Python have an ideal supply | — |

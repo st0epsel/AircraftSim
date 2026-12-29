@@ -9,7 +9,7 @@ import { propeller } from "../models.js";
 import { FlowModel } from "./flow.js";
 import { GridModel } from "./grid.js";
 
-const KIND_COLOR = { battery: "#e8b13a", esc: "#3fa66b", motor: "#59626f", thruster: "#e0703a", servo: "#4a7fd6", receiver: "#9b6fd0", ballast: "#a3a9b3", light: "#ffffff", camera: "#20242c", chase: "#7a5cff" };
+const KIND_COLOR = { battery: "#e8b13a", esc: "#3fa66b", motor: "#59626f", tilt: "#d6589a", thruster: "#e0703a", servo: "#4a7fd6", receiver: "#9b6fd0", ballast: "#a3a9b3", light: "#ffffff", camera: "#20242c", chase: "#7a5cff" };
 const CAMERAS = ["camera", "chase"];
 const ROLE_COLOR = { surface: "#e8622c", wheel: "#4a4f58", skid: "#4a4f58", pin: "#d0a53f" };
 const SELECTED = new THREE.Color("#4ea1ff");
@@ -23,6 +23,13 @@ const PROP_GAP = 0.006; // as in hangar/spec.py
 // Distance of the propeller from the middle of its motor, along the thrust: negative if behind.
 export const propAt = (p) => (p.propeller.side === "behind" ? -1 : 1) * (p.propeller.offset ?? p.size[0] / 2 + PROP_GAP);
 const DRIVES = ["motor", "thruster"];
+const unit = (v) => { const n = Math.hypot(...v) || 1; return v.map((x) => x / n); };
+// Where a tilt mount at an angle [deg] puts what it carries: turned about its axis.
+function turnedBy(group, mount, deg) {
+  const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(...unit(mount.turns)), (deg * Math.PI) / 180), at = new THREE.Vector3(...mount.pos);
+  group.quaternion.copy(q);
+  group.position.copy(at).sub(at.clone().applyQuaternion(q));
+}
 // Unit vector along a hinge: to the right for wings, up for fins (hangar/surfaces.py hinge_axis).
 export function hingeAxis(a, b) {
   const d = b.map((v, i) => v - a[i]), n = Math.hypot(...d) || 1, u = d.map((v) => v / n);
@@ -54,7 +61,8 @@ const npMark = () => sprite((g, n) => {
 });
 
 export class EditorView {
-  // on: {pick(selection), hover(text), move(selection, position), turn(selection, rotation), done()}
+  // on: {pick(selection), hover(text), move(selection, position), turn(selection, rotation),
+  // head(roll, pitch, yaw of the flight direction), rings(shown), done()}
   constructor(canvas, on) {
     this.canvas = canvas; this.on = on;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true });
@@ -94,10 +102,14 @@ export class EditorView {
     this.tool = "translate";
     this.handles.setSize(0.75);
     this.scene.add(this.handles.getHelper());
+    this.heading = new THREE.Group(); // the thick arrow: which way the aircraft normally flies
+    this.model.add(this.heading);
+    this.rings = false; this.mounts = new Map();
     this.handles.addEventListener("dragging-changed", (e) => { this.orbit.enabled = !e.value; if (!e.value) { this.dragged = true; this.on.done(); } });
     this.handles.addEventListener("objectChange", () => {
       const o = this.handles.object;
       if (!o) return;
+      if (o === this.heading) return this.on.head(partRot(o.quaternion));
       if (this.handles.mode === "translate") this.on.move(o.userData.sel, o.position.toArray().map((v) => +v.toFixed(5)));
       else if (o.userData.axis) this.on.turn(o.userData.sel, { axis: new THREE.Vector3(...o.userData.axis).applyQuaternion(o.quaternion).toArray() });
       else this.on.turn(o.userData.sel, { rot: partRot(o.quaternion) });
@@ -106,6 +118,11 @@ export class EditorView {
     this.meshes = []; this.hinged = new Map(); this.props = new Map(); this.hosts = {}; this.xray = false; this.focus = "body"; this.sel = null; this.editable = true;
     this.box = new THREE.Box3(new THREE.Vector3(-0.3, -0.2, -0.05), new THREE.Vector3(0, 0.2, 0.05));
     let down = null;
+    // The rings of the flight direction go away with a click anywhere else, on the page as well.
+    addEventListener("pointerdown", (e) => {
+      if (!this.rings || (e.target === canvas && this.handles.axis) || (e.target.closest && e.target.closest("#ed-heading, .ed-heading"))) return;
+      this.showRings(false);
+    }, true);
     canvas.addEventListener("pointerdown", (e) => { down = [e.clientX, e.clientY]; this.dragged = false; });
     canvas.addEventListener("pointerup", (e) => {
       if (!down || this.dragged || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return;
@@ -133,13 +150,57 @@ export class EditorView {
   // Rebuild what the document describes. Cheap enough to do after every change.
   setDoc(doc) {
     this.doc = doc;
-    const key = JSON.stringify([this.meshes.length, doc.color, doc.bodies.map((b) => b.role), doc.surfaces.map((s) => [s.id, s.body, s.body === null ? null : s.hinge, this._host(s)]), this.cutVersion]);
+    const key = JSON.stringify([this.meshes.length, doc.color, doc.bodies.map((b) => b.role), doc.surfaces.map((s) => [s.id, s.body, s.body === null ? null : s.hinge, this._host(s)]), this.cutVersion, doc.bodies.map((b) => b.mount || null)]);
     if (key !== this.key) this._bodies(doc);
     this.key = key;
     this._parts(doc);
     this._lines(doc);
     this._size();
+    this._heading();
     this.select(this.sel);
+  }
+
+  // Everything on a tilt mount is in a group of its own, which turns.
+  _on(parent, doc, id) {
+    const m = id && doc.parts.find((p) => p.id === id && p.kind === "tilt");
+    if (!m) return parent;
+    const g = new THREE.Group();
+    g.userData.mount = id;
+    turnedBy(g, m, (this.tilts || {})[id] || 0);
+    parent.add(g);
+    return g;
+  }
+  // angles: mount id -> degrees
+  tiltTo(angles) {
+    this.tilts = angles;
+    if (this.handles.dragging || !this.doc) return;
+    for (const group of [this.bodies, this.parts]) for (const g of group.children) if (g.userData.mount) { const m = this.doc.parts.find((p) => p.id === g.userData.mount); if (m) turnedBy(g, m, angles[m.id] || 0); }
+  }
+
+  // ---- the flight direction (docs/concepts/wind-tunnel.md, section 2)
+  _heading() {
+    if (this.handles.dragging && this.handles.object === this.heading) return;
+    const c = this.box.getCenter(new THREE.Vector3()), e = this.extent;
+    this.heading.quaternion.copy(partQuat(this.doc.flight_direction || [0, 0, 0]));
+    this.heading.position.copy(c);
+    // It starts just outside the aircraft, on whichever side it points to.
+    const d = new THREE.Vector3(1, 0, 0).applyQuaternion(this.heading.quaternion).toArray().map(Math.abs), half = this.box.getSize(new THREE.Vector3()).toArray().map((v) => v / 2);
+    const start = Math.min(...d.map((v, i) => (v > 0.02 ? half[i] / v : Infinity))) + 0.04 * e, key = `${e.toFixed(3)} ${start.toFixed(3)}`;
+    if (key === this.headKey) return;
+    this.headKey = key;
+    dispose(this.heading); this.heading.clear();
+    const mat = () => new THREE.MeshStandardMaterial({ color: "#7ee787", roughness: 0.5 });
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.011 * e, 0.011 * e, 0.15 * e, 20), mat()), tip = new THREE.Mesh(new THREE.ConeGeometry(0.03 * e, 0.075 * e, 24), mat());
+    for (const [m, x] of [[shaft, start + 0.075 * e], [tip, start + 0.187 * e]]) { m.rotation.z = -Math.PI / 2; m.position.x = x; m.userData.head = true; }
+    const text = sprite((g, n) => { g.fillStyle = "#7ee787"; g.font = `600 ${n * 0.3}px system-ui, sans-serif`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("front", n / 2, n / 2); }, 128);
+    text.scale.setScalar(0.09); text.position.x = start + 0.28 * e;
+    this.heading.add(shaft, tip, text);
+  }
+  showRings(on) {
+    if (this.rings === on) return;
+    this.rings = on && this.editable;
+    this.select(this.sel);
+    this.on.rings(this.rings);
   }
 
   // The body a drawn surface is part of.
@@ -160,14 +221,15 @@ export class EditorView {
         if (this._host(s) !== i || !this.cut.has(s.id)) continue;
         const hinge = new Hinged(make(this.cut.get(s.id), ROLE_COLOR.surface, { surface: s.id }), s.hinge[0], hingeAxis(...s.hinge));
         this.hinged.set(s.id, hinge);
-        this.bodies.add(hinge.pivot);
+        this._on(this.bodies, doc, (doc.bodies[i] || {}).mount).add(hinge.pivot);
       }
       const m = make(this.cut.get(`body ${i}`) || geometry, ROLE_COLOR[role] || doc.color);
       const s = surface.get(i);
-      if (!s) return this.bodies.add(m);
+      const place = this._on(this.bodies, doc, (doc.bodies[i] || {}).mount);
+      if (!s) return place.add(m);
       const hinge = new Hinged(m, s.hinge[0], hingeAxis(...s.hinge));
       this.hinged.set(s.id, hinge);
-      this.bodies.add(hinge.pivot);
+      place.add(hinge.pivot);
     });
   }
 
@@ -182,26 +244,32 @@ export class EditorView {
       const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.5, ...(p.kind === "light" ? { emissive: color, emissiveIntensity: 0.8 } : {}) });
       let body;
       if (DRIVES.includes(p.kind)) {
-        const axis = doc.kind === "multirotor" ? [0, 0, -1] : thrustAxis(p);
-        if (doc.kind !== "multirotor") g.userData.axis = axis;
+        const axis = thrustAxis(p);
+        g.userData.axis = axis;
         body = new THREE.Mesh(new THREE.CylinderGeometry(p.size[1] / 2, p.size[1] / 2, p.size[0], 24), mat);
         body.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(...axis));
         if (p.propeller) { const prop = propeller(p.propeller.diameter, axis, "#9fc6ff"); prop.userData.show(0, 1, 0); prop.userData.sel = { type: "prop", id: p.id }; prop.position.set(...axis).multiplyScalar(propAt(p)); this.props.set(p.id, prop); g.add(prop); }
         const arrow = new THREE.ArrowHelper(new THREE.Vector3(...axis), new THREE.Vector3(...axis).multiplyScalar(p.propeller ? propAt(p) : 0), Math.max(0.06, (p.propeller ? p.propeller.diameter : 0.1) * 0.6), "#7ee787", 0.02, 0.012);
         arrow.traverse((o) => { o.raycast = () => {}; });
         g.add(arrow);
+      } else if (p.kind === "tilt") { // a pin along its axis
+        const axis = unit(p.turns), long = Math.max(...p.size);
+        body = new THREE.Mesh(new THREE.CylinderGeometry(0.22 * long, 0.22 * long, 1.6 * long, 20), mat);
+        body.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(...axis));
       } else body = new THREE.Mesh(new THREE.BoxGeometry(...p.size), mat);
       body.userData = { base: mat.color.clone(), glow: p.kind === "light" ? new THREE.Color(color) : null };
       g.add(body);
       if (CAMERAS.includes(p.kind)) g.add(sight(p));
       g.position.set(...p.pos);
-      if (!DRIVES.includes(p.kind)) g.quaternion.copy(partQuat(this._rot(p)));
-      g.userData.turns = !DRIVES.includes(p.kind) || doc.kind !== "multirotor"; // a quad's motors point up
+      if (!DRIVES.includes(p.kind) && p.kind !== "tilt") g.quaternion.copy(partQuat(this._rot(p)));
+      g.userData.turns = p.kind !== "tilt";
       g.userData.kind = p.kind;
       g.userData.sel = { type: "part", id: p.id };
-      this.parts.add(g);
+      this._on(this.parts, doc, DRIVES.includes(p.kind) ? p.mount : null).add(g); // (the servo stays)
     }
   }
+  // The groups of all components, also those on a mount.
+  _each() { return this.parts.children.flatMap((g) => (g.userData.mount ? g.children : [g])); }
 
   // A camera that always looks at the aircraft turns with its place.
   _rot(p) { return p.data && p.data.aim ? aimAt(p.pos, this.cg.visible ? this.cg.position.toArray() : [0, 0, 0]) : p.rot || [0, 0, 0]; }
@@ -237,7 +305,7 @@ export class EditorView {
       if (CAMERAS.includes(p.kind)) continue; // they look at it, or fly metres behind
       const r = p.kind === "motor" && p.propeller ? p.propeller.diameter / 2 : 0;
       const c = new THREE.Vector3(...p.pos);
-      if (r) c.addScaledVector(new THREE.Vector3(...(this.doc.kind === "multirotor" ? [0, 0, -1] : thrustAxis(p))), propAt(p));
+      if (r) c.addScaledVector(new THREE.Vector3(...thrustAxis(p)), propAt(p));
       const half = new THREE.Vector3(...p.size).multiplyScalar(0.5).addScalar(r * 0.7);
       box.union(new THREE.Box3(c.clone().sub(half), c.clone().add(half)));
     }
@@ -254,11 +322,7 @@ export class EditorView {
       const mid = box.getCenter(new THREE.Vector3());
       this.ground.position.set(0, -box.max.z - 0.02 * this.extent, 0);
       grid.position.set(0, 0, -Math.round(mid.x / cell) * cell);
-      const arrow = new THREE.ArrowHelper(new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 0, -box.max.x - 0.06 * this.extent), 0.16 * this.extent, "#7ee787", 0.05 * this.extent, 0.03 * this.extent);
-      const text = sprite((g, n_) => { g.fillStyle = "#7ee787"; g.font = `600 ${n_ * 0.3}px system-ui, sans-serif`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("front", n_ / 2, n_ / 2); }, 128);
-      text.scale.setScalar(0.09);
-      text.position.set(0, 0, -box.max.x - 0.29 * this.extent);
-      this.ground.add(grid, arrow, text);
+      this.ground.add(grid);
     }
     if (before && Math.abs(this.extent / before - 1) > 0.3 && !this.handles.dragging) this.look("3d");
   }
@@ -267,7 +331,8 @@ export class EditorView {
   showFlow(d) {
     if (d) this.flow.show(d); else this.flow.clear();
     this.wind = d ? [d.head.alpha, d.head.beta] : null;
-    for (const g of [this.bodies, this.parts, this.lines, this.ground]) g.visible = !d;
+    for (const g of [this.bodies, this.parts, this.lines, this.ground, this.heading]) g.visible = !d;
+    if (d) this.showRings(false);
     if (d && !this.arrow) {
       const e = this.extent, text = sprite((g, n) => { g.fillStyle = "#bfe0ff"; g.font = `600 ${n * 0.3}px system-ui, sans-serif`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("wind", n / 2, n / 2); }, 128);
       this.arrow = new THREE.Group();
@@ -281,6 +346,7 @@ export class EditorView {
   showGrid(d) {
     if (d) this.grid.show(d); else this.grid.clear();
     for (const g of [this.bodies, this.parts, this.lines, this.ground]) g.visible = !d && !this.wind;
+    this.heading.visible = !this.wind; // the mesh is finer where it faces this way
   }
 
   // The planes of the mesh are dragged by their grips.
@@ -400,7 +466,7 @@ export class EditorView {
       m.opacity = faint ? 0.28 : 1; m.depthWrite = !faint;
     });
     let target = null;
-    for (const g of this.parts.children) {
+    for (const g of this._each()) {
       const on = same(g.userData.sel);
       if (on) target = g;
       for (const o of g.children) if (o.userData.base) { const glow = o.userData.glow; o.material.emissive.copy(on ? SELECTED : glow || SELECTED).multiplyScalar(on ? 0.45 : glow ? 1 : 0); }
@@ -409,6 +475,7 @@ export class EditorView {
     // The following camera can be far away: step back until it is in the picture.
     if (change && target && target.userData.kind === "chase") this.look("3d", target.position);
     if (this.handles.dragging) return;
+    if (this.rings) { this.handles.setMode("rotate"); if (this.handles.object !== this.heading) this.handles.attach(this.heading); return; }
     if (this.sel && this.sel.type === "surface" && this.end !== undefined) target = this.lines.children.find((o) => o.userData.sel && o.userData.sel.end === this.end) || null;
     this.handles.setMode(this.tool === "rotate" && target && target.userData.turns ? "rotate" : "translate");
     if (target && this.editable) { if (this.handles.object !== target) this.handles.attach(target); } else this.handles.detach();
@@ -469,7 +536,7 @@ export class EditorView {
 
   // What the selected camera sees, in a corner of the picture.
   _inset() {
-    const g = this.sel && this.sel.type === "part" && this.parts.children.find((o) => o.userData.sel.id === this.sel.id), p = g && this.doc.parts.find((x) => x.id === this.sel.id);
+    const g = this.sel && this.sel.type === "part" && this._each().find((o) => o.userData.sel.id === this.sel.id), p = g && this.doc.parts.find((x) => x.id === this.sel.id);
     const on = !!p && CAMERAS.includes(p.kind), frame = document.getElementById("ed-inset");
     frame.classList.toggle("hidden", !on);
     if (!on) return;

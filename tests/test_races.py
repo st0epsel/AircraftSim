@@ -498,7 +498,7 @@ def test_session_floor_start(session, monkeypatch):
     s = session
     assert "floor" not in s.spawns()
     quad = RowSource()
-    quad.info = RowSource.info.model_copy(update={"kind": "multirotor"})
+    quad.info = RowSource.info.model_copy(update={"hovers": True, "glides": False})
 
     def reset(spawn="air", start=None):
         quad.spawn, quad.t = spawn, 0.0

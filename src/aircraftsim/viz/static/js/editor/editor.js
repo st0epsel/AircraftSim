@@ -3,8 +3,9 @@
 import { api } from "../api.js";
 import { loadCut, loadMesh } from "../meshes.js";
 import { Form, h } from "./forms.js";
-import { KINDS, STEPS } from "./panels.js";
+import { KINDS, STEPS, missing } from "./panels.js";
 import { motorShare } from "./sticks.js";
+import { SetupsPanel } from "../setups.js";
 import { forgetFlows } from "./flow.js";
 import { FlowPanel, isLive, watched } from "./tunnel.js";
 import { GridPanel } from "./grid.js";
@@ -12,23 +13,25 @@ import { EditorView } from "./view.js";
 
 const $ = (id) => document.getElementById(id);
 const copy = (x) => JSON.parse(JSON.stringify(x));
-const REST = { roll: 0, pitch: 0, yaw: 0, throttle: 0, flaps: 0, arm: 1, mode: 0 };
-const WIND = ["tunnel", "drag"]; // the steps with the wind tunnel
+const REST = { roll: 0, pitch: 0, yaw: 0, throttle: 0, flaps: 0, arm: 1, mode: 0, transition: 0 };
+const WIND = ["tunnel"]; // the steps with the wind tunnel
 const TRYING = ["surfaces", "controls", "check"]; // the steps where the aircraft follows the sticks
 // What a new part starts as, if there is none of its kind yet: right for a 1 to 1.5 m aeroplane.
 const FIRST = { battery: "3S 1300", esc: "30A", motor: "AT2308 KV1450" };
 
+const MOUNT = { name: "Tilt mount", mass: 0.01, size: [0.02, 0.02, 0.02], data: {} };
+
 export class Editor {
-  // actions: close(name, changed), fly(name), controllers(name, design), controls()
+  // actions: close(name, changed), fly(name), controllers(name, setup), controls(), taken(name)
   constructor(input, actions) {
     this.input = input;
     this.actions = actions;
     this.view = null; // made when the page is opened for the first time
     this.doc = null;
     this.catalogue = null;
-    this.controllers = [["quad_x250", "Acro and Angle, switchable"], ["quad_x250_acro", "Acro only"], ["quad_x250_angle", "Angle only"]];
+    this.control = new SetupsPanel(h("div", {}), input, { on: { designer: (_, setup) => this.design(setup) } });
     this.tunnel = { mesh: "medium" };
-    this.wish = { alpha: 4, beta: 0, speed: null, deflect: {} }; // a test of one's own
+    this.wish = { alpha: 4, beta: 0, speed: null, deflect: {}, tilt: null }; // a test of one's own
     this.flow = null; // the picture on the stage: {point, head}
     this.follow = false; // show the point being computed
     this.flowPanel = new FlowPanel(this);
@@ -40,6 +43,8 @@ export class Editor {
     this.mouse = {}; // sticks held with the mouse: function -> {value, down, at}
     this.given = this.live = { ...REST }; // commands from transmitter and keys; with the mouse
     this.angles = {}; this.speeds = {}; // of the surfaces [deg] and motors [share, direction]
+    this.tilts = {}; // of the tilt mounts [deg]
+    $("ed-heading").addEventListener("click", (e) => { e.target.blur(); this.view.showRings(!this.view.rings); });
     $("ed-back").addEventListener("click", () => this.close());
     $("ed-undo").addEventListener("click", () => this.undo());
     $("ed-redo").addEventListener("click", () => this.redo());
@@ -64,28 +69,32 @@ export class Editor {
   get isOpen() { return !!this.doc; }
 
   // ------------------------------------------------------------------------- open and close
-  async open(name, step) {
+  async open(name, step, setup = null) {
     this.view ||= new EditorView($("ed-canvas"), {
       pick: (sel) => this._picked(sel), hover: (sel) => this._hover(sel), move: (sel, pos) => this._moved(sel, pos), turn: (sel, to) => this._turned(sel, to),
+      head: (rot) => this.setHeading(rot), rings: (on) => this._heading(on),
       done: () => { this.view.setDoc(this.doc); this.render(); },
       pull: (axis, v, done) => this.gridPanel.pull(axis, v, done),
     });
-    const [state] = await Promise.all([api(`/hangar/${name}`), this.catalogue || this.loadCatalogue(), this.loadControllers()]);
+    const [state] = await Promise.all([api(`/hangar/${name}`), this.catalogue || this.loadCatalogue()]);
     this.name = name;
     this.state = state;
     this.doc = copy(state.spec);
     this.readonly = !state.editable;
     this.view.editable = !this.readonly;
+    this.view.showRings(false); this._heading(false);
     this.past = []; this.future = [];
-    this.mouse = {}; this.angles = {}; this.speeds = {};
-    this.wish = { alpha: 4, beta: 0, speed: null, deflect: {} }; this.wishOpen = false; this.follow = false;
+    this.mouse = {}; this.angles = {}; this.speeds = {}; this.tilts = {};
+    this.wish = { alpha: 4, beta: 0, speed: null, deflect: {}, tilt: null }; this.wishOpen = false; this.follow = false;
     this.tunnel = { mesh: "medium" }; this.meshChosen = false;
     forgetFlows(); this.showFlow(null); this.gridPanel.show(null); this.gridOpen = false;
     this.sel = null; this.changed = false; this.lastKey = null; this.sweep = null; this.shape = null; this.openRow = null;
     this.job = state.job;
     if (this.job && this.job.running) this._poll();
     await this._mesh();
-    const first = this.steps().find((s) => !s.optional && !s.done(this));
+    if (this.actions.taken) await this.actions.taken(name);
+    this.control.open(name, setup);
+    const first = STEPS.find((s) => !s.optional && !this.idle(s) && !s.done(this));
     this.go(step || (first || STEPS[STEPS.length - 1]).id);
     this.view.look("3d");
     this._status(this.readonly ? "View only: start “aircraftsim fly” to change aircraft." : "");
@@ -108,27 +117,37 @@ export class Editor {
     this.actions.fly(name);
   }
 
-  // The controller designer shows this quad and its design. The way back leads here again.
-  async design() {
+  // The hover designer edits a control setup of this aircraft. The way back leads here again.
+  async design(setup) {
     await this.flush();
-    const { name, doc } = this;
+    const { name } = this;
     this._leave();
-    this.actions.controllers(name, doc.controller);
+    this.actions.controllers(name, setup);
+  }
+  // The control setup that is shown in the step Controls: its channels count in the editor.
+  setup() { const { control: c } = this; return c.aircraft === this.name && c.page ? c.setup : null; }
+  // rot: roll, pitch, yaw [deg] of the flight direction, whole degrees while it is dragged
+  setHeading(rot) { this.edit("heading", (d) => { d.flight_direction = rot.map((v) => +v.toFixed(1)); }); this._outdatedWind(); }
+  _outdatedWind() { clearTimeout(this.windy); if (WIND.includes(this.step)) this.windy = setTimeout(() => { if (this.doc) { if (this.gridPanel.point === "sketch") this.showGrid("sketch"); this.askTunnel(); } }, 700); }
+  _heading(on) {
+    $("ed-heading").classList.toggle("active", on);
+    const box = $("ed-heading-box");
+    box.classList.toggle("hidden", !on);
+    if (!on || !this.doc) return;
+    const f = (this.headForm = new Form((...a) => { this.edit(...a); this._outdatedWind(); }, this.readonly)), at = () => this.doc.flight_direction || [0, 0, 0];
+    const one = (label, i, hint) => f.number({ label, unit: "°", key: "heading", digits: 1, min: i === 1 ? -90 : -180, max: i === 1 ? 90 : 180, step: 5, hint, get: () => at()[i], set: (v, d) => { const r = [...at()]; r[i] = v; d.flight_direction = r; } });
+    box.replaceChildren(one("Roll", 0, "About its own axis: where “up” is for the angle of attack"), one("Pitch", 1, "Up"), one("Yaw", 2, "To the right"),
+      h("button", { type: "button", class: "ed-button", text: "Straight ahead", onclick: () => this.setHeading([0, 0, 0]) }));
   }
 
   _leave() {
+    if (document.activeElement) document.activeElement.blur(); // a field shows its value again: while there is one
     this.doc = null;
     this.input.testing(false, "editor"); // the keys belong to the flight again
     this.flowPanel.play(false);
   }
 
   async loadCatalogue() { this.catalogue = await api("/parts"); }
-  async loadControllers() {
-    try {
-      const { controllers } = await api("/controllers");
-      this.controllers = controllers.map((c) => [c.name, c.title]);
-    } catch { /* the built-in ones are known */ }
-  }
   async _mesh() {
     let list = [];
     if (this.state.mesh) try { list = await loadMesh(this.name, this.state.mesh); } catch (e) { this._status(e.message, true); }
@@ -178,6 +197,7 @@ export class Editor {
     this.changed = true;
     this.view.setDoc(this.doc);
     if (render) this.render(); else this.form.refresh();
+    if (this.view.rings && this.headForm) this.headForm.refresh();
     this._buttons();
     this._status("Saving …");
     clearTimeout(this.timer);
@@ -202,6 +222,8 @@ export class Editor {
   _take(state) {
     const before = this._look;
     this.state = state;
+    if (before !== undefined && JSON.stringify(state.outputs) !== this.outputs) this.control.open(this.name);
+    this.outputs = JSON.stringify(state.outputs);
     // Weights that follow from a material.
     state.spec.bodies.forEach((b, i) => { const mine = this.doc.bodies[i]; if (b.computed && mine && mine.computed) mine.mass = b.mass; });
     this.view.hosts = state.hosts || {};
@@ -220,7 +242,8 @@ export class Editor {
   _buttons() { $("ed-undo").disabled = !this.past.length; $("ed-redo").disabled = !this.future.length; }
 
   // -------------------------------------------------------------------------------- page
-  steps() { return STEPS.filter((s) => !s.show || s.show(this)); }
+  // The step has nothing to do for this aircraft (yet).
+  idle(s) { return !!(s.why && s.why(this)); }
   go(id) {
     this.step = id;
     const s = STEPS.find((x) => x.id === id), kinds = { body: ["body"], part: ["part", "prop"], surface: ["surface"] }[s.focus];
@@ -239,7 +262,7 @@ export class Editor {
     if (!this.doc) return;
     const s = STEPS.find((x) => x.id === this.step), panel = $("ed-panel"), top = panel.scrollTop;
     this.form = new Form((...a) => this.edit(...a), this.readonly);
-    panel.replaceChildren(h("h2", { text: s.title }), ...s.build(this, this.form).filter(Boolean));
+    panel.replaceChildren(h("h2", { text: s.title }), ...(this.idle(s) ? missing(this, s) : s.build(this, this.form)).filter(Boolean));
     panel.scrollTop = top;
     this.view.select(this.sel);
     this._steps();
@@ -247,8 +270,11 @@ export class Editor {
   }
   _steps() {
     $("ed-title").textContent = this.doc.title;
-    $("ed-steps").replaceChildren(...this.steps().map((s, i) => h("button", { type: "button", class: `ed-step${s.id === this.step ? " active" : ""}${s.done(this) ? " done" : ""}`, onclick: () => this.go(s.id) },
-      h("i", { text: s.done(this) ? "✓" : String(i + 1) }), h("span", { text: s.title }))));
+    $("ed-steps").replaceChildren(...STEPS.map((s, i) => {
+      const idle = this.idle(s), done = !idle && s.done(this);
+      return h("button", { type: "button", class: `ed-step${s.id === this.step ? " active" : ""}${done ? " done" : ""}${idle ? " idle" : ""}`, title: idle ? s.why(this)[0] : "", onclick: () => this.go(s.id) },
+        h("i", { text: done ? "✓" : String(i + 1) }), h("span", { text: s.title }));
+    }));
     const r = this.state.report;
     $("ed-notes").replaceChildren(...(r.problems.length ? [h("h3", { text: "Still missing" }), ...r.problems.map((t) => h("p", { text: t }))] : [h("h3", { class: "good", text: "Ready to fly" })]), ...(r.warnings.length ? [h("h3", { class: "warn", text: "Please check" }), ...r.warnings.map((t) => h("p", { text: t }))] : []));
   }
@@ -348,14 +374,22 @@ export class Editor {
   addPart(kind, entry = null) {
     const there = this.doc.parts.find((p) => p.kind === kind);
     if (there && ["camera", "chase"].includes(kind)) return this.select({ type: "part", id: there.id }); // one of each
-    const list = this.catalogue[KINDS[kind][1]].filter((e) => !e.kind || e.kind === kind), e = copy(entry || list.find((x) => x.name.includes(FIRST[kind])) || list[0]), size = this.size();
+    const list = kind === "tilt" ? [MOUNT] : this.catalogue[KINDS[kind][1]].filter((e) => !e.kind || e.kind === kind), e = copy(entry || list.find((x) => x.name.includes(FIRST[kind])) || list[0]), size = this.size();
     const same = this.doc.parts.filter((p) => p.kind === kind), id = this._id(kind);
     if (same.length && !entry) Object.assign(e, copy({ name: same[0].name, mass: same[0].mass, size: same[0].size, data: same[0].data, color: same[0].color, source: same[0].source }));
     const p = { id, kind, name: e.name, mass: e.mass, size: e.size, data: e.data || {}, color: e.color || "", rot: [0, 0, 0], source: e.source || "", pos: [size && !["motor", "thruster"].includes(kind) ? -0.35 * size[0] : 0, 0, 0], propeller: null, tilt: 0, toe: 0, reverse: false, weighs: true, airflow: false };
     if (kind === "motor") { const q = same.length ? same[0].propeller : this.catalogue.propellers[1]; if (q) p.propeller = { name: q.name, diameter: q.diameter, pitch: q.pitch, mass: q.mass, CT: q.CT, CP: q.CP, source: q.source || "", side: q.side || "front", offset: q.offset ?? null, weighs: q.weighs ?? true }; }
+    if (kind === "motor" && this.state.hovers && !this.state.glides) p.tilt = 90;
+    if (kind === "motor" && same.length) Object.assign(p, { tilt: same[0].tilt, toe: same[0].toe });
+    const carried = kind === "tilt" && this.part() && this.part().kind === "motor" ? this.part() : null, more = [];
+    if (kind === "tilt") {
+      Object.assign(p, { turns: [0, 1, 0], low: 0, high: 100, speed: 120, lag: 0.05, follows: null });
+      const s = this.catalogue.servos[0]; // it comes with a servo, and takes the selected motor
+      more.push({ ...copy(p), id: this._id("servo"), kind: "servo", name: s.name, mass: s.mass, size: s.size, data: s.data || {}, source: s.source || "", mount: id });
+    }
     // The cameras start where the views look from without them.
-    // On a quad it looks up, because the quad leans forward to fly forward.
-    if (kind === "camera" && this.doc.kind === "multirotor") p.rot = [0, 25, 0];
+    // On an aircraft that only hovers it looks up, because it leans forward to fly forward.
+    if (kind === "camera" && this.state.hovers && !this.state.glides) p.rot = [0, 25, 0];
     if (kind === "camera") p.pos = size ? [-0.03 * size[0], 0, -0.03 * size[0]].map((v) => +v.toFixed(4)) : [0.05, 0, -0.02];
     if (kind === "chase") {
       const wide = size ? Math.max(size[0], size[1]) : 0.4, cg = this.state.report.cg || [0, 0, 0];
@@ -366,8 +400,10 @@ export class Editor {
       const right = same.some((q) => q.pos[1] < 0), l = this.catalogue.other.find((x) => x.name === (right ? "Light, green" : "Light, red"));
       Object.assign(p, copy({ name: l.name, mass: l.mass, size: l.size, color: l.color }), { pos: tips[right ? 1 : 0] });
     } else if (same.length) p.pos = same[same.length - 1].pos.map((v, i) => +(v - (i ? 0 : 0.03)).toFixed(4));
+    if (carried) { p.pos = [...carried.pos]; const side = Math.abs(p.pos[1]) < 0.01 ? "" : p.pos[1] < 0 ? " left" : " right"; if (side) p.name = `Tilt${side}`; }
+    for (const q of more) q.pos = [...p.pos];
     this.sel = { type: "part", id };
-    this.edit(`add ${id}`, (d) => d.parts.push(p), { render: true });
+    this.edit(`add ${id}`, (d) => { d.parts.push(p, ...more); if (carried) d.parts.find((x) => x.id === carried.id).mount = id; }, { render: true });
   }
   copyPart(id, change = (p) => { p.pos[0] = +(p.pos[0] - 0.03).toFixed(4); }) {
     const p = copy(this.doc.parts.find((x) => x.id === id));
@@ -376,7 +412,13 @@ export class Editor {
     this.sel = { type: "part", id: p.id };
     this.edit(`add ${p.id}`, (d) => d.parts.push(p), { render: true });
   }
-  mirrorPart(id) { this.copyPart(id, (p) => { p.pos[1] = -p.pos[1]; p.toe = -p.toe; p.rot = [-p.rot[0], p.rot[1], -p.rot[2]]; p.reverse = p.kind === "motor" ? !p.reverse : p.reverse; }); }
+  mirrorPart(id) { this.copyPart(id, (p) => { p.pos[1] = -p.pos[1]; p.toe = -p.toe; p.rot = [-p.rot[0], p.rot[1], -p.rot[2]]; p.reverse = p.kind === "motor" ? !p.reverse : p.reverse; if (p.kind === "tilt") p.name = this._swap(p.name); p.mount = this._otherMount(p.mount); }); }
+  _swap(text) { return text.replace(/\b(left|right)\b/i, (w) => { const o = w.toLowerCase() === "left" ? "right" : "left"; return w[0] === w[0].toUpperCase() ? o[0].toUpperCase() + o.slice(1) : o; }); }
+  // The tilt mount at the same place on the other side, or none.
+  _otherMount(id) {
+    const m = id && this.doc.parts.find((x) => x.id === id), there = m && this.doc.parts.find((x) => x.kind === "tilt" && Math.abs(x.pos[1] + m.pos[1]) < 0.01 && Math.abs(x.pos[0] - m.pos[0]) < 0.01);
+    return there ? there.id : null;
+  }
   removePropeller(id) { this.sel = { type: "part", id }; this.edit(`remove ${id} prop`, (d) => { d.parts.find((p) => p.id === id).propeller = null; }, { render: true }); }
   // ids: all components in their new order
   orderParts(ids) {
@@ -405,7 +447,13 @@ export class Editor {
     if (d.control.trim !== "own") { for (const q of d.surfaces) q.neutral = +this.neutral(q).toFixed(1); d.control.trim = "own"; }
     d.surfaces.find((x) => x.id === id).neutral = angle;
   }
-  removePart(id) { this.sel = null; this.edit(`remove ${id}`, (d) => { d.parts = d.parts.filter((p) => p.id !== id); }, { render: true }); }
+  removePart(id) {
+    this.sel = null;
+    this.edit(`remove ${id}`, (d) => {
+      d.parts = d.parts.filter((p) => p.id !== id);
+      for (const x of [...d.parts, ...d.bodies]) { if (x.mount === id) x.mount = null; if (x.follows === id) x.follows = null; }
+    }, { render: true });
+  }
 
   // --------------------------------------------------------------------- control surfaces
   async _suggest(json) {
@@ -471,7 +519,7 @@ export class Editor {
     const on = TRYING.includes(this.step);
     this.input.testing(on, "editor"); // the keys belong to the aircraft
     if (!on) this.mouse = {};
-    this.given = on && c ? { roll: c.sticks[0], pitch: c.sticks[1], yaw: c.sticks[2], throttle: c.sticks[3], flaps: c.aux[1], arm: c.aux[2], mode: c.mode } : { ...REST };
+    this.given = on && c ? { roll: c.sticks[0], pitch: c.sticks[1], yaw: c.sticks[2], throttle: c.sticks[3], flaps: c.aux[1], arm: c.aux[2], mode: c.mode, transition: c.aux[3] } : { ...REST };
     const live = { ...this.given };
     for (const [k, m] of Object.entries(this.mouse)) { if (!m.down && Math.abs(this.given[k] - m.at) > 0.03) delete this.mouse[k]; else live[k] = m.value; }
     this.live = live;
@@ -481,9 +529,18 @@ export class Editor {
       this.angles[s.id] = now + Math.max(-step, Math.min(step, (want[s.id] || 0) - now));
     }
     for (const m of this.state.motors || []) {
-      const [now] = this.speeds[m.id] || [0], share = on ? motorShare(m, live, this.doc.kind === "multirotor") : 0;
+      const [now] = this.speeds[m.id] || [0], share = on ? motorShare(m, live, this.state) : 0;
       this.speeds[m.id] = [now + (share - now) * (1 - Math.exp(-dt / 0.12)), m.turn];
     }
+    // Tilt mounts: from where they are in hover to where they are in wing flight.
+    for (const [id, [hover, wing]] of Object.entries(this.state.tilts || {})) {
+      const m = this.doc.parts.find((p) => p.id === id), lead = m && (this.doc.parts.find((p) => p.id === m.follows) || m);
+      if (!lead) continue;
+      const to = this.step === "parts" ? this.tried ?? 0 : this.state.hovers && on ? hover + live.transition * (wing - hover) : wing;
+      const now = this.tilts[id] ?? to, step = lead.speed * dt;
+      this.tilts[id] = now + Math.max(-step, Math.min(step, Math.max(lead.low, Math.min(lead.high, to)) - now));
+    }
+    this.view.tiltTo(this.tilts);
     this.view.deflect(this.angles);
     this.view.spin(this.speeds, dt);
   }

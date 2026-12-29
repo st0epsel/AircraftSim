@@ -9,7 +9,7 @@ import math
 import numpy as np
 import pytest
 
-from aircraftsim.aircraft import REGISTRY, lookup
+from aircraftsim.aircraft import lookup
 from aircraftsim.app.live import LiveSession
 from aircraftsim.hangar.spec import shipped_names
 from aircraftsim.sim.crash import CrashDetector
@@ -143,7 +143,7 @@ def test_worlds_are_well_formed():
         json.dumps(w.as_dict())
         assert len(w.shapes()) == len(w.obstacles) + 4 * len(w.gates)
         assert w is flat or w.course and w.suits
-        assert set(w.suits) <= {*REGISTRY, *shipped_names(), "jsbsim_c172p"}
+        assert set(w.suits) <= {*shipped_names(), "jsbsim_c172p"}
         for o in w.obstacles:  # everything stands on or above the ground
             half = 0.5 * (o.size[2] if isinstance(o, Box) else o.height)
             assert o.middle[2] + half <= 1e-9
@@ -208,7 +208,7 @@ def test_spawns_are_clear_of_obstacles(world):
     run or climb out."""
     if world in ("canyon", "coast", "alpine", "city", "hall"):
         pytest.skip("starts in the start gate; the other spawns are for free exploring")
-    for e in (*REGISTRY.values(), *map(lookup, shipped_names())):
+    for e in map(lookup, shipped_names()):
         span = e.visual.get("span", 0.5)
         half = 0.5 * span * np.array([[0, -1, 0], [0, 1, 0]])
         heights = {"air": e.spawn_altitude, "launch": e.launch_height}

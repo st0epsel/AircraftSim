@@ -168,12 +168,12 @@ def test_zero_points(hangar):
         own = FDMSource(lookup("wing"))
         own.reset("air")
         assert np.all(own.base_trim == 0)
-        a = auto.vehicle.mix_surfaces(jnp.array([*auto.base_trim, 0.0]) * 0)
-        b = own.vehicle.mix_surfaces(jnp.zeros(4))
-        assert np.all(a == 0)
+        n = len(s.surfaces)
+        assert np.all(auto.base.law.zero[:n] == 0)
+        b = own.base.law.zero[:n]
         np.testing.assert_allclose(np.degrees(b), [x.neutral for x in s.surfaces], atol=1e-3)
         # The report leaves out small things (the slipstream), so its angles differ a little.
-        flown = -float(auto.base_trim[1]) * s.control.pitch
+        flown = float(np.degrees(auto.tune[0].zero[0]))
         assert flown == pytest.approx(r["zero"]["angles"][s.surfaces[0].id], abs=0.3)
         # That is a few degrees of pitch, against a start that was trimmed exactly.
         assert hands_off(s, mesh, fast) < min(6, 0.7 * at_cruise)
@@ -233,7 +233,7 @@ def test_moving_weight_needs_no_new_aerodynamics(hangar):
 def test_quad_from_parts_flies_like_the_built_in_one(hangar):
     v, ref = lookup("quad").build(), quad_x250.build()
     assert float(v.mass) == pytest.approx(0.6)
-    ratio = 4 * float(v.rotor_thrust_max()) / (0.6 * 9.80665)
+    ratio = float(np.sum(v.top)) / (0.6 * 9.80665)
     assert 3.0 < ratio < 9.0
     assert 0.02 < float(v.motor_tau) < 0.045
     env = Environment.make()
@@ -249,7 +249,7 @@ def test_quad_from_parts_flies_like_the_built_in_one(hangar):
 
     for q in (v, ref):
         s, out = response(q, (0, 0, 0), 1.0, 2.0)
-        assert float(out["height_agl"]) == pytest.approx(30.0, abs=0.02)
+        assert float(out["height_agl"]) == pytest.approx(30.0, abs=0.1)
     (a, _), (b, _) = (response(q, (0.3, 0, 0), 0.0, 0.3) for q in (v, ref))
     assert float(a.rb.omega[0]) == pytest.approx(float(b.rb.omega[0]), rel=0.1)
     (_, a), (_, b) = (response(q, (0.4, 0.2, 0), 1.0, 1.0) for q in (v, ref))

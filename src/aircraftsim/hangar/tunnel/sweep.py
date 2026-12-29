@@ -35,11 +35,11 @@ from ..surfaces import host, rotate, silhouettes
 from . import experiments, options
 from . import grid as grids
 from .base import Flow, Shape, Solver, SolverError, Start, coefficients, lift_and_drag, nothing
-from .experiments import Task, may_start, plan, shape_name
-from .fit import fit
+from .experiments import Task, may_start, plan, seen_angles, shape_name, true_angles
+from .fit import fit, fit_body
 from .picture import slug
 
-QUAD_SPEED = 15.0
+HOVER_SPEED = 15.0  # [m/s] for aircraft without a wing, if they don't say another one
 
 
 # ------------------------------------------------------------------------------ geometry
@@ -72,8 +72,8 @@ def cuts(spec: Spec, mesh: Mesh) -> dict[int, solids.Cut]:
 _cuts: dict[str, dict[int, solids.Cut]] = {}
 
 
-def triangles(spec: Spec, mesh: Mesh, deflect=()) -> np.ndarray:
-    """All bodies with some control surfaces deflected."""
+def triangles(spec: Spec, mesh: Mesh, deflect=(), tilt: float | None = None) -> np.ndarray:
+    """All bodies with some control surfaces deflected, and tilt mounts at an angle [deg]."""
     deg, parts = dict(deflect), []
     own = {s.body: s for s in spec.surfaces if s.body is not None and deg.get(s.id)}
     try:
@@ -84,8 +84,8 @@ def triangles(spec: Spec, mesh: Mesh, deflect=()) -> np.ndarray:
             tri = cut[i].turned(deg) if i in cut else outward(mesh.triangles(i))
             if i in own:
                 tri = rotate(tri, own[i].hinge, np.radians(deg[own[i].id]))
-            parts.append(tri)
-        parts += airflow.solids(spec)
+            parts.append(airflow.on_mount(spec, spec.bodies[i], tri, tilt))
+        parts += airflow.solids(spec, tilt)
     except solids.SolidError as e:
         raise SolverError(str(e)) from None
     if not parts:
@@ -181,7 +181,7 @@ def preview(name: str, full: bool, mesh: str) -> dict:
     errors = {t.id: state.points[t.id] for t in failed}
     state.drop_failed()
     main = "half" if even else "full"
-    wanted = {t.id for t in tasks}
+    wanted, planned = {t.id for t in tasks}, {t.id for t in everything}
     pictures = {p.stem for p in (store.folder(name) / "cfd/flow").glob("*.bin")}
     return {
         "runs": len(tasks), "done": len(old), "failed": len(failed),
@@ -190,10 +190,13 @@ def preview(name: str, full: bool, mesh: str) -> dict:
         "speed": cruise,
         # a single test: with a mesh of its own, and from still air instead of the point before
         "one": [m + 1.8 * p for m, p in (cost(w, cells) for w in (main, "full"))],
-        "points": [_describe(t, state.points.get(t.id) or errors.get(t.id), pictures)
-                   | {"off": t.id not in wanted, "start": t.start} for t in everything],
-        "experiments": None if spec.kind == "multirotor"
-        else experiments.rows_of(spec, even, full).model_dump(),
+        "points": [_describe(t, state.points.get(t.id) or errors.get(t.id), pictures, spec)
+                   | {"off": t.id not in wanted, "start": t.start} for t in everything]
+        # done before the plan or the direction of flight was changed: they still count
+        + [_describe(_task(i, p), p, pictures, spec) | {"off": True, "start": None, "extra": True}
+           for i, p in state.points.items() if "k" in p and i not in planned],
+        "experiments": experiments.rows_of(spec, even, full).model_dump(),
+        "direction": list(spec.flight_direction), "around": not spec.glides,
         "shapes": _shapes(name, spec, body, tasks, state, mesh, settings, pictures),
         "straight": _straight(state),
         "tests": tests(name, spec, body, pictures),
@@ -208,9 +211,11 @@ def preview(name: str, full: bool, mesh: str) -> dict:
     }  # fmt: skip
 
 
-def _describe(t: Task, p: dict | None, pictures: set) -> dict:
-    """One point for the page: where it is, how it went, and the name of its picture."""
-    out = {"id": t.id, "alpha": t.alpha, "beta": t.beta, "deflect": list(map(list, t.deflect)),
+def _describe(t: Task, p: dict | None, pictures: set, spec: Spec) -> dict:
+    """One point for the page: where it is, how it went, and the name of its picture. ``seen``:
+    its angles from the direction of flight."""
+    out = {"id": t.id, "alpha": t.alpha, "beta": t.beta, "tilt": t.tilt,
+           "seen": seen_angles(spec, t.alpha, t.beta), "deflect": list(map(list, t.deflect)),
            "speed": t.speed, "down": t.down, "shape": t.shape,
            "state": "waiting", "flow": slug(t.id) if slug(t.id) in pictures else None}  # fmt: skip
     if p and "error" in p:
@@ -265,16 +270,22 @@ def _straight(state: State) -> list[str]:
 
 def _body(spec: Spec, mesh: Mesh) -> grids.Body:
     """The aircraft as the mesh settings see it. Kept while nothing changes: the page asks often."""
-    key = estimate.fingerprint(spec, mesh, solids=True)
+    key = f"{estimate.fingerprint(spec, mesh, solids=True)} {_wind(spec)}"
     if key not in _bodies:
         tri = triangles(spec, mesh)
         chord = 0.4 * float(np.ptp(tri.reshape(-1, 3), axis=0).max())
-        if spec.kind != "multirotor":
+        if spec.glides:
             chord = float(estimate.reference(estimate.lifting_surfaces(spec, mesh))["c"])
         while len(_bodies) > 3:
             _bodies.pop(next(iter(_bodies)))
-        _bodies[key] = grids.Body(tri, chord, *side_faces(spec, tri))
+        _bodies[key] = grids.Body(tri, chord, *side_faces(spec, tri), *_wind(spec))
     return _bodies[key]
+
+
+def _wind(spec: Spec) -> tuple[tuple, bool]:
+    """Direction of flight, and whether the wind comes from every side."""
+    d = experiments.ahead(spec)[:, 0]
+    return tuple(round(float(x), 5) + 0.0 for x in d), not spec.glides
 
 
 _bodies: dict[str, grids.Body] = {}
@@ -292,23 +303,25 @@ def _grid(spec: Spec, mesh: Mesh, size: str) -> Grid:
 
 
 def _even(spec: Spec, mesh: Mesh) -> bool:
-    if spec.kind == "multirotor":
-        return False
+    if not spec.glides:
+        return airflow.mirrored(triangles(spec, mesh))
     return estimate.symmetric(estimate.lifting_surfaces(spec, mesh), spec)
 
 
 def _settings(spec: Spec, mesh: Mesh, size: str, solver: str) -> dict:
-    if spec.kind == "multirotor":
-        speed = QUAD_SPEED
+    if not spec.glides:
+        speed = spec.cruise_speed or HOVER_SPEED
     else:
         area = estimate.reference(estimate.lifting_surfaces(spec, mesh))["S"]
         mass = max(build.total_mass(spec, mesh).mass, 0.05)
         speed = spec.cruise_speed or estimate.cruise_speed(mass, area)
     grid = _grid(spec, mesh, size)
     shape, cells = estimate.fingerprint(spec, mesh, solids=True), grids.digest(grid)
+    # Points don't depend on how the mesh was refined towards the wind, but the meshes do.
+    turned = f" {spec.flight_direction}" if any(spec.flight_direction) else ""
     return {"solver": solver, "mesh": grids.label(size, grid), "grid": cells,
             "speed": round(float(speed), 2), "fingerprint": shape,
-            "mark": f"{shape} {cells}"}  # fmt: skip
+            "mark": f"{shape} {cells}{turned}"}  # fmt: skip
 
 
 def _matching(name: str, settings: dict) -> State:
@@ -329,10 +342,11 @@ def _key(shape: str) -> str:
 
 
 def shape_of(task: Task, spec: Spec, mesh: Mesh, ref: dict, edges) -> Shape:
-    tri = triangles(spec, mesh, task.deflect)
+    tri = triangles(spec, mesh, task.deflect, task.tilt)
     return Shape(
         _key(task.shape), tri, task.shape.startswith("half"),
         ref["S"], ref["b"], ref["c"], tuple(ref["point"]), edges, *side_faces(spec, tri),
+        *_wind(spec),
     )  # fmt: skip
 
 
@@ -347,7 +361,7 @@ class Setup:
     name: str
     spec: Spec
     mesh: Mesh
-    est: dict | None  # the quick estimate; None for quads
+    est: dict | None  # the quick estimate; None without a wing
     even: bool
     ref: dict  # reference values
     edges: tuple
@@ -382,12 +396,12 @@ class Setup:
 
 
 def _setup(name: str, spec: Spec, mesh: Mesh, say) -> Setup:
-    if spec.kind == "multirotor":
+    if not spec.glides:
         tri = triangles(spec, mesh)
         span = float(np.ptp(tri.reshape(-1, 3), axis=0).max())
         ref = {"S": float(silhouettes(tri, 100)[0].max()), "b": span, "c": 0.4 * span,
                "point": [0.0, 0.0, 0.0]}  # fmt: skip
-        return Setup(name, spec, mesh, None, False, ref, ())
+        return Setup(name, spec, mesh, None, _even(spec, mesh), ref, ())
     est = store.load_aero(name, "estimate")
     outdated = est is None or est["fingerprint"] != estimate.fingerprint(spec, mesh)
     if outdated or "laminar" not in est:
@@ -416,7 +430,7 @@ def _draw_mesh(s: Setup, shape: Shape, settings: dict) -> str | None:
 def _source(s: Setup, t: Task, solver: Solver, known: dict[str, Task], speed: float):
     """The best flow to start ``t`` from, among those the solver still has."""
     best = None
-    for o in known.values():
+    for o in known.values() if s.est is not None else ():
         folder = s.folder / _key(o.shape)
         if o.id == t.id or not may_start(t, o, speed) or slug(o.id) not in solver.kept(folder):
             continue
@@ -685,7 +699,7 @@ def tests(name: str, spec: Spec, mesh: Mesh, pictures: set) -> list[dict]:
         old = size in current and p.get("grid") != current[size]
         old |= p.get("mark", d["fingerprint"]).split()[0] != now
         there = file if file in pictures else None
-        out.append(_describe(t, p, pictures) | {"mesh": size, "flow": there, "old": old})
+        out.append(_describe(t, p, pictures, spec) | {"mesh": size, "flow": there, "old": old})
     return out
 
 
@@ -698,8 +712,9 @@ def _task(point: str, p: dict) -> Task:
 
 def test(name: str, solver: Solver, size: str, alpha: float, beta: float, deflect: dict,
          say: Callable[..., None] = lambda **kw: None, speed: float | None = None,
-         ) -> dict:  # fmt: skip
-    """One point at any angles, speed and deflections (surface id -> degrees)."""
+         tilt: float | None = None) -> dict:  # fmt: skip
+    """One point at any angles from the direction of flight, speed, deflections (surface id ->
+    degrees) and angle of the tilt mounts."""
     spec, mesh = store.load(name), store.load_mesh(name)
     if mesh is None:
         raise SolverError("import a model first")
@@ -709,15 +724,16 @@ def test(name: str, solver: Solver, size: str, alpha: float, beta: float, deflec
             raise SolverError(f"there is no control surface “{i}”: {', '.join(names) or 'none'}")
         if abs(d) > 60:
             raise SolverError(f"{names[i]}: more than 60°")
-    if not (abs(alpha) <= 90 and abs(beta) <= 90):
-        raise SolverError("angles of attack and sideslip go up to 90°")
+    if not (abs(alpha) <= 180 and abs(beta) <= 90):
+        raise SolverError("angles of attack go up to 180°, sideslip up to 90°")
+    alpha, beta = true_angles(spec, alpha, beta)
     if speed is not None and not 1 <= speed <= 150:
         raise SolverError("the speed has to be between 1 and 150 m/s")
     with _only_one(name):
         settings = _settings(spec, mesh, size, solver.name)
         s = _setup(name, spec, mesh, say)
         turn = tuple((i, float(d)) for i, d in sorted(deflect.items()) if d)
-        where = "quad" if s.est is None else shape_name(spec, s.even, turn, beta)
+        where = shape_name(spec, s.even, turn, beta, tilt=tilt)
         if speed is not None and abs(speed / settings["speed"] - 1) < 0.005:
             speed = None
         t = Task(where, float(alpha), float(beta), turn, speed)
@@ -745,7 +761,7 @@ def test(name: str, solver: Solver, size: str, alpha: float, beta: float, deflec
 
 def only_mesh(name: str, solver: Solver, size: str, beta: float, deflect: dict,
               say: Callable[..., None] = lambda **kw: None, whole: bool = False,
-              ) -> str | None:  # fmt: skip
+              tilt: float | None = None) -> str | None:  # fmt: skip
     """Build a mesh and draw it, without computing a flow. The next test of this shape uses it."""
     spec, mesh = store.load(name), store.load_mesh(name)
     if mesh is None:
@@ -754,7 +770,8 @@ def only_mesh(name: str, solver: Solver, size: str, beta: float, deflect: dict,
         settings = _settings(spec, mesh, size, solver.name)
         s = _setup(name, spec, mesh, say)
         turn = tuple((i, float(d)) for i, d in sorted(deflect.items()) if d)
-        where = "quad" if s.est is None else shape_name(spec, s.even, turn, beta, whole)
+        beta = true_angles(spec, 0.0, beta)[1]
+        where = shape_name(spec, s.even, turn, beta, whole, tilt)
         shape = s.shape(Task(where, 0.0, beta, turn))
         s.tidy(settings["mark"])
         solver.prepare(shape, s.folder / shape.key, lambda share, text, **_: say(
@@ -773,7 +790,7 @@ def sketch(name: str, size: str, deflect: dict | None = None) -> bytes:
     grid, body = _grid(spec, mesh, size), _body(spec, mesh)
     if turn := tuple((i, d) for i, d in (deflect or {}).items() if d):
         tri = triangles(spec, mesh, turn)
-        body = grids.Body(tri, body.chord, *side_faces(spec, tri))
+        body = grids.Body(tri, body.chord, *side_faces(spec, tri), *_wind(spec))
     return grids.sketch(grid, body)
 
 
@@ -795,16 +812,14 @@ def plane(name: str, picture: str, axis: str, at: float) -> bytes:
 
 def _store(name: str, est: dict | None, state: State, settings: dict, ref: dict):
     """Write the table from all points so far, once there are enough for one."""
+    # With the tilt mounts elsewhere they are for looking at: the table is for normal flight.
+    points = [p for i, p in state.points.items() if "k" in p and _task(i, p).tilt is None]
     if est is None:
-        good = [state.points.get(t.id, {}) for t in (Task("quad", 0), Task("quad", 0, 90),
-                                                     Task("quad", 90))]  # fmt: skip
-        if not all("drag" in p for p in good):
+        body = fit_body(points, ref)
+        if body is None:
             return
-        q = 0.5 * 1.225 * state.settings["speed"] ** 2
-        out = {"format": 1, "source": "tunnel", "fingerprint": settings["fingerprint"],
-               "drag_area": [p["drag"] / q for p in good]}  # fmt: skip
+        out = {"format": 1, "source": "tunnel", "fingerprint": settings["fingerprint"], **body}
     else:
-        points = [p for p in state.points.values() if "k" in p]
         if sum(not p["beta"] and not p["deflect"] for p in points) < 5:
             return
         out = fit(est, points) | {"fingerprint": settings["fingerprint"]}
@@ -815,6 +830,7 @@ def _store(name: str, est: dict | None, state: State, settings: dict, ref: dict)
 @contextlib.contextmanager
 def _only_one(name: str):
     """Two sweeps of one aircraft would spoil each other's files. The lock ends with us."""
+    store.take(name)
     path = store.folder(name) / "cfd/lock"
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w") as f:
@@ -858,9 +874,9 @@ def work(args, say) -> int:
     try:
         turn = {i: float(d) for i, d in (x.split("=", 1) for x in args.deflect)}
         if args.mesh_only:
-            only_mesh(args.name, solver, size, args.beta, turn, say, args.whole)
+            only_mesh(args.name, solver, size, args.beta, turn, say, args.whole, args.tilt)
         elif args.alpha is not None:
-            test(args.name, solver, size, args.alpha, args.beta, turn, say, args.speed)
+            test(args.name, solver, size, args.alpha, args.beta, turn, say, args.speed, args.tilt)
         else:
             many = args.parallel or lanes(args.name, size, args.cores)
             run(args.name, solver, size, args.full, say, many)

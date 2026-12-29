@@ -6,7 +6,7 @@ A guide from the first line of Python to code on a flight controller. What the c
 
 ## 1. The first controller
 
-Start the simulator, choose the quad, and click **Own code** in the start screen. The examples can be flown as they are. *Copy to your files* puts one into `controllers/`, where you can change it with any editor.
+Start the simulator, open the page *Aircraft* on the start screen, and click **Controls** below the quad, then **+ Code**, and pick a file. The examples can be flown as they are. *Copy to your files* puts one into `controllers/`, where you can change it with any editor.
 
 This is a complete controller. Save it as `controllers/first.py`:
 
@@ -28,10 +28,10 @@ def rates(rc=Sub("/rc"), imu=Sub("/imu"), cmd=Pub("/cmd/torque"), error=Pub("/de
     error.send(e[0])
 ```
 
-Choose it in *Own code*, close the window and fly.
+Add it with **+ Code**, make it the default (or select it in the bar while flying), and fly. For an aircraft of yours the same list is in the editor's step *Controls*. One file can be used in the setups of many aircraft.
 
 - `@node(rate=…)` calls the function at a fixed rate. `Sub` are the channels it reads, `Pub` those it writes.
-- `param(name, value, lowest, highest)` appears as a field in *Own code*. A change acts at once, also in flight.
+- `param(name, value, lowest, highest)` appears as a field under *Constants*. A change acts at once, also in flight, and is kept **for this aircraft**; the file stays as it is. A value you haven't changed follows the file.
 - `/debug/<name>` is drawn at the edge of the screen while you fly and stored with the flight.
 - After a change in the file, a reset loads it again.
 - `print()` works. The text appears under *Printed*.
@@ -67,7 +67,7 @@ public:
 FLIGHT_CODE(First, TORQUE, 480)
 ```
 
-It is compiled with `g++` when you choose it. Errors and warnings appear in *Own code*. A crash in your code ends only your code: it runs in a process of its own.
+It is compiled with `g++` when you choose it. Errors and warnings appear below the setup. A crash in your code ends only your code: it runs in a process of its own.
 
 The last line names the class, the level and the rate. `reset()` is called before the first update and every time the code takes over again.
 
@@ -78,6 +78,8 @@ The last line names the class, the level and the rate. `reset()` is called befor
 | `Sub("/time")` → `time.t`, `time.dt` | `in.time.t`, `in.time.dt` | [s]; `dt` since your last update |
 | `Sub("/rc")` → `rc.roll`, `rc.pitch`, `rc.yaw` | `in.rc.roll` … | −1..1: right, **nose up**, nose right |
 | `rc.throttle`, `rc.mode`, `rc.arm`, `rc.flaps`, `rc.brake` | `in.rc.throttle` … | 0..1 |
+| `rc.transition` | `in.rc.transition` | 0 hover, 1 wing flight |
+| `rc.aux[0]` … `rc.aux[5]` | `in.rc.aux[i]` | −1..1; free channels. The setup says which transmitter channel each one is, and its name |
 | `Sub("/imu")` → `imu.gyro[i]` | `in.imu.gyro[i]` | [rad/s] about forward, right, down |
 | `imu.accel[i]` | `in.imu.accel[i]` | [m/s²]; **−9.81 in z at rest and level** |
 | `Sub("/attitude")` → `attitude.quat`, `attitude.euler` | `in.attitude.quat`, `.euler` | body → world, w first; roll, pitch, yaw [rad] |
@@ -96,13 +98,13 @@ A controller writes **one** of three levels:
 |---|---|---|
 | `Pub("/cmd/sticks")` → `send(roll, pitch, yaw, throttle, mode)` | `STICKS`, `out.sticks(…)` | navigation, height hold: the built-in controller still flies |
 | `Pub("/cmd/torque")` → `send(roll, pitch, yaw, throttle)` | `TORQUE`, `out.torque(…)` | attitude and rate controllers. **The only level that runs on ArduPilot** |
-| `Pub("/cmd/actuators")` → `send(m0, m1, …)` | `ACTUATORS`, `out.actuator(i, v)` | an own mixer |
+| `Pub("/cmd/actuators")` → `send(m0, m1, …)` | `ACTUATORS`, `out.actuator(i, v)` | an own mixer. The order and range of the outputs are listed in the setup under *Channels* |
 
 `throttle` at the level *torque* is a share of the largest **thrust**. The 250-class quad hovers at about 0.29.
 
 ## 4. Time
 
-- Quads are simulated at 480 Hz, fixed-wing aircraft at 240 Hz. Your rate is rounded to a whole fraction of that; *Own code* shows the real one.
+- Aircraft that can hover are simulated at 480 Hz, others at 240 Hz. Your rate is rounded to a whole fraction of that; the setup shows the real one.
 - Always calculate with `dt`, never with a number typed in. ArduPilot's loop runs at 400 Hz on Copter and 50 Hz or more on Plane, and not perfectly evenly.
 - The simulation waits for your code, so the same flight gives the same result every time. One update may take at most 250 ms, and all updates together at most half of the time.
 - Your command acts in the same step whose measurements you read. On the aircraft it is 2 to 5 ms later, plus the gyro's filter and the ESC. **Gains at the limit of stability here are unstable there.** Leave a factor of two.
@@ -111,7 +113,7 @@ A controller writes **one** of three levels:
 
 The compiler can't check most of these. ArduPilot flies through a mistake with your aircraft.
 
-1. **`float`, not `double`.** Write `0.5f` and `sinf()`, not `0.5` and `sin()`. *Own code* warns about the rest (`-Wdouble-promotion`).
+1. **`float`, not `double`.** Write `0.5f` and `sinf()`, not `0.5` and `sin()`. The setup warns about the rest (`-Wdouble-promotion`).
 2. **No memory from the heap:** no `new`, `std::vector` or `std::string`. Use members of a fixed size.
 3. **No loop without a known end**, no waiting, no files, no `printf`. Use `Debug` to look at values.
 4. **Limit every integrator**, and stop it on the ground and at the limit of the output. Otherwise it fills up while the aircraft can't follow.
@@ -174,7 +176,7 @@ class Rates(JaxController):
 controller = Rates(jnp.log(jnp.array([0.02, 0.02, 0.08])))
 ```
 
-The line `controller = …` makes the file one you can choose in *Own code*. In training, the same object goes into `rollout`:
+The line `controller = …` makes the file one you can choose with *+ Code*. In training, the same object goes into `rollout`:
 
 ```python
 import equinox as eqx
@@ -274,6 +276,8 @@ cd ~/ardupilot && Tools/autotest/sim_vehicle.py -v ArduCopter --model JSON:127.0
 ```
 
 Watch it in the browser as usual. Sticks and switches go to ArduPilot as channels 1 to 8: roll, pitch, throttle, yaw, mode, –, *own code*, arm. `aircraftsim sitl` prints the parameters the aircraft needs. For the 250-class quad, lower ArduPilot's own rate gains as well, or it oscillates: `ATC_RAT_RLL_P`, `_I` and `ATC_RAT_PIT_P`, `_I` = 0.06, `_D` = 0.001.
+
+An aircraft with a wing and lifting motors flies as ArduPilot's *QuadPlane*, with `-v ArduPlane` and the `Q_` parameters that `aircraftsim sitl` prints.
 
 Test here: switch your code on and off while hovering, while turning, and with the stick held. Nothing should jump.
 

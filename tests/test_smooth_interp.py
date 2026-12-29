@@ -70,3 +70,19 @@ def test_quaternion_euler_roundtrip_and_dcm(x64):
     np.testing.assert_allclose(
         quat_to_rotvec(quat_from_euler(0.2, 0.0, 0.0)), [0.2, 0, 0], atol=1e-12
     )
+
+
+def test_gradient_exactly_on_a_breakpoint(x64):
+    """A surface at 0 degrees is always on one. The slope there is that of its surroundings."""
+    xp = jnp.array([-2.0, -0.5, 0.0, 1.0, 3.0])
+    fp = jnp.array([1.0, 0.2, 0.0, 0.7, -1.0])
+    two = lambda x: interp.interp2d_cubic(x, x, xp, xp, fp[:, None] + fp[None, :])
+    for f in (lambda x: interp.interp1d_cubic(x, xp, fp), two):
+        for x in xp[1:-1]:
+            near = (f(x + 1e-6) - f(x - 1e-6)) / 2e-6
+            np.testing.assert_allclose(jax.grad(f)(x), near, atol=1e-5)
+    line = lambda x: interp.interp1d(x, xp, 2.0 * xp)
+    np.testing.assert_allclose(jax.vmap(jax.grad(line))(xp[1:-1]), 2.0, atol=1e-12)
+    np.testing.assert_allclose(jax.vmap(jax.grad(line))(jnp.array([-3.0, 4.0])), 0.0)
+    ends = jax.vmap(jax.grad(line))(jnp.array([-2.0, 3.0]))
+    np.testing.assert_allclose(ends, 1.0)  # held beyond the table: the mean of both sides

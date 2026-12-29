@@ -28,7 +28,23 @@ Without own rows the **default set** counts, all at cruise speed:
 - α = −8, −4, 0, 2, 4, 6, 8, 10, 12, 14, 16 and 20° at β = 0. Symmetrical aircraft use half a model with a symmetry plane, which halves the time.
 - β = 5°, 10° and 20° at α = 0, 6 and 12°, full model. Negative β follows from symmetry.
 - One run per kind of surface, deflected by 10° at α = 4°. Left and right partners turn together, so an elevon pair is one run on the half model.
-- Quads: from the front, the side and the top, for the drag areas only. The propellers are left out.
+
+**An aircraft without a wing** (a quad) can be blown at from anywhere, so its default set goes all the way round, in steps of 45°: α from −180° to 180° at β = 0, and β up to 90°. Mirrored points are left out if the shape is even: 17 points on a full model instead of 37. *Full table* takes steps of 30°. Propellers are left out, as for every aircraft.
+
+### Direction of flight
+
+The thick arrow *front* in the editor is the **direction of flight**. It starts straight ahead, and *Flight direction* in the top bar turns it, by its circles or by numbers (roll, pitch, yaw). A quad flies fast with its nose down, for example by 30°. Seen from the quad it then moves forward and up, so the arrow belongs 30° up (pitch 30°).
+
+- The wind blows against the arrow. The angles in the table of experiments and on the map count from it. α = 0 means: the wind comes exactly from where the arrow points.
+- The mesh is finer in the wake behind the aircraft, so the arrow decides where that is.
+- It turns **only the wind**. The aircraft's own axes, its weights and its sticks stay as they are.
+- Every finished point is stored with its true direction relative to the body. So it stays valid when the arrow is turned, and is then shown at its new angles.
+
+An aircraft whose points go all the way round gets a round domain and a mesh without a preferred wake, so that one mesh does for all of them.
+
+### Tilting motors
+
+The mounts of a tiltrotor stand at one angle per run. Without a number that is the angle of wing flight, and only those points go into the flown table. Another angle (field *Tilt mounts at*, or `--tilt 90`) gives points to look at: drag and lift in the middle of a transition.
 
 That makes 22 points for a flying wing. An aircraft that isn't symmetrical needs both signs of β and the full model throughout. The number of points and the expected time are shown before the start, and corrected with every finished point.
 
@@ -199,6 +215,12 @@ A rough or dirty leading edge trips the boundary layer. Then the uncorrected dra
 
 **Limits.** The stall angle is the least certain number. The propeller is not modelled.
 
+### Without a wing
+
+A quad's table covers every direction. Forces and moments over `½ρV²` are a smooth function on the sphere of wind directions, and the points are interpolated there with radial basis functions (thin plates with a linear part), then written as a table with steps of 15° in α and β. At the poles (β = ±90°) all α agree. It needs at least 6 points that don't lie in one plane; with fewer, only the three drag areas from front, side and top are used.
+
+Checked with a body of known drag areas: the areas come back within 0.1 %, and at 60 directions between the points the largest error is 6 % of the largest force, with points every 45°. Damping in rotation stays an estimate from the shape.
+
 ## 6. Running it and looking at it
 
 **Pictures of the flow.** Every 40 iterations the solver also writes the pressure on the skin, pressure and speed on cuts along the flow (in the middle and at 30, 55 and 80 % of the half span) and streamlines. That costs no noticeable time. The editor shows the newest one while a point is computed, and keeps the last one of every point.
@@ -337,5 +359,7 @@ The built-in `flying_wing` keeps flying with the SolidWorks numbers ([aerodynami
 | Drawn surfaces in the flow | done: cut as solids, gap at the ends, closed hinge | a slot along the hinge |
 | Finer cells where the flow may separate | done (option) | following the separation that was computed |
 | Pictures of the flow, live and per point; single tests | done | — |
+| Aircraft without a wing: all directions, table on the sphere | done (tested with known forces) | comparison with a measured quad |
+| Direction of flight, one tilt angle per run | done | transition as one sweep over the tilt |
 | Propeller in the flow | not modelled | possible later as an actuator disc |
 | Own solver | interface only | planned |

@@ -14,9 +14,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from ..aircraft import entries, entry_stats, lookup, stats
-from ..control import program
-from ..hangar import controllers
-from ..hangar.spec import editable
+from ..hangar import setups
 from ..sim.crash import CrashDetector
 from ..sim.gates import GateDetector
 from ..sim.obstacles import ObstacleDetector
@@ -62,6 +60,7 @@ class LiveSession:
         self.hold = True  # frozen until a controller sends input
         self.control_time = -1e9
         self._sources: dict[str, object] = {}
+        self._setup: dict[str, str] = {}  # control setup chosen in the menu, else the default one
         self._factory = source_factory or self._default_factory
         self.source = None
         self.recorder: Recorder | None = None
@@ -96,23 +95,16 @@ class LiveSession:
 
     @staticmethod
     def _describe(e) -> dict:
-        quad = {}
-        if e.kind == "multirotor":
-            try:
-                quad = {"controller": controllers.design_of(e.name).title}
-            except (KeyError, ValueError, OSError):  # e.g. deleted while it is loaded
-                pass
         return {
-            **quad,
             "name": e.name,
             "title": e.title,
             "kind": e.kind,
+            "hovers": e.hovers,
+            "glides": e.glides,
             "spawns": list(e.spawns),
             "visual": e.visual,
             "description": e.description,
             "stats": entry_stats(e),
-            "own": bool(e.extra.get("own")),
-            "copy": bool(e.extra.get("shipped")) or editable(e.name),  # there is one to copy
         }
 
     def available(self) -> list[dict]:
@@ -125,7 +117,7 @@ class LiveSession:
         except ImportError:  # pragma: no cover
             pass
         entry = getattr(self.source, "entry", None)
-        if entry and entry.extra.get("own") and all(v["name"] != entry.name for v in out):
+        if entry and all(v["name"] != entry.name for v in out):
             # deleted or changed for the worse meanwhile: it can still be flown until the next one
             text = "This aircraft was deleted or can't be built any more."
             out.append({**self._describe(entry), "description": text})
@@ -136,7 +128,13 @@ class LiveSession:
         longer ``wanted``."""
         cached = self._sources.get(name)
         entry = getattr(cached, "entry", None)
-        if cached is None or (entry and entry.extra.get("own") and lookup(name) is not entry):
+        if entry and (new := lookup(name)) is not entry:
+            if new.extra.get("same") == entry.extra.get("same"):  # only setups or texts changed
+                cached.adopt(new)
+            else:
+                cached.close()
+                cached = None
+        if cached is None:
             t0 = time.perf_counter()
             src = self._factory(name, self.frame_hz)
             for step in getattr(src, "warmup_steps", lambda: (src.warmup,))():
@@ -146,51 +144,72 @@ class LiveSession:
             log.info("compiled %s in %.1fs", name, time.perf_counter() - t0)
             self._sources[name] = src
         self._apply_battery(self._sources[name])
-        self._apply_controller(self._sources[name])
-        self._apply_code(name)
+        self._apply_setups(name)
         return self._sources[name]
 
     def _apply_battery(self, src):
         if hasattr(src, "set_endless"):
             src.set_endless(self.endless)
 
-    @staticmethod
-    def _apply_controller(src):
-        """A quad flies with the design chosen for it (``hangar.controllers``)."""
-        entry = getattr(src, "entry", None)
-        if entry is None or entry.kind != "multirotor":
+    # ---------------------------------------------------------- control setups
+    def _apply_setups(self, name: str):
+        """The control setups as they are stored now (``hangar.setups``)."""
+        src = self._sources.get(name)
+        if not hasattr(src, "set_book"):
             return
         try:
-            src.set_controller(controllers.design_of(entry.name))
+            book = setups.of(name)
         except (KeyError, ValueError, OSError) as e:  # e.g. deleted while it is loaded
-            log.warning("controller of %s: %s", entry.name, e)
-
-    def _apply_code(self, name: str, again: bool = False):
-        """The user's own controller for an aircraft (``control/``). ``again``: load it again."""
-        src, ident = self._sources.get(name), program.chosen(name)
-        if not hasattr(src, "set_code"):
+            log.warning("control setups of %s: %s", name, e)
             return
-        now = src.code.ident if src.code is not None else None
-        if again or ident != now:
-            src.set_code(ident, program.values(name))
+        src.set_book(book, self._setup.get(name) or book.first.id)
 
-    def refresh_code(self, name: str):
-        """Another own controller was chosen, or it shall be loaded again: back to the start."""
-        if name not in self._sources:  # it is loaded with the aircraft
+    def refresh_setups(self, name: str | None = None):
+        """Setups or their values were changed: whatever is loaded gets them at once, without a
+        new start. ``name``: one aircraft, None: all, for example after a shared design changed."""
+        for n in [name] if name else list(self._sources):
+            if n in self._sources:
+                with self._lock:
+                    self._apply_setups(n)
+        self._pending.append(self.setups_now())
+
+    def reload_code(self, name: str, ident: str):
+        """Load the file of a setup again, back to the start."""
+        src = self._sources.get(name)
+        if ident not in getattr(src, "codes", {}):
             return
         with self._lock:
-            self._apply_code(name, again=True)
-            if self._sources[name] is self.source:
+            src.reload(ident)
+            if src is self.source:
                 self._reset_locked()
-        self._pending.append(self.hello())
 
-    def code_of(self, name: str):
-        return getattr(self._sources.get(name), "code", None)
+    def code_of(self, name: str, ident: str | None = None):
+        """The loaded flight code of a setup, None: of the one that flies."""
+        src = self._sources.get(name)
+        if ident is None:
+            return getattr(src, "code", None)
+        return getattr(src, "codes", {}).get(ident)
 
-    def refresh_controllers(self):
-        """Designs were changed: the flying quad gets the new values at once."""
-        for src in list(self._sources.values()):
-            self._apply_controller(src)
+    def fly_setup(self, ident: str):
+        """Change over to another control setup, also in flight."""
+        with self._lock:
+            book = getattr(self.source, "book", None)
+            if book is None or all(s.id != ident for s in book.setups):
+                return
+            self._setup[self.vehicle_name] = self.source.fly_setup(ident)
+            self._event(f"Control: {book.get(ident).title}", kind="setup")
+        self._pending.append(self.setups_now())
+
+    def setups_now(self) -> dict:
+        """The setups the fly menu can choose from, and the one that flies."""
+        book = getattr(self.source, "book", None)
+        listed = [
+            {"id": s.id, "title": s.title, "kind": s.kind, "controller": s.controller,
+             "channels": {k: r.model_dump() for k, r in s.channels.items()}, "names": s.names}
+            for s in (book.setups if book else [])
+        ]  # fmt: skip
+        now = getattr(self.source, "setup", "")
+        return {"type": "setups", "aircraft": self.vehicle_name, "setups": listed, "setup": now}
 
     def choose(self, name: str, spawn: str | None = None):
         """Load an aircraft in the background and change over to it when it is ready. A newer
@@ -262,8 +281,7 @@ class LiveSession:
         span = visual.get("span") or 3 * visual.get("arm", 0.0)
         if gate.width <= 1.2 * span:
             return own
-        quad = self.source.info.kind == "multirotor"
-        return [*(["floor"] if quad else []), "gate", *own]
+        return [*(["floor"] if self.source.info.hovers else []), "gate", *own]
 
     def reset(self, spawn: str | None = None):
         with self._lock:
@@ -343,8 +361,8 @@ class LiveSession:
         self.recording = False
         self._end_recorder(announce=False)
         for src in self._sources.values():
-            if getattr(src, "code", None) is not None:
-                src.code.close()
+            if hasattr(src, "close"):
+                src.close()
 
     def _event(self, msg: str, **kw):
         self._pending.append({"type": "event", "msg": msg, **kw})
@@ -378,7 +396,7 @@ class LiveSession:
             "frame_hz": self.frame_hz,
             "live": True,
             "loading": self.loading,
-            "code": program.chosen(self.vehicle_name),
+            **{k: v for k, v in self.setups_now().items() if k in ("setups", "setup")},
         }
 
     def handle(self, msg: dict):
@@ -393,6 +411,8 @@ class LiveSession:
         elif typ == "world":
             self.set_world(msg["name"])
             self._pending.append(self.hello())
+        elif typ == "setup":
+            self.fly_setup(str(msg.get("id", "")))
         elif typ == "release":  # the pilot let go (start screen, countdown): HOLD at once
             self.control_time = -1e9
         elif typ == "battery":
@@ -425,7 +445,7 @@ class LiveSession:
             sticks=[0.0, 0.0, 0.0, 0.0],
             mode=1,
             trim=c.trim,
-            aux=[0.0, 0.0, c.aux[2], 0.0],
+            aux=[0.0, 0.0, *c.aux[2:]],
             code=False,
         )
 

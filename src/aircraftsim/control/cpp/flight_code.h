@@ -25,7 +25,9 @@ namespace flight_code {
 
 struct Time      { float t, dt; };                 // [s] since the start; since the last update
 struct Rc        { float roll, pitch, yaw;         // -1..1: right, nose up, nose right
-                   float throttle, mode, arm, flaps, brake; };                          // 0..1
+                   float throttle, mode, arm, flaps, brake,                             // 0..1
+                         transition,               // 0 hover .. 1 wing flight
+                         aux[6]; };                // -1..1, the free functions
 struct Imu       { float gyro[3], accel[3]; };     // [rad/s]; specific force [m/s^2]
 struct Attitude  { float quat[4], euler[3]; };     // w, x, y, z; roll, pitch, yaw [rad]
 struct Position  { float ned[3], height; };        // [m]; above the ground [m]

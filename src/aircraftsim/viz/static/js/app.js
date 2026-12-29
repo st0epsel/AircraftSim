@@ -14,7 +14,7 @@ import { LiveView } from "./views/live.js";
 import { Analyze } from "./analyze.js";
 import { Editor } from "./editor/editor.js";
 import { Controllers } from "./controllers.js";
-import { CodeWatch, CodeWindow } from "./code.js";
+import { CodeWatch, SetupsPanel } from "./setups.js";
 import { api } from "./api.js";
 
 const $ = (id) => document.getElementById(id);
@@ -36,8 +36,6 @@ const menu = new Menu({
   ghosts: () => ghosts.refresh(), // new runs may have been stored
   analyze: () => openAnalyze(),
   edit: (name, step) => openEditor(name, step),
-  copied: (from, to) => input.keepRoutes(to, input.profile.own[from]),
-  deleted: (name) => input.keepRoutes(name, null),
   controllers: () => openControllers(hello && hello.current),
   refresh: () => link.send({ type: "hangar" }),
 });
@@ -45,40 +43,72 @@ const editor = new Editor(input, {
   controls: () => openWindow("controls"),
   close: (name, changed) => { leaveEditor(name, changed); menu.show("aircraft"); },
   fly: async (name) => {
-    try { menu.own = (await api("/hangar")).aircraft; } catch { /* only the picture on the card */ }
+    try { menu.list = (await api("/hangar")).aircraft; } catch { /* only the picture on the card */ }
     setTab("home"); menu.show("start"); flyNext = true; selectVehicle(name);
   },
-  controllers: (name, design) => openControllers(name, design, () => openEditor(name, "controller")),
+  controllers: (name, setup) => openControllers(name, setup, () => openEditor(name, "controls", setup)),
+  taken: (name) => takeOldRoutes(name),
 });
-// Quad controllers: a page of its own, or a panel beside the flight ("Tune").
+// The values for hovering, with step responses: a page of its own.
 let designerBack = null;
 const designer = new Controllers({
   close: () => { if (designerBack) designerBack(); else { setTab("home"); menu.show("aircraft"); } },
   fly: (name) => { setTab("home"); menu.show("start"); if (hello.current === name) return toStart(); flyNext = true; selectVehicle(name); },
   changed: () => link.send({ type: "hangar" }),
-  full: () => { designer.dock(false); pause(); setTab("controllers"); designerBack = () => { setTab("live"); tune(); }; designer.analyse(true); },
 });
-async function openControllers(name, design, back = null) {
+async function openControllers(name, setup = null, back = null) {
   designerBack = back;
+  const able = hello ? hello.vehicles.filter((v) => v.hovers) : [];
   try {
-    designer.dock(false);
     setTab("controllers");
-    await designer.open(name, design);
+    await designer.open(able, able.some((v) => v.name === name) ? name : (able[0] || {}).name, setup);
   } catch (e) { setTab("home"); menu.message(e.message); }
 }
-async function tune() {
-  if (designer.docked) return designer.dock(false);
-  pause(); // the hands are off the sticks, and the first analysis takes some seconds
-  designer.dock(true);
-  try { await designer.open(hello.current); } catch (e) { designer.dock(false); toast(e.message); }
+// ---- control setups: the one that flies is chosen in the bar at the top
+let flown = { aircraft: null, setups: [], setup: "" };
+const active = () => flown.setups.find((s) => s.id === flown.setup) || null;
+const constants = new SetupsPanel($("constants"), input, { small: true, on: { close: () => dock(false) } });
+function dock(on) {
+  $("tab-live").classList.toggle("tuning", on);
+  if (on && flown.aircraft) constants.open(flown.aircraft, flown.setup);
 }
-$("btn-tune").addEventListener("click", (e) => { e.target.blur(); tune(); });
+const docked = () => $("tab-live").classList.contains("tuning");
+$("btn-constants").addEventListener("click", (e) => { e.target.blur(); dock(!docked()); });
+$("sel-setup").addEventListener("change", (e) => { flySetup(e.target.value); e.target.blur(); });
+function flySetup(id) { if (id !== flown.setup) link.send({ type: "setup", id }); }
+function showSetups(m) {
+  const before = `${flown.aircraft} ${flown.setup}`;
+  flown = { aircraft: m.aircraft || (hello && hello.current), setups: m.setups || [], setup: m.setup || "" };
+  const now = active(), sel = $("sel-setup");
+  ghosts.code = now && now.kind === "code" ? now.controller : null; // its runs are ranked separately
+  sel.replaceChildren(...flown.setups.map((s) => new Option(s.title, s.id)));
+  sel.value = flown.setup;
+  $("lbl-setup").classList.toggle("hidden", !flown.setups.length);
+  $("btn-constants").classList.toggle("hidden", !flown.setups.length);
+  menu.setSetup(now);
+  if (docked() && before !== `${flown.aircraft} ${flown.setup}`) { if (flown.setups.length) dock(true); else dock(false); }
+}
+// Channels per aircraft were kept in this browser before they belonged to the setups.
+async function takeOldRoutes(name) {
+  const channels = input.takeOld(name);
+  if (!channels) return;
+  try {
+    const { setups } = await api(`/setups/${encodeURIComponent(name)}`);
+    for (const s of setups) if (!Object.keys(s.channels).length) await api(`/setups/${encodeURIComponent(name)}/${s.id}`, { method: "PUT", json: { channels } });
+  } catch (e) { console.warn("channels not taken over", e); }
+}
+// Whose channels count: of the setup on the screen, or of the one that flies.
+let routed = null;
+function routes() {
+  const s = tab === "editor" && editor.isOpen ? editor.setup() : active(), r = (s && s.channels) || null;
+  if (r !== routed) { routed = r; input.setRoutes(r); }
+}
 const ghosts = new Ghosts(live.ghosts);
 const results = new ResultWindow({ again: () => flyAgain(), reset: () => restart(), menu: () => goHome() });
 const controls = new ControlsWindow(input);
-controls.title = () => ((hello && hello.vehicles.find((v) => v.name === input.aircraft)) || { title: input.aircraft }).title;
-const codeWindow = new CodeWindow(keys), watch = new CodeWatch();
-for (const id of ["btn-code", "menu-code"]) $(id).addEventListener("click", (e) => { e.currentTarget.blur(); if (hello && hello.current) openWindow("code"); });
+controls.title = () => (active() || { title: "" }).title;
+const watch = new CodeWatch();
+$("menu-setups").addEventListener("click", (e) => { e.currentTarget.blur(); if (hello && hello.current) openSetups(hello.current); });
 const startWindow = new StartWindow({
   start: () => go(), reset: () => restart(), menu: () => goHome(),
   controls: () => openWindow("controls"), settings: () => openWindow("settings"),
@@ -113,10 +143,10 @@ function openAnalyze() {
 $("an-back").addEventListener("click", () => goHome());
 
 // ---------------------------------------------------------------- aircraft editor
-async function openEditor(name, step) {
+async function openEditor(name, step, setup) {
   try {
     setTab("editor"); // the 3D view needs its size
-    await editor.open(name, step);
+    await editor.open(name, step, setup);
   } catch (e) { setTab("home"); menu.message(e.message); }
 }
 function leaveEditor(name, changed) {
@@ -198,13 +228,12 @@ const windowOpen = () => !!document.querySelector("dialog[open]");
 function openWindow(id) {
   pause();
   if (id === "controls") controls.open();
-  else if (id === "code") codeWindow.open(hello.current, hello.info.title);
   else if (!$(id).open) $(id).showModal();
 }
 let loading = null; // the aircraft that was asked for; the server knows it, too
 function showLoading(name) {
   loading = name;
-  menu.setLoading(name && (hello.vehicles.find((x) => x.name === name) || menu.own.find((x) => x.name === name) || { name, title: name }));
+  menu.setLoading(name && (hello.vehicles.find((x) => x.name === name) || menu.list.find((x) => x.name === name) || { name, title: name }));
 }
 function selectVehicle(name) {
   showLoading(name);
@@ -264,9 +293,6 @@ link.on("close", () => { $("st-ws").textContent = "offline"; $("st-ws").classNam
 link.on("loading", (m) => { if (hello) showLoading(m.name); }); // perhaps chosen in another window
 link.on("hello", (m) => {
   hello = m;
-  const quad = !!m.info && m.info.kind === "multirotor";
-  $("btn-tune").classList.toggle("hidden", !quad);
-  if (designer.docked && !(quad && designer.quad === m.current)) designer.dock(false);
   updateSpawns(m.info, m.spawn);
   const arrived = loading !== null && m.current === loading;
   if (m.loading) { if (m.loading !== menu.loading) showLoading(m.loading); } else if (!loading || arrived || m.failed === loading) showLoading(null);
@@ -285,13 +311,15 @@ link.on("hello", (m) => {
     shownWorld = m.world.name;
     menu.update(m, $("spawn").value);
     $("ghosts-world").textContent = m.world.title;
-    ghosts.code = m.code || null;
+    showSetups({ aircraft: m.current, setups: m.setups, setup: m.setup });
+    if (m.current) takeOldRoutes(m.current);
     if (m.info) ghosts.refresh(m.world.name, m.current, $("spawn").value);
     if (phase === "menu") analyze.card(m.world);
   }
   if (arrived && flyNext) { flyNext = false; toStart(); }
   resetDisplays();
 });
+link.on("setups", (m) => { if (hello && m.aircraft === hello.current) showSetups(m); });
 let shownWorld = null;
 function updateSpawns(info, current) {
   const sel = $("spawn");
@@ -371,7 +399,9 @@ input.onAction = (id) => {
   else if (id === "pause") pause();
   else if (id === "reset") restart();
   else if (id === "camera") settings.next("camera");
+  else if (id === "setup" && flown.setups.length > 1) flySetup(flown.setups[(flown.setups.findIndex((s) => s.id === flown.setup) + 1) % flown.setups.length].id);
 };
+input.onSetup = (at) => { const n = flown.setups.length; if (n) flySetup(flown.setups[Math.round(at * (n - 1))].id); };
 input.onLost = () => { if (phase === "flying") { pause(); toast("The controller was disconnected"); } };
 keys.on(() => { // the keys named on the screen
   document.querySelectorAll("[data-key]").forEach((e) => { e.textContent = keys.name(e.dataset.key); });
@@ -385,8 +415,10 @@ function updateHUD(c) {
   const f = live.shown();
   // Mode the flight controller actually uses (a vehicle may lock it), else the switch.
   const mode = f.controls && f.controls.mode !== undefined && !f.hold ? f.controls.mode : c.mode;
-  const multirotor = hello && hello.info && hello.info.kind === "multirotor";
-  const modeName = multirotor ? (mode > 0.5 ? "Angle" : "Acro") : (mode > 0.5 ? "Stabilised" : "Manual");
+  const { hovers, glides } = (hello && hello.info) || {}, setup = active(), wing = f.extra && f.extra.wing_share;
+  const how = hovers ? (mode > 0.5 ? "Angle" : "Acro") : mode > 0.5 ? "Stabilised" : "Manual";
+  const own = f.code && f.code.state === "on", phaseName = !(hovers && glides) || wing === undefined ? "" : wing > 0.9 ? " · Wing" : wing < 0.1 ? " · Hover" : ` · ${Math.round(100 * wing)} % wing`;
+  const modeName = (own ? setup ? setup.title : "Code" : setup && setup.kind === "direct" ? "Direct" : how) + phaseName;
   const armed = c.aux[2] >= 0.5;
   if (settings.hud !== "classic") {
     const g = f.race && f.race.next !== null ? courseGates()[f.race.next] : null;
@@ -411,7 +443,7 @@ let tPrev = performance.now();
 function loop(now) {
   const dt = Math.min(0.1, (now - tPrev) / 1000);
   tPrev = now;
-  input.aircraft = tab === "editor" && editor.isOpen ? editor.name : hello && hello.current; // whose channels count
+  routes();
   const c = input.poll(dt);
   if (phase === "flying") link.send({ type: "controls", ...c, seq: seq++ });
   $("st-input").textContent = input.label();
@@ -426,6 +458,6 @@ function loop(now) {
   requestAnimationFrame(loop);
 }
 setPhase("menu");
-window.aircraftsim = { editor, designer, link, input, live, analyze, settings, keys, controls, menu, fpv, ghosts, results, phase: () => phase }; // for the console
+window.aircraftsim = { editor, designer, link, input, live, analyze, settings, keys, controls, menu, constants, fpv, ghosts, results, phase: () => phase }; // for the console
 requestAnimationFrame(loop);
 addEventListener("gamepadconnected", (e) => { toast(`Controller: ${e.gamepad.id}`); });

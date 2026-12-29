@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 from make_flying_wing_stl import loft, outline, stl
 
-from aircraftsim.hangar import build, estimate, importer, parts, spec
+from aircraftsim.hangar import build, estimate, importer, parts, setups, spec
 from aircraftsim.hangar.stl import assemble
 
 OUT = Path(__file__).parents[1] / "src/aircraftsim/aircraft/shipped"
@@ -197,6 +197,158 @@ def ultra_stick():
     )  # fmt: skip
 
 
+# --------------------------------------------------------------------- hover and wing flight
+OWN = "our own design, not a real aircraft; parts from the catalogue with their sources"
+
+
+def _airframe(rear: float):
+    """Wing, tail and fuselage of the two that can hover. ``rear``: where the tail begins."""
+    w = both([(0, -0.31, 0.05, 0.25, 1.5), (0.35, -0.31, 0.05, 0.25, 1.5),
+              (0.75, -0.335, 0.075, 0.19, 0.0)])  # fmt: skip
+    main = wing("naca2412", w, [("a1", -0.72, -0.38, 0.75), ("a2", 0.38, 0.72, 0.75)])
+    fuse = body([(0, 0, 0.03, 0.03), (-0.05, 0, 0.09, 0.09), (-0.2, 0, 0.12, 0.12),
+                 (-0.55, 0, 0.12, 0.12), (rear, 0, 0.05, 0.05)], 5)  # fmt: skip
+    return w, main, fuse
+
+
+def _ailerons(w, servo):
+    return [surface("a1", "Aileron left", "aileron left", hinge_of(w, -0.72, -0.38, 0.75),
+                    roll=1, **servo),
+            surface("a2", "Aileron right", "aileron right", hinge_of(w, 0.38, 0.72, 0.75),
+                    roll=1, **servo)]  # fmt: skip
+
+
+def _drive(id, name, pos, prop="APC Thin Electric 10x5", motor="AT2814 KV900", side="front", **kw):
+    p = importer.new_propeller(find("propellers", prop)).model_copy(update={"side": side})
+    q = part(id, "motor", motor, pos, propeller=p, **kw)
+    return q.model_copy(update={"name": name})
+
+
+def winged_quad():
+    w, main, fuse = _airframe(-0.68)
+    y0 = 0.29
+    t = both([(0, -0.97, 0.0, 0.15, 0), (y0, -0.97, 0.0, 0.15, 0)])
+    v = [(0.0, -0.93, 0, 0.20, 0), (0.19, -0.99, 0, 0.13, 0)]
+    tail = wing("naca0008", t, [("e", -y0 + 0.02, y0 - 0.02, 0.68)])
+    fin = wing("naca0008", v, [("r", 0.01, 0.18, 0.62)], upright=True)
+    at = lambda tri, y: tri + np.array([0, y, 0])
+    boom = body([(-0.06, 0, 0.02, 0.02), (-0.08, 0, 0.03, 0.03), (-1.10, 0, 0.02, 0.02)], 3)
+    foot = lambda x, y: wheel(x, y, 0.095, 0.06, 0.02)
+    shape = {"wing": main["wing"], "tail": tail["wing"], "fin left": at(fin["wing"], -y0),
+             "fin right": at(fin["wing"], y0), "fuselage": fuse, "boom left": at(boom, -y0),
+             "boom right": at(boom, y0), "aileron left": main["a1"], "aileron right": main["a2"],
+             "elevator": tail["e"], "rudder left": at(fin["r"], -y0),
+             "rudder right": at(fin["r"], y0),
+             **{f"foot {i + 1}": foot(x, y) for i, (x, y) in enumerate(
+                 ((-0.12, -y0), (-0.12, y0), (-0.72, -y0), (-0.72, y0)))}}  # fmt: skip
+    mass = {"wing": 0.42, "tail": 0.04, "fin left": 0.015, "fin right": 0.015, "fuselage": 0.25,
+            "boom left": 0.07, "boom right": 0.07, "aileron left": 0.018, "aileron right": 0.018,
+            "elevator": 0.012, "rudder left": 0.006, "rudder right": 0.006,
+            **{f"foot {i}": 0.008 for i in range(1, 5)}}  # fmt: skip
+    ahead, back = -0.10, -0.70
+    corners = ((ahead, y0, False), (back, y0, True), (back, -y0, False), (ahead, -y0, True))
+    where = ("front right", "rear right", "rear left", "front left")
+    items = [_drive(f"m{i + 1}", f"Lift motor {n}", (x, y, -0.035), tilt=90.0, reverse=r)
+             for i, (n, (x, y, r)) in enumerate(zip(where, corners, strict=True))]  # fmt: skip
+    items += [
+        _drive("m5", "Pusher", (-0.68, 0, 0.0), "APC Thin Electric 8x6", "AT2814 KV1050",
+               side="behind", reverse=True),
+        *(part(f"esc{i + 1}", "esc", "40A", (x, y, 0.0))
+          for i, (x, y, _) in enumerate(((-0.2, y0, 0), (-0.6, y0, 0), (-0.6, -y0, 0),
+                                         (-0.2, -y0, 0), (-0.55, 0, 0)))),
+        part("battery", "battery", "4S 5000", (-0.25, 0, 0.0)),
+        part("rx", "receiver", "with antennas", (-0.45, 0, 0.0)),
+        part("s1", "servo", "HS-65", (-0.45, -0.5, -0.06)),
+        part("s2", "servo", "HS-65", (-0.45, 0.5, -0.06)),
+        part("s3", "servo", "HS-65", (-0.99, -0.05, 0.0)),
+        part("s4", "servo", "HS-65", (-1.0, -y0, 0.0)),
+        part("s5", "servo", "HS-65", (-1.0, y0, 0.0)),
+        camera("fpv", "19 mm", (-0.03, 0, -0.03)),
+    ]  # fmt: skip
+    servo = dict(speed=300.0, lag=0.03, up=25, down=25)
+    turn = lambda side: tuple((x, side * y0, z) for x, _, z in hinge_of(v, 0.01, 0.18, 0.62, True))
+    return dict(
+        title="Winged quad 1.5 m", color="#e0e4ea", shape=shape, mass=mass, parts=items,
+        roles={"wing": "wing", "tail": "tail", "fin left": "fin", "fin right": "fin",
+               "fuselage": "fuselage", "boom left": "other", "boom right": "other",
+               **{f"foot {i}": "skid" for i in range(1, 5)}},
+        surfaces=[*_ailerons(w, servo),
+                  surface("e", "Elevator", "elevator",
+                          hinge_of(t, -y0 + 0.02, y0 - 0.02, 0.68), pitch=1, **servo),
+                  surface("r1", "Rudder left", "rudder left", turn(-1), yaw=1, **servo),
+                  surface("r2", "Rudder right", "rudder right", turn(1), yaw=1, **servo)],
+        control=dict(roll=18, pitch=16, yaw=20, kp_roll=0.7, kd_roll=0.06, kp_pitch=1.0,
+                     ki_pitch=0.5, kd_pitch=0.1, k_yaw_damp=0.1),
+        values=HOVER_2KG, hovers=True, total=2.75, margin=0.12, cruise=18.0,
+        description="Takes off and hovers like a quad, then flies on its wing with a pusher"
+        " propeller. The switch or key for the transition changes between the two.",
+        sources=[("Everything", OWN)],
+    )  # fmt: skip
+
+
+def tiltrotor():
+    w, main, fuse = _airframe(-1.12)
+    y0 = 0.30
+    t = both([(0, -1.02, 0.0, 0.16, 0), (0.27, -1.04, 0.0, 0.13, 0)])
+    v = [(0.0, -0.99, 0, 0.20, 0), (0.21, -1.05, 0, 0.13, 0)]
+    tail = wing("naca0008", t, [("e", -0.26, 0.26, 0.68)])
+    fin = wing("naca0008", v, [("r", 0.03, 0.20, 0.62)], upright=True)
+    pod = body([(-0.15, 0, 0.02, 0.02), (-0.17, 0, 0.035, 0.035), (-0.36, 0, 0.035, 0.035),
+                (-0.5, 0, 0.02, 0.02)], 3)  # fmt: skip
+    foot = lambda x, y, z=0.13: wheel(x, y, z, 0.06, 0.02)
+    shape = {"wing": main["wing"], "tail": tail["wing"], "fin": fin["wing"], "fuselage": fuse,
+             "pod left": pod + [0, -y0, -0.05], "pod right": pod + [0, y0, -0.05],
+             "aileron left": main["a1"], "aileron right": main["a2"], "elevator": tail["e"],
+             "rudder": fin["r"], "foot 1": foot(-0.22, -0.15), "foot 2": foot(-0.22, 0.15),
+             "foot 3": foot(-0.90, 0.0)}  # fmt: skip
+    mass = {"wing": 0.42, "tail": 0.035, "fin": 0.018, "fuselage": 0.32, "pod left": 0.03,
+            "pod right": 0.03, "aileron left": 0.018, "aileron right": 0.018, "elevator": 0.012,
+            "rudder": 0.007, "foot 1": 0.015, "foot 2": 0.015, "foot 3": 0.01}  # fmt: skip
+    items = [
+        _drive("m1", "Motor right", (-0.105, y0, -0.05), mount="t2", reverse=True),
+        _drive("m2", "Motor left", (-0.105, -y0, -0.05), mount="t1"),
+        _drive("m3", "Motor rear", (-0.83, 0, -0.045), tilt=90.0),
+        *(spec.Part(id=i, kind="tilt", name=f"Tilt {n}", mass=0.02, pos=(-0.15, s * y0, -0.05),
+                    size=(0.03, 0.03, 0.03), low=0.0, high=115.0, speed=150.0, lag=0.04)
+          for i, n, s in (("t1", "left", -1), ("t2", "right", 1))),
+        *(part(f"esc{i + 1}", "esc", "40A", p)
+          for i, p in enumerate(((-0.3, y0, -0.05), (-0.3, -y0, -0.05), (-0.7, 0, 0)))),
+        part("battery", "battery", "4S 3300", (-0.25, 0, 0.0)),
+        part("rx", "receiver", "with antennas", (-0.45, 0, 0.0)),
+        part("s1", "servo", "HS-65", (-0.45, -0.5, -0.06)),
+        part("s2", "servo", "HS-65", (-0.45, 0.5, -0.06)),
+        part("s3", "servo", "HS-65", (-1.0, -0.01, 0.0)),
+        part("s4", "servo", "HS-65", (-1.0, 0.01, 0.0)),
+        part("s5", "servo", "HS-65", (-0.18, -y0, -0.05), mount="t1"),
+        part("s6", "servo", "HS-65", (-0.18, y0, -0.05), mount="t2"),
+        camera("fpv", "19 mm", (-0.03, 0, -0.03)),
+    ]  # fmt: skip
+    servo = dict(speed=300.0, lag=0.03, up=25, down=25)
+    return dict(
+        title="Tiltrotor 1.5 m", color="#d9a441", shape=shape, mass=mass, parts=items,
+        roles={"wing": "wing", "tail": "tail", "fin": "fin", "fuselage": "fuselage",
+               "pod left": "other", "pod right": "other",
+               **{f"foot {i}": "skid" for i in range(1, 4)}},
+        surfaces=[*_ailerons(w, servo),
+                  surface("e", "Elevator", "elevator", hinge_of(t, -0.26, 0.26, 0.68), pitch=1,
+                          **servo),
+                  surface("r", "Rudder", "rudder", hinge_of(v, 0.03, 0.20, 0.62, True), yaw=1,
+                          **servo)],
+        control=dict(roll=18, pitch=16, yaw=20, kp_roll=0.7, kd_roll=0.06, kp_pitch=1.0,
+                     ki_pitch=0.5, kd_pitch=0.1, k_yaw_damp=0.1),
+        values=HOVER_2KG, hovers=True, total=2.15, margin=0.12, cruise=17.0,
+        description="Two motors at the wing tilt from hover to wing flight, the third at the rear"
+        " only lifts. In hover it yaws by tilting left and right against each other.",
+        sources=[("Everything", OWN)],
+    )  # fmt: skip
+
+
+#: Slower motors than a racing quad's, so softer values (``tuning.suggest``, then flown).
+HOVER_2KG = {"p_roll": 7.5, "p_pitch": 7.5, "p_yaw": 3.9, "i_roll": 3.1, "i_pitch": 3.1,
+             "i_yaw": 3.0, "d_roll": 0.0, "d_pitch": 0.0, "level": 2.8, "tilt": 30.0,
+             "rate_center_roll": 90.0, "rate_center_pitch": 90.0, "rate_center_yaw": 60.0,
+             "rate_max_roll": 200.0, "rate_max_pitch": 200.0, "rate_max_yaw": 90.0}  # fmt: skip
+
 # Quadratic fits, 0 < J < 0.62, to the published polynomials of fourth order.
 # Standstill counts more, because take-off and hovering need it.
 _J = np.linspace(0, 0.62, 60)
@@ -334,7 +486,8 @@ def pylon_racer():
     )  # fmt: skip
 
 
-PLANES = {"ultra_stick": ultra_stick, "racing_wing": racing_wing, "pylon_racer": pylon_racer}
+PLANES = {"ultra_stick": ultra_stick, "racing_wing": racing_wing, "pylon_racer": pylon_racer,
+          "winged_quad": winged_quad, "tiltrotor": tiltrotor}  # fmt: skip
 
 
 # --------------------------------------------------------------------------------- tables
@@ -414,7 +567,8 @@ def derivatives(est: dict, cg) -> dict:
            "Cnb": side(5), "CLq": m(1, 2), "Cmq": m(1, 4), "Clp": m(0, 3), "Cnp": m(0, 5),
            "Clr": m(2, 3), "Cnr": m(2, 5)}  # fmt: skip
     if "e" in est["surfaces"]:
-        out |= {"Cmde": ctl("e", 4), "Clda": 2 * abs(ctl("a1", 3)), "Cndr": -ctl("r", 5)}
+        yaw = sum(ctl(i, 5) for i in ("r", "r1", "r2") if i in est["surfaces"])
+        out |= {"Cmde": ctl("e", 4), "Clda": 2 * abs(ctl("a1", 3)), "Cndr": -yaw}
     return out
 
 
@@ -435,7 +589,7 @@ def make(name: str) -> tuple[spec.Spec, dict, dict]:
                   hollow="wheel" not in n)
         for n in mesh.names
     ]  # fmt: skip
-    host = {"e": "tail", "r": "fin"}
+    host = {"e": "tail", "r": "fin", "r1": "fin left", "r2": "fin right"}
     surfaces = [
         spec.Surface(**q | {"body": index[q["body"]], "wing": index[host.get(q["id"], "wing")],
                             "hinge": tuple(move(v) for v in q["hinge"])})
@@ -444,7 +598,9 @@ def make(name: str) -> tuple[spec.Spec, dict, dict]:
     items = [q.model_copy(update={"pos": move(q.pos)}) for q in p["parts"]]
     s = spec.Spec(name=name, title=p["title"], description=p["description"], color=p["color"],
                   bodies=bodies, surfaces=surfaces, parts=items, cruise_speed=p["cruise"],
-                  control=spec.Control(**p["control"]))  # fmt: skip
+                  control=spec.Control(**{k: v for k, v in p["control"].items()
+                                          if k not in spec.GAINS}),
+                  setups=control_setups(p), setup="stabilised")  # fmt: skip
     s = s.model_copy(update={"parts": [*s.parts, *importer.tip_lights(s, mesh)]})
     spec.save(s)
     mesh.save(spec.folder(name) / "mesh.npz")
@@ -482,6 +638,16 @@ def make(name: str) -> tuple[spec.Spec, dict, dict]:
     spec.save(s)
     (spec.folder(name) / "aero_estimate.json").write_text(json.dumps(aero))
     return s, aero, plain
+
+
+def control_setups(p: dict) -> list:
+    """The built-in controller with this aircraft's values, and for one that can't hover the
+    sticks alone."""
+    values = {k: v for k, v in p["control"].items() if k in spec.GAINS} | p.get("values", {})
+    values = {k: v for k, v in values.items() if k not in setups.WING or v != setups.WING[k][2]}
+    out = setups.usual(hovers=bool(p.get("hovers")), both=bool(p.get("hovers")))
+    out[0].values = values
+    return out
 
 
 def sources(name: str, s, aero, plain) -> str:

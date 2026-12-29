@@ -146,7 +146,17 @@ function meshModel(v) {
   const color = new THREE.Color(v.color || "#d8dde3");
   const skin = new THREE.MeshStandardMaterial({ color, roughness: 0.55 });
   const moving = new THREE.MeshStandardMaterial({ color: color.clone().lerp(new THREE.Color("#e8622c"), 0.55), roughness: 0.6, side: THREE.DoubleSide });
-  const props = (v.props || []).map((p) => { const m = propeller(p.diameter, p.axis); m.position.set(...p.pos); all.add(m); return m; });
+  // Tilt mounts: groups that turn, with the motors and bodies they carry.
+  const mounts = (v.mounts || []).map((m) => {
+    const group = new THREE.Group(), axis = new THREE.Vector3(...m.axis).normalize(), at = new THREE.Vector3(...m.pivot);
+    all.add(group);
+    const turn = (angle) => { group.quaternion.setFromAxisAngle(axis, angle); group.position.copy(at).sub(at.clone().applyQuaternion(group.quaternion)); };
+    turn(m.rest);
+    for (const q of m.motors) { const c = new THREE.Mesh(new THREE.CylinderGeometry(q.size[1] / 2, q.size[1] / 2, q.size[0], 20), new THREE.MeshStandardMaterial({ color: "#59626f", roughness: 0.5 })); c.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(...q.axis)); c.position.set(...q.pos); c.castShadow = true; group.add(c); }
+    return { ...m, group, turn };
+  });
+  const carrier = (id) => (mounts.find((m) => m.id === id) || { group: all }).group, holds = (i) => (mounts.find((m) => m.bodies.includes(i)) || { group: all }).group;
+  const props = (v.props || []).map((p) => { const m = propeller(p.diameter, p.axis); m.position.set(...p.pos); carrier(p.mount).add(m); return Object.assign(m, { motor: p.motor }); });
   (v.tips || []).forEach((p, i) => {
     const s = 0.008 * (v.span || 1);
     all.add(box(3 * s, s, s, new THREE.MeshBasicMaterial({ color: i ? "#30ff60" : "#ff3030" }), ...p));
@@ -162,27 +172,28 @@ function meshModel(v) {
         const m = new THREE.Mesh(cut.get(s.id), moving);
         m.castShadow = true;
         hinges[j] = new Hinged(m, s.a, s.axis);
-        all.add(hinges[j].pivot);
+        holds(i).add(hinges[j].pivot);
       });
       geometry = cut.get(`body ${i}`) || geometry;
       const m = new THREE.Mesh(geometry, own.has(i) ? moving : skin);
       m.castShadow = true;
-      if (!own.has(i)) return all.add(m);
+      if (!own.has(i)) return holds(i).add(m);
       const s = v.surfaces[own.get(i)], h = new Hinged(m, s.a, s.axis);
       hinges[own.get(i)] = h;
-      all.add(h.pivot);
+      holds(i).add(h.pivot);
     });
   }).catch(() => { all.add(fixedWing({ ...v, type: "" })); }); // deleted meanwhile: a plain shape in old recordings
   g.userData.animate = (c, dt) => {
     (c.surfaces || []).forEach((d, i) => { if (hinges[i]) hinges[i].turn(d); });
-    (c.motors || []).forEach((w, i) => { if (props[i]) props[i].userData.turn(Math.abs(w), dt); });
+    (c.motors || []).forEach((w, i) => { const p = props.find((q) => (q.motor ?? props.indexOf(q)) === i); if (p) p.userData.turn(Math.abs(w), dt); });
+    for (const m of mounts) if (c.tilts && c.tilts[m.servo] !== undefined) m.turn(c.tilts[m.servo]);
   };
   const nose = -cg[0]; // the origin of the model is its foremost point
   g.userData.eye = [nose + 0.03 * (v.length || 1), 0, -0.03 * (v.length || 1)];
   return g;
 }
 
-export const isMultirotor = (visual) => visual.type === "multirotor" || visual.kind === "multirotor";
+export const isMultirotor = (visual) => visual.type === "multirotor" || visual.kind === "multirotor"; // hovers, and has no wing
 
 export function buildVehicle(visual = {}) {
   const make = { multirotor, flying_wing: flyingWing, mesh: meshModel }[visual.type] || fixedWing;

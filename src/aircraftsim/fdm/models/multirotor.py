@@ -229,7 +229,7 @@ class Multirotor(Vehicle):
         f = jnp.stack([-self.rotor_pos[:, 1], self.rotor_pos[:, 0], self.rotor_spin])
         return f / jnp.max(jnp.abs(f), axis=1, keepdims=True)
 
-    def from_torque(self, u, cmd):
+    def from_torque(self, u, cmd, env=None, state=None):
         """The mixer of ArduPilot: shares of the largest thrust, see signal-channels.md."""
         armed = jnp.clip(cmd.aux[2], 0.0, 1.0)
         thr = soft_clip(u[3], 0.0, 1.0, 200.0)
@@ -239,7 +239,7 @@ class Multirotor(Vehicle):
         share = self._airmode(share, self.gains.idle_frac, 1.0, active)
         return self.w_max * safe_sqrt(share) * armed
 
-    def from_actuators(self, u, cmd):
+    def from_actuators(self, u, cmd, env=None, state=None):
         """Shares of the largest rotor speed, like the signal to an ESC."""
         armed = jnp.clip(cmd.aux[2], 0.0, 1.0)
         return self.w_max * soft_clip(u[: self.n_act], 0.0, 1.0, 200.0) * armed

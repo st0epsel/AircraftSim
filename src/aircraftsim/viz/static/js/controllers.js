@@ -1,5 +1,5 @@
-// Designer for quad flight controllers: values on the right, what they do on a quad in the middle.
-// The same panel can be docked beside a flight: every change is saved and flown at once.
+// Designer for the hover controller: values on the right, what they do on an aircraft in the
+// middle. It edits one control setup of that aircraft, or values that several aircraft share.
 // Concept: docs/concepts/rotors-and-propellers.md, section 6.
 import { api } from "./api.js";
 import { COLORS, legend, lineChart, table } from "./editor/chart.js";
@@ -14,10 +14,9 @@ const VALUES = [
   ["i", "I", 1, 20000, "1/s²", "Removes a lasting error, for example from an off-centre battery."],
   ["d", "D", 3, 20, "", "Brakes a fast rotation. Allows more P, but amplifies noise on a real quad."],
 ];
-const digits = (v, n) => (v === null || v === undefined ? "–" : v.toFixed(n));
 
 export class Controllers {
-  // actions: close(), fly(aircraft), changed() after another design was chosen for a quad
+  // actions: close(), fly(aircraft), changed() after a setup was changed
   constructor(actions) {
     this.actions = actions;
     this.doc = null;
@@ -27,7 +26,7 @@ export class Controllers {
     $("ct-new").addEventListener("click", () => this.copyDesign());
     $("ct-undo").addEventListener("click", () => this.undo());
     $("ct-redo").addEventListener("click", () => this.redo());
-    $("ct-quad").addEventListener("change", (e) => { this.quad = e.target.value; e.target.blur(); this.render(); this.analyse(true); });
+    $("ct-quad").addEventListener("change", (e) => { e.target.blur(); this._try(() => this.on(e.target.value)); });
     $("ct-compare").addEventListener("change", (e) => { this.compare = e.target.value; e.target.blur(); this.analyse(); });
     for (const b of document.querySelectorAll("#ct-size button")) b.addEventListener("click", () => { this.size = b.dataset.size; this.draw(); });
     addEventListener("keydown", (e) => {
@@ -41,33 +40,40 @@ export class Controllers {
     addEventListener("beforeunload", () => { if (this.timer) this.save(true); });
   }
   visible() { return !!this.doc && $("ct-panel").offsetParent !== null; }
+  get own() { return !!this.setup; } // a control setup of the aircraft, not shared values
 
   // ------------------------------------------------------------------------- open and close
-  // quad: the one it is shown on. design: else the one this quad flies with.
-  async open(quad, design) {
+  // quads: aircraft that hover, as {name, title}. quad: the one it is shown on. setup: id of the
+  // setup of this aircraft that is edited; else its first stabilised one
+  async open(quads, quad, setup = null) {
+    this.quads = quads; this.quad = quad;
+    if (!quad) throw new Error("there is no aircraft that can hover");
     await this.load();
-    this.quad = this.quads.some((q) => q.name === quad) ? quad : (this.quads[0] || {}).name;
-    const own = this.quads.find((q) => q.name === this.quad);
-    this.select(design || (own && own.controller) || this.list[0].name);
+    const first = this.setups.find((s) => s.id === setup) || this.setups[0];
+    if (first) this.edits(first); else this.select(this.list[0].name);
   }
   async load() {
-    const a = await api("/controllers");
-    this.list = a.controllers; this.quads = a.quads; this.readonly = !a.editable;
+    const [a, p] = await Promise.all([api("/controllers"), api(`/setups/${encodeURIComponent(this.quad)}`)]);
+    this.list = a.controllers; this.readonly = !a.editable;
+    this.setups = p.setups.filter((s) => s.kind === "stabilised" && s.design);
   }
-  async close() { await this.flush(); this.dock(false); this.actions.close(); }
-  // Beside the flight there is only the panel.
-  dock(on) {
-    this.docked = on;
-    const slot = $(on ? "tune-dock" : "ct-slot"), panel = $("ct-panel");
-    if (panel.parentElement !== slot) slot.append(panel);
-    $("tab-live").classList.toggle("tuning", on);
-    if (this.doc) this.render();
+  async close() { await this.flush(); this.actions.close(); }
+  // Another aircraft: its own setup, or the same shared values on it.
+  async on(quad) {
+    await this.flush();
+    this.quad = quad;
+    await this.load();
+    if (this.own && this.setups.length) return this.edits(this.setups[0]);
+    if (this.own) return this.select(this.list[0].name);
+    this.render(); this.analyse(true);
   }
 
-  select(name) {
+  edits(s) { this._begin(s.design, s); }
+  select(name) { const d = this.list.find((x) => x.name === name && !x.damaged) || this.list[0]; this._begin(d, null); }
+  _begin(d, setup) {
     if (this.timer) this.save();
-    const d = this.list.find((x) => x.name === name && !x.damaged) || this.list[0];
-    this.builtIn = !!d.built_in;
+    this.setup = setup;
+    this.builtIn = !setup && !!d.built_in;
     this.doc = copy(d); delete this.doc.built_in; delete this.doc.used_by;
     this.opened = copy(this.doc);
     this.past = []; this.future = []; this.lastKey = null; this.result = this.before = null;
@@ -109,48 +115,54 @@ export class Controllers {
   async save(last = false) {
     clearTimeout(this.timer);
     this.timer = null;
-    const doc = copy(this.doc);
-    if (last) return void fetch(`/api/controllers/${doc.name}`, { method: "PUT", keepalive: true, headers: { "X-AircraftSim": "1", "Content-Type": "application/json" }, body: JSON.stringify(doc) });
+    const doc = copy(this.doc), { setup } = this, [path, json] = setup ? [`/setups/${encodeURIComponent(this.quad)}/${setup.id}/design`, { design: doc }] : [`/controllers/${doc.name}`, doc];
+    if (last) return void fetch(`/api${path}`, { method: "PUT", keepalive: true, headers: { "X-AircraftSim": "1", "Content-Type": "application/json" }, body: JSON.stringify(json) });
     const n = (this.saving = (this.saving || 0) + 1);
     try {
-      await api(`/controllers/${doc.name}`, { method: "PUT", json: doc });
-      const row = this.list.find((x) => x.name === doc.name);
+      await api(path, { method: "PUT", json });
+      const row = setup ? null : this.list.find((x) => x.name === doc.name);
       if (row) Object.assign(row, doc);
-      if (n === this.saving) { this.status(this.docked ? "Saved and flying" : "Saved"); this._rows(); }
+      if (setup) setup.design = doc;
+      if (n === this.saving) { this.status("Saved"); this._rows(); }
     } catch (e) { if (n === this.saving) this.status(`Not saved: ${e.message}`, true); }
   }
   async flush() { if (this.timer) await this.save(); }
 
   async _try(fn) { try { await fn(); } catch (e) { this.status(e.message, true); } }
-  copyDesign(use = false) {
+  // The values shown become shared values with a name of their own.
+  copyDesign() {
     return this._try(async () => {
       await this.flush();
-      const quad = this.quad, title = this.builtIn ? "My controller" : `${this.doc.title} (copy)`;
-      const d = await api("/controllers", { method: "POST", json: { title, from: this.doc.name } });
-      if (use) await api("/controllers/choose", { method: "POST", json: { aircraft: quad, controller: d.name } });
+      const title = this.builtIn ? "My values" : this.own ? `${this._title(this.quad)}: ${this.setup.title}`.slice(0, 80) : `${this.doc.title} (copy)`;
+      const d = await api("/controllers", { method: "POST", json: { title, design: this.doc } });
       await this.load();
       this.select(d.name);
-      if (use) this.actions.changed();
       const field = document.querySelector("#ct-panel input[type=text]");
-      if (field && !this.docked) { field.focus(); field.select(); }
+      if (field) { field.focus(); field.select(); }
     });
   }
+  _title(name) { return ((this.quads.find((q) => q.name === name) || {}).title || name).replace(/\s*\(.*$/, ""); }
   remove() {
     return this._try(async () => {
       clearTimeout(this.timer); this.timer = null;
       await api(`/controllers/${this.doc.name}`, { method: "DELETE" });
       await this.load();
-      this.select(this.quads.find((q) => q.name === this.quad).controller);
+      if (this.setups.length) this.edits(this.setups[0]); else this.select(this.list[0].name);
     });
   }
   use(fly = false) {
     return this._try(async () => {
       await this.flush();
-      const a = await api("/controllers/choose", { method: "POST", json: { aircraft: this.quad, controller: this.doc.name } });
-      this.list = a.controllers; this.quads = a.quads;
-      this.actions.changed();
-      if (fly) return this.actions.fly(this.quad);
-      this.render();
+      if (!this.own) { // shared values: its first stabilised setup starts from them
+        const s = this.setups[0], path = `/setups/${encodeURIComponent(this.quad)}`;
+        if (!s) throw new Error("this aircraft has no stabilised setup");
+        await api(`${path}/${s.id}`, { method: "PUT", json: { controller: this.doc.name } });
+        await api(`${path}/${s.id}/design`, { method: "PUT", json: { design: this.doc } });
+        this.actions.changed();
+        await this.load();
+        this.edits(this.setups.find((x) => x.id === s.id));
+      }
+      if (fly) this.actions.fly(this.quad);
     });
   }
   suggest() {
@@ -192,12 +204,13 @@ export class Controllers {
   status(text, bad = false) { for (const e of document.querySelectorAll(".ct-status")) { e.textContent = text; e.classList.toggle("bad", bad); } }
   _buttons() { $("ct-undo").disabled = !this.past.length; $("ct-redo").disabled = !this.future.length; }
   _rows() {
-    $("ct-list").replaceChildren(...this.list.map((d) => h("button", { type: "button", class: `ct-design${d.name === this.doc.name ? " active" : ""}`, disabled: !!d.damaged, title: d.damaged ? `The file can't be read: ${d.damaged}` : "", onclick: () => this.select(d.name) },
-      h("b", { text: d.name === this.doc.name ? this.doc.title : d.title }), h("small", { text: d.damaged ? "damaged file" : d.used_by.length ? `flown by ${d.used_by.length === 1 ? d.used_by[0].replace(/\s*\(.*$/, "") : `${d.used_by.length} quads`}` : d.built_in ? "template" : "not in use" }))));
+    const mine = this.setups.map((s) => h("button", { type: "button", class: `ct-design${this.own && s.id === this.setup.id ? " active" : ""}`, onclick: () => this.edits(s) }, h("b", { text: s.title }), h("small", { text: "control setup of this aircraft" })));
+    $("ct-list").replaceChildren(h("h3", { text: this._title(this.quad) }), ...mine, h("h3", { text: "Shared values" }), ...this.list.map((d) => h("button", { type: "button", class: `ct-design${!this.own && d.name === this.doc.name ? " active" : ""}`, disabled: !!d.damaged, title: d.damaged ? `The file can't be read: ${d.damaged}` : "", onclick: () => this.select(d.name) },
+      h("b", { text: !this.own && d.name === this.doc.name ? this.doc.title : d.title }), h("small", { text: d.damaged ? "damaged file" : d.used_by.length ? `used by ${d.used_by.length === 1 ? d.used_by[0].replace(/\s*\(.*$/, "") : `${d.used_by.length} aircraft`}` : d.built_in ? "template" : "not in use" }))));
     const fill = (sel, options, value) => { sel.replaceChildren(...options.map(([v, text]) => h("option", { value: v, text }))); sel.value = value; };
     fill($("ct-quad"), this.quads.map((q) => [q.name, q.title]), this.quad);
-    if (!["last", "opened", "none"].includes(this.compare) && (this.compare === this.doc.name || !this.list.some((d) => d.name === this.compare))) this.compare = "last";
-    fill($("ct-compare"), [["last", "before the last change"], ["opened", "as it was opened"], ...this.list.filter((d) => d.name !== this.doc.name && !d.damaged).map((d) => [d.name, d.title]), ["none", "nothing"]], this.compare);
+    if (!["last", "opened", "none"].includes(this.compare) && ((!this.own && this.compare === this.doc.name) || !this.list.some((d) => d.name === this.compare))) this.compare = "last";
+    fill($("ct-compare"), [["last", "before the last change"], ["opened", "as it was opened"], ...this.list.filter((d) => (this.own || d.name !== this.doc.name) && !d.damaged).map((d) => [d.name, d.title]), ["none", "nothing"]], this.compare);
   }
 
   render() {
@@ -205,7 +218,6 @@ export class Controllers {
     this._rows();
     this._buttons();
     const f = (this.form = new Form((...a) => this.edit(...a), this.locked)), panel = $("ct-panel"), top = panel.scrollTop;
-    const quad = this.quads.find((q) => q.name === this.quad) || {}, flown = quad.controller === this.doc.name;
     const cell = (key, k, scale, dig, max, min = 0) => f.number({ label: AXES[k], key: `${key} ${k}`, digits: dig, min, max, scale, get: () => this.doc[key][k], set: (v, d) => { d[key][k] = v; } });
     const axes = this.doc.linked ? [0, 2] : [0, 1, 2];
     const grid = (rows) => h("div", { class: `ct-grid n${axes.length}` }, h("span"), ...axes.map((k) => h("b", { text: this.doc.linked && k === 0 ? "Roll and pitch" : ["Roll", "Pitch", "Yaw"][k] })), h("span"),
@@ -216,20 +228,18 @@ export class Controllers {
     const erase = button("Delete", () => { if (erase.dataset.sure) return this.remove(); erase.dataset.sure = "1"; erase.textContent = "Delete for good?"; setTimeout(() => { delete erase.dataset.sure; erase.textContent = "Delete"; }, 4000); }, { class: "ed-button danger" });
 
     panel.replaceChildren(...[
-      this.docked ? h("div", { class: "ct-dock-head" }, h("h2", { text: "Flight controller" }), button("All curves", () => this.actions.full()), button("✕", () => this.dock(false), { title: "Close" })) : null,
-      this.docked ? h("p", { class: "ct-status", role: "status" }) : null,
-      this.docked ? h("div", { id: "ct-notes" }) : null,
       section(null,
-        this.builtIn ? h("h3", { text: this.doc.title }) : f.text({ label: "Name", key: "title", get: () => this.doc.title, set: (v, d) => { d.title = v; } }),
-        this.builtIn && !this.readonly ? h("p", { class: "hint", text: "A built-in design can't be changed. Make a copy and change that." }) : null,
+        this.own ? h("h3", { text: `${this._title(this.quad)}: ${this.setup.title}` }) : this.builtIn ? h("h3", { text: this.doc.title }) : f.text({ label: "Name", key: "title", get: () => this.doc.title, set: (v, d) => { d.title = v; } }),
+        this.own ? h("p", { class: "hint", text: "These values belong to this aircraft's control setup. Others don't change with them." }) : null,
+        this.builtIn && !this.readonly ? h("p", { class: "hint", text: "Built-in values can't be changed. Make a copy and change that." }) : null,
         this.readonly ? h("p", { class: "hint", text: "View only: start “aircraftsim fly” to change designs." }) : null,
-        this.builtIn && !this.readonly ? button(this.docked ? "Copy it and fly the copy" : "Copy and change", () => this.copyDesign(this.docked), { class: "ed-button go" }) : null,
-        this.docked ? null : h("div", { class: "btnrow" },
-          flown ? h("span", { class: "hint", text: "The quad shown flies with this design." }) : button("Use it on this quad", () => this.use(), { disabled: this.readonly }),
-          button("▶ Fly", () => this.use(true), { disabled: this.readonly, title: "Use it on this quad and fly" }))),
+        this.builtIn && !this.readonly ? button("Copy and change", () => this.copyDesign(), { class: "ed-button go" }) : null,
+        h("div", { class: "btnrow" },
+          this.own ? null : button(`Use for ${this._title(this.quad)}`, () => this.use(), { disabled: this.readonly || !this.setups.length, title: "Its stabilised setup starts from these values then" }),
+          button("▶ Fly", () => this.use(true), { disabled: this.readonly }))),
       section("Rate controller", grid(VALUES.map(([k, label, dig, max, unit, hint]) => [k, label, dig, max, unit, hint])),
         f.check({ label: "Same values for roll and pitch", key: "linked", get: () => this.doc.linked, set: (v, d) => { d.linked = v; setTimeout(() => this.render()); } })),
-      section("Suggest values", h("p", { class: "hint", text: "P, I, D and the angle strength from the motor delay of the quad shown, with 60° of phase margin. Nothing changes until you press the button." }),
+      section("Suggest values", h("p", { class: "hint", text: "P, I, D and the angle strength from the motor delay of the aircraft shown, with 60° of phase margin. Nothing changes until you press the button." }),
         h("div", { class: "ct-quick" }, h("span", { text: "gentle" }), quick, h("span", { text: "quick" }), button("Suggest", () => this.suggest(), { disabled: this.locked }))),
       section("Angle mode",
         f.number({ label: "Angle strength", unit: "1/s", key: "level", digits: 1, min: 0, max: 100, hint: "How quickly a tilt error is corrected", get: () => this.doc.level, set: (v, d) => { d.level = v; } }),
@@ -239,7 +249,7 @@ export class Controllers {
         ["rate_max", "Full stick", 0, 3000, "°/s", "Rotation at full stick", 1]])),
       section("Mode", f.select({ label: "Flies in", key: "mode", options: MODES, get: () => this.doc.mode, set: (v, d) => { d.mode = v; } }),
         f.number({ label: "Low-pass of D", unit: "ms", key: "d_tau", digits: 1, min: 1, max: 100, scale: 1000, hint: "Smooths the measured rate before D", get: () => this.doc.d_tau, set: (v, d) => { d.d_tau = v; } })),
-      this.builtIn || this.docked ? null : section(null, h("div", { class: "btnrow" }, erase)),
+      this.builtIn || this.own ? null : section(null, h("div", { class: "btnrow" }, erase)),
     ].filter(Boolean));
     panel.scrollTop = top;
     this.draw();
@@ -247,12 +257,10 @@ export class Controllers {
 
   // Numbers, warnings and curves.
   draw() {
-    const box = $("ct-charts"), notes = this.docked && $("ct-notes"), r = this.result, old = this.before;
+    const box = $("ct-charts"), r = this.result, old = this.before;
     for (const b of document.querySelectorAll("#ct-size button")) b.classList.toggle("active", b.dataset.size === this.size);
-    if (this.failed) { box.replaceChildren(h("p", { class: "note bad", text: this.failed })); if (notes) notes.replaceChildren(); return; }
+    if (this.failed) { box.replaceChildren(h("p", { class: "note bad", text: this.failed })); return; }
     if (!r) return;
-    if (notes) notes.replaceChildren(...r.warnings.map((t) => h("p", { class: "note warn", text: t })), ...(r.warnings.length || !this.docked ? [] : [h("p", { class: "note good", text: `Settles well: margin ${digits(r.loops.roll.phase, 0)}° on roll, ${digits(r.loops.yaw.phase, 0)}° on yaw.` })]));
-    if (this.docked) return;
     const cols = [...(this.doc.linked ? ["roll"] : ["roll", "pitch"]), "yaw", "tilt"];
     const name = (k) => ({ roll: this.doc.linked ? "Roll and pitch" : "Roll", pitch: "Pitch", yaw: "Yaw", tilt: "Angle mode" })[k];
     const both = (label, hint, get, n, unit = "") => h("tr", {}, h("th", { text: label, title: hint }), ...cols.map((k) => {

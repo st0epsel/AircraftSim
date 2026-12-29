@@ -8,14 +8,15 @@ gets there: from the angle just below, on the same mesh and at the same speed.""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 
 import numpy as np
 
 from ..spec import Experiment, Experiments, Spec, Surface
-from ..surfaces import hinge_axis
-from .base import SolverError
+from ..surfaces import hinge_axis, turning
+from .base import Flow, SolverError
 
 FIRST = 4.0  # [deg] where a series starts: attached flow, already with lift
 STALL = 10.0  # [deg] from here on the way to a point counts
@@ -24,6 +25,7 @@ SIDE_ALPHA, SIDE_BETA = (0, 6, 12), (5, 10, 20)
 DEFLECT, DEFLECT_ALPHA = 10.0, 4  # one run per kind of surface
 TABLE_DELTA, TABLE_ALPHA = (10, 20, -10, -20), (0, 8, 14)  # the full table
 MOST = 600  # points
+AROUND, AROUND_FULL = 45, 30  # [deg] between two directions for an aircraft without a wing
 
 
 @dataclass(frozen=True)
@@ -41,8 +43,16 @@ class Task:
         out = f"{self.shape} a{self.alpha:g} b{self.beta:g}"
         return out + (f" v{self.speed:g}" if self.speed else "") + (" down" if self.down else "")
 
+    @property
+    def tilt(self) -> float | None:
+        """Angle of the tilt mounts, if it isn't the one of normal flight."""
+        found = re.search(r" t(-?[\d.]+)$", self.shape)
+        return float(found[1]) if found else None
+
     def says(self, names: dict[str, str]) -> str:
         out = f"{self.alpha:g}° angle of attack"
+        if self.tilt is not None:
+            out += f", mounts at {self.tilt:g}°"
         if self.beta:
             out += f", {self.beta:g}° sideslip"
         if self.speed:
@@ -50,6 +60,36 @@ class Task:
         if self.deflect:
             out += ", " + " and ".join(f"{names.get(i, i)} at {d:g}°" for i, d in self.deflect)
         return out + (", from above" if self.down else "")
+
+
+# ------------------------------------------------------------------------------- directions
+# The user counts angles from the aircraft's direction of flight. A task has the true ones, in the
+# aircraft's own axes, so that finished points stay valid when that direction is changed.
+def ahead(spec: Spec) -> np.ndarray:
+    """(3, 3): columns are the axes the user's angles count from."""
+    return turning(spec.flight_direction)
+
+
+def true_angles(spec: Spec, alpha: float, beta: float) -> tuple[float, float]:
+    """Angle of attack and sideslip in the aircraft's axes, -180..180 and -90..90."""
+    if not any(spec.flight_direction) and abs(alpha) <= 90 and abs(beta) < 90:
+        return float(alpha), float(beta)
+    return _angles(ahead(spec) @ Flow(1.0, alpha, beta).motion)
+
+
+def seen_angles(spec: Spec, alpha: float, beta: float) -> tuple[float, float]:
+    """The other way round, for showing them."""
+    if not any(spec.flight_direction):
+        return alpha, beta
+    return _angles(ahead(spec).T @ Flow(1.0, alpha, beta).motion)
+
+
+def _angles(m: np.ndarray) -> tuple[float, float]:
+    b = np.degrees(np.arcsin(np.clip(m[1], -1, 1)))
+    if np.hypot(m[0], m[2]) < 1e-3:  # straight from the side
+        return 0.0, float(np.sign(b) * 90)
+    a = round(float(np.degrees(np.arctan2(m[2], m[0]))), 2)
+    return 180.0 if a == -180 else a + 0.0, round(float(b), 2) + 0.0
 
 
 # ---------------------------------------------------------------------------------- shapes
@@ -79,9 +119,10 @@ def right_one(group: list[Surface]) -> Surface:
     return max(group, key=lambda s: s.hinge[0][1] + s.hinge[1][1])
 
 
-def shape_name(spec: Spec, even: bool, deflect=(), beta: float = 0.0, whole=False) -> str:
-    """Name of the shape with these deflections. Half of it is enough if everything is the same
-    on both sides; that holds for flaps in pairs, but not for rudders."""
+def shape_name(spec: Spec, even: bool, deflect=(), beta: float = 0.0, whole=False,
+               tilt: float | None = None) -> str:  # fmt: skip
+    """Name of the shape with these deflections and angle of the tilt mounts. Half of it is enough
+    if everything is the same on both sides; that holds for flaps in pairs, not for rudders."""
     deg = {i: d for i, d in deflect if d}
     if even and not beta and not whole:
         same = all(
@@ -90,12 +131,22 @@ def shape_name(spec: Spec, even: bool, deflect=(), beta: float = 0.0, whole=Fals
         )  # fmt: skip
     else:
         same = False
-    return " ".join(["half" if same else "full", *(f"{i}{d:+g}" for i, d in deg.items())])
+    end = [f"t{tilt:g}"] if tilt is not None and spec.of("tilt") else []
+    return " ".join(["half" if same else "full", *(f"{i}{d:+g}" for i, d in deg.items()), *end])
 
 
 # -------------------------------------------------------------------------------- the rows
 def default_rows(spec: Spec, even: bool, full: bool = False) -> Experiments:
     """The sweep that a table to fly with needs."""
+    if not spec.glides:  # from every side
+        step = AROUND_FULL if full else AROUND
+        round_ = [float(a) for a in range(-180 + step, 181, step)]
+        side = [float(b) for b in range(step, 90, step)]
+        both = lambda bs: bs if even else [k * b for b in bs for k in (1, -1)]
+        return Experiments(rows=[
+            Experiment(alpha=round_), Experiment(alpha=round_, beta=both(side)),
+            Experiment(alpha=[0.0], beta=both([90.0])),
+        ])  # fmt: skip
     rows = [Experiment(alpha=list(ALPHA))]
     if not full:
         for g in kinds(spec, even):
@@ -118,8 +169,6 @@ def rows_of(spec: Spec, even: bool, full: bool = False) -> Experiments:
 def plan(spec: Spec, even: bool, full: bool = False, cruise: float = 15.0,
          everything: bool = False) -> list[Task]:  # fmt: skip
     """All points in the order they are computed. ``everything``: with those switched off."""
-    if spec.kind == "multirotor":
-        return [Task("quad", 0), Task("quad", 0, 90), Task("quad", 90)]
     ex, known = rows_of(spec, even, full), {s.id for s in spec.surfaces}
     tasks: dict[str, Task] = {}
     for row in ex.rows:
@@ -129,9 +178,10 @@ def plan(spec: Spec, even: bool, full: bool = False, cruise: float = 15.0,
         for v in row.speeds or [None]:
             v = None if v is None or abs(v / cruise - 1) < 0.005 else float(v)
             for b in row.beta:
-                shape = shape_name(spec, even, turn, b, row.whole)
                 for a in row.alpha:
-                    t = Task(shape, float(a), float(b), turn, v)
+                    a_, b_ = true_angles(spec, a, b)
+                    shape = shape_name(spec, even, turn, b_, row.whole, ex.tilt)
+                    t = Task(shape, a_, b_, turn, v)
                     tasks.setdefault(t.id, t)
     if ex.down:  # back from the largest angle, where the way counts
         for t in list(tasks.values()):
@@ -141,8 +191,9 @@ def plan(spec: Spec, even: bool, full: bool = False, cruise: float = 15.0,
                 tasks[t.id] = t
     if len(tasks) > MOST:
         raise SolverError(f"{len(tasks)} points are too many: {MOST} at most")
-    out = arrange(tasks.values(), cruise)
-    return out if everything else arrange([t for t in out if t.id not in ex.off], cruise)
+    wing = spec.glides
+    out = arrange(tasks.values(), cruise, wing)
+    return out if everything else arrange([t for t in out if t.id not in ex.off], cruise, wing)
 
 
 # ------------------------------------------------------------------------------- the order
@@ -176,8 +227,9 @@ def distance(t: Task, o: Task, cruise: float) -> float:
     return abs(t.alpha - o.alpha) + abs(t.beta - o.beta) + 0.2 * turn + 0.5 * speed + mesh
 
 
-def arrange(tasks: Iterable[Task], cruise: float) -> list[Task]:
-    """Order and starting point. Shape by shape, since each needs a mesh; the first ones first."""
+def arrange(tasks: Iterable[Task], cruise: float, wing: bool = True) -> list[Task]:
+    """Order and starting point. Shape by shape, since each needs a mesh; the first ones first.
+    Without a wing the directions are far apart and every point starts from rest."""
     tasks = [replace(t, start=None) for t in tasks]
     shapes = list(dict.fromkeys(t.shape for t in tasks))
     v = lambda t: t.speed or cruise
@@ -194,7 +246,7 @@ def arrange(tasks: Iterable[Task], cruise: float) -> list[Task]:
     tasks.sort(key=lambda t: (shapes.index(t.shape), *beta(t), *rank[t.id]))
     out: list[Task] = []
     for t in tasks:
-        known = [o for o in out if may_start(t, o, cruise)]
+        known = [o for o in out if wing and may_start(t, o, cruise)]
         if known:  # among equals the latest one
             best = min(reversed(known), key=lambda o: distance(t, o, cruise))
             t = replace(t, start=best.id)

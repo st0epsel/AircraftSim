@@ -411,7 +411,7 @@ def test_older_files_keep_the_motor_and_move_the_propeller(hangar):
     (folder / "aircraft.json").write_text(json.dumps(old))
     new = spec.load("wing")
     rear, nose = new.of("motor")
-    assert new.format == 3 and rear.propeller.side == "behind" and nose.propeller.side == "front"
+    assert new.format == 4 and rear.propeller.side == "behind" and nose.propeller.side == "front"
     assert rear.pos == s.parts[2].pos
 
 

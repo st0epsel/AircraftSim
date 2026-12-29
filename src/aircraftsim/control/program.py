@@ -123,47 +123,11 @@ def _settings() -> dict:
         return {}
 
 
-def chosen(aircraft: str) -> str | None:
-    """Id of the flight code of an aircraft, None if the pilot flies."""
-    ident = _settings().get(aircraft, {}).get("file")
-    try:
-        path_of(ident or "")
-        return ident
-    except KeyError:
-        return None
-
-
-def values(aircraft: str) -> dict[str, float]:
-    """The parameters that were changed for the chosen code of an aircraft."""
-    s = _settings().get(aircraft, {})
-    return dict(s.get("params", {}).get(s.get("file"), {}))
-
-
-def _change(aircraft: str, fn):
-    table = _settings()
-    fn(table.setdefault(aircraft, {}))
-    root().mkdir(parents=True, exist_ok=True)
-    part = _settings_file().with_suffix(".part")
-    part.write_text(json.dumps(table, indent=1), encoding="utf-8")
-    part.replace(_settings_file())
-
-
-def choose(aircraft: str, ident: str | None):
-    if ident is not None:
-        path_of(ident)
-    _change(aircraft, lambda s: s.update(file=ident))
-
-
-def keep_value(aircraft: str, name: str, value: float | None):
-    """Remember a changed parameter; None goes back to the value in the file."""
-
-    def change(s):
-        mine = s.setdefault("params", {}).setdefault(s.get("file"), {})
-        mine.pop(name, None)
-        if value is not None:
-            mine[name] = float(value)
-
-    _change(aircraft, change)
+def old_choice(aircraft: str) -> dict:
+    """{file, params: {file: {name: value}}}: the choice from before there were control setups
+    (``hangar/setups.py``, which converts it)."""
+    out = _settings().get(aircraft, {})
+    return out if isinstance(out, dict) else {}
 
 
 # ------------------------------------------------------------------------------- compile

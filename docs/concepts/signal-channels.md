@@ -22,7 +22,8 @@ SI units and radians. World axes are north, east, down (NED); body axes are forw
 |---|---|---|
 | `/time` | `t`, `dt` | time since the start [s]; time since this controller's last update [s] |
 | `/rc` | `roll`, `pitch`, `yaw` | sticks −1..1: right, nose up and nose right are positive |
-| | `throttle`, `mode`, `arm`, `flaps`, `brake` | 0..1 |
+| | `throttle`, `mode`, `arm`, `flaps`, `brake`, `transition` | 0..1. `transition`: 0 hover, 1 wing flight |
+| | `aux` (6) | −1..1, the free functions. A [control setup](control-setups.md#4-channels-and-the-table) gives them channels and names |
 | `/imu` | `gyro` (3) | body rates [rad/s] |
 | | `accel` (3) | specific force [m/s²], averaged over the last physics step. At rest and level it reads (0, 0, −9.81) |
 | `/attitude` | `quat` (4), `euler` (3) | body → NED as w, x, y, z; roll, pitch, yaw [rad] |
@@ -52,16 +53,18 @@ A controller writes one of three levels. The higher the level, the more of the b
 
 with factors `a` from −1 to 1 by the rotor's position and direction of rotation. So `throttle` is the collective thrust as a share of the largest one, and a full roll command moves the rotors by ±50 %. If a rotor would leave its range, the collective thrust is shifted to keep the torques, as in the built-in controller (airmode, [Rotors and propellers](rotors-and-propellers.md)). ArduPilot decides differently in detail when several axes saturate at once.
 
+**Torque on an aircraft that hovers and glides.** Both at once: the surfaces follow roll, pitch and yaw, the lifting motors the mixer above, with a share that fades as the wing takes over. `throttle` goes to the lifting motors in hover and to the forward ones in wing flight. Tilt servos follow *transition*, and yaw and roll while hovering.
+
 **Torque on a fixed-wing aircraft.** Aileron, elevator and rudder as shares of their travel, positive in the same direction as the sticks. The trim for level flight at cruise speed is added, like a servo trim.
 
-**Actuators.** Motors 0..1 as a share of the largest speed, like the signal to an ESC; thrust grows with its square. Order on the quads: front right, rear right, rear left, front left. Surfaces −1..1 as shares of their travel to each side, in the order of the aircraft, then the throttle.
+**Actuators.** One value per output, in the order the step *Controls* lists them: surfaces −1..1 as shares of their travel to each side, tilt servos 0..1 from one end to the other, motors 0..1 as the ESC's signal. For the aircraft written in Python (`quad_x250`, `aerosonde` …) it is simpler: motors 0..1 as a share of the largest speed, in the order front right, rear right, rear left, front left; or surfaces, then the throttle.
 
 `/debug/<name>` takes any number of your own values (at most 16). They are shown live and recorded with the flight.
 
 ## 4. Time
 
 - **In step with the simulation.** The simulation waits for the controller. The same flight gives the same result every time, on any computer.
-- **Fixed rates.** A controller names its rate. It is rounded to a whole fraction of the physics rate (quads 480 Hz, fixed wing 240 Hz): 400 Hz becomes 480 Hz on a quad. `dt` is always the real value.
+- **Fixed rates.** A controller names its rate. It is rounded to a whole fraction of the physics rate (480 Hz if the aircraft can hover, otherwise 240 Hz): 400 Hz becomes 480 Hz on a quad. `dt` is always the real value.
 - **Hold.** Between two updates the command stays as it is.
 - **No delay.** A command acts in the physics step whose measurements it has seen. A real flight controller is one to two cycles later.
 
@@ -79,6 +82,8 @@ After one of the first three it stays off until the next reset. Every time it is
 Runs flown with flight code are stored with its name and [ranked separately](races.md#4-stored-runs) from yours.
 
 ## 6. Files and trust
+
+Which file flies is a [control setup](control-setups.md) of the aircraft. A setup keeps the values of the file's `param`s that you changed for this aircraft; the file itself stays shared.
 
 Your files live in `controllers/`, beside `hangar/`, and like it aren't part of the repository. The examples can be flown directly or copied there. Flight code is an ordinary program **with all your rights on this computer**. The viewer can only choose files that are already in that folder and never takes one over the network. Read code from others before you fly it.
 

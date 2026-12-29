@@ -37,14 +37,18 @@ class Vehicle(eqx.Module):
     def controller(self, state: SimState, cmd: Command, dt: float):  # pragma: no cover - abstract
         raise NotImplementedError
 
+    def control(self, state: SimState, cmd: Command, dt: float, env: Environment):
+        """The same for a controller that also measures the airspeed."""
+        return self.controller(state, cmd, dt)
+
     def dynamics(self, rb, act, ext, act_cmd, cmd, env, gust):  # pragma: no cover - abstract
         raise NotImplementedError
 
-    def from_torque(self, u: Array, cmd: Command) -> Array:  # pragma: no cover - abstract
+    def from_torque(self, u, cmd, env=None, state=None) -> Array:  # pragma: no cover - abstract
         """``act_cmd`` for flight code that commands [roll, pitch, yaw, throttle]."""
         raise NotImplementedError
 
-    def from_actuators(self, u: Array, cmd: Command) -> Array:  # pragma: no cover - abstract
+    def from_actuators(self, u, cmd, env=None, state=None) -> Array:  # pragma: no cover
         """``act_cmd`` for flight code that commands every actuator as a share of its range."""
         raise NotImplementedError
 
@@ -110,7 +114,7 @@ def step(
     integrator: str = "rk4",
 ) -> tuple[SimState, dict]:
     """Advance one physics step of length ``dt`` (pure, jit/vmap/grad-able)."""
-    act_cmd, ctrl_next, ctrl_out = vehicle.controller(state, cmd, dt)
+    act_cmd, ctrl_next, ctrl_out = vehicle.control(state, cmd, dt, env)
     return advance(vehicle, env, state, cmd, act_cmd, ctrl_next, ctrl_out, key, dt, integrator)
 
 

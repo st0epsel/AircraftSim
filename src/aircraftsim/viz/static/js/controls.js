@@ -42,7 +42,7 @@ function slider(label, [min, max, step], get, set, show) {
 export class ControlsWindow {
   constructor(input) {
     this.input = input;
-    this.title = () => input.aircraft; // of the aircraft in use
+    this.title = () => ""; // of the setup in use
     this.keys = input.keys;
     this.dialog = $("controls");
     this.page = null;
@@ -174,7 +174,7 @@ export class ControlsWindow {
     const { input } = this, pad = input.pad, axes = pad ? pad.axes.length : 8, n = Math.max(input.raw.length, axes);
     this.shape = `${pad ? pad.id : ""}/${axes}/${n}`;
     const channel = (i) => input.channelName(i);
-    const titles = { sticks: "Sticks", switches: "Switches", shortcuts: "Shortcuts" };
+    const titles = { sticks: "Sticks", switches: "Switches", free: "Free, for your own code or extra outputs", shortcuts: "Shortcuts" };
     const parts = [];
     let last = null;
     for (const [f, [group, name]] of Object.entries(FUNCTIONS)) {
@@ -306,8 +306,8 @@ export class ControlsWindow {
       fill.style.width = `${Math.abs(shown) * (centred ? 50 : 100)}%`;
       fill.classList.toggle("on", !stick && !!input.isOn(f, input.profile.map[f]));
     }
-    const own = Object.keys(input.profile.own[input.aircraft] || {}).map((f) => FUNCTIONS[f][1]);
-    $("pad-own").textContent = own.length ? `“${this.title()}” has its own channels for: ${own.join(", ")}. You find them under Aircraft ▸ Controls.` : "";
+    const own = Object.keys(input.routes).filter((f) => FUNCTIONS[f]).map((f) => FUNCTIONS[f][1]);
+    $("pad-own").textContent = own.length ? `The control setup in use (${this.title()}) has its own channels for: ${own.join(", ")}. You find them under Control setups.` : "";
     this._raw();
   }
 }

@@ -1,7 +1,8 @@
 """Live source backed by the differentiable JAX FDM (single env, jit-compiled).
 
-The vehicle is compiled in as a constant, except for the values in ``tune`` (controller gains,
-battery drain): those are arguments, so changing them in flight needs no compiling."""
+The vehicle is compiled in as a constant, except for the values in ``tune`` (the control setup as
+numbers, battery drain): those are arguments, so changing them in flight needs no compiling.
+Control setups: docs/concepts/control-setups.md."""
 
 from __future__ import annotations
 
@@ -17,20 +18,21 @@ from ..control.channels import N_FRAME, N_OUT
 from ..control.flying import FlightCode
 from ..control.loop import closed_step, commanded_step, felt, observe
 from ..control.program import CodeError
+from ..fdm.models.airframe import FUNCTIONS, N_AUX, Airframe
 from ..fdm.models.multirotor import Multirotor
 from ..fdm.rigid_body import RigidBodyState
 from ..fdm.types import Command, Environment
 from ..fdm.vehicle import step as fdm_step
 from ..fdm.vehicle import substeps
+from ..hangar import setups
 from ..sim.crash import contact_peaks, contact_report
 from ..viz.protocol import ControlFrame, VehicleInfo, frame_from_outputs
 
 
 def _tunables(v) -> list:
     """The parts of a vehicle that may change in flight."""
-    out = [v.gains] if isinstance(v, Multirotor) else []
     b = battery_of(v)
-    return out if b is None else [*out, b.drain]
+    return [v.law if isinstance(v, Airframe) else v.gains, *([] if b is None else [b.drain])]
 
 
 def battery_of(v):
@@ -44,6 +46,9 @@ class FDMSource:
     ):
         self.entry = entry
         self.vehicle = entry.build()
+        #: As its parts make it, before any control setup.
+        self.base = entry.extra.get("base", self.vehicle)
+        self.outputs = entry.extra.get("outputs") or setups.plain_outputs(self.vehicle)
         self.env = env if env is not None else Environment.make()
         self.frame_hz = frame_hz
         self.n_sub = max(1, int(round(entry.physics_hz / frame_hz)))
@@ -51,6 +56,8 @@ class FDMSource:
         self.info = VehicleInfo(
             name=entry.name,
             kind=entry.kind,
+            hovers=entry.hovers,
+            glides=entry.glides,
             title=entry.title,
             visual=entry.visual,
             spawns=list(entry.spawns),
@@ -82,75 +89,154 @@ class FDMSource:
         self._ground_cache = None
         self.state = None
         self.spawn = "air"
-        self.code: FlightCode | None = None  # the user's own controller
+        self.book: setups.Book | None = None  # control setups; None: as the vehicle was built
+        self.setup = ""  # the one that flies
+        self.codes: dict[str, FlightCode] = {}  # of the setups with own code
+        self._warm: set[tuple] = set()
+        self.code: FlightCode | None = None  # the one of the setup that flies
         self.surroundings = np.zeros(N_FRAME, np.float32)  # for its channels, from the game layer
         self._sensed = None  # what the last step felt; None: flight code hasn't flown yet
         self._with = with_
         self._sense = jax.jit(self._first_look)
-        self._chunk = jax.jit(self._commanded, static_argnums=(0, 1))
+        self._chunk = jax.jit(self._commanded, static_argnums=0)
         self._look = jax.jit(
             lambda p, s, sensed, c, dt_, frame: observe(s, sensed, c, env_, dt_, frame)
         )
-        self._closed = None
+        self._closed = eqx.filter_jit(self._jax_frame)
 
-    def set_controller(self, design):
-        """Fly a quad with another controller design (``hangar.controllers``), also in flight."""
-        from ..hangar.controllers import LOCK, gains
+    # ----------------------------------------------------------- control setups
+    def set_book(self, book: setups.Book, ident: str | None = None):
+        """The control setups of the aircraft and the one that flies, None: the one that flew, or
+        the default. Own code is loaded, compiled and tried once here, so that nothing has to wait
+        when the setup is changed in flight. Values may change in flight, too."""
+        self.book = book
+        wanted = {s.id: s for s in book.setups if s.kind == "code"}
+        for k in [k for k in self.codes if k not in wanted or
+                  self.codes[k].ident != wanted[k].controller]:  # fmt: skip
+            self.codes.pop(k).close()
+        for k, s in wanted.items():
+            if k not in self.codes:
+                self.codes[k] = FlightCode(s.controller, s.values, 1.0 / self.dt)
+                self._warm_code(self.codes[k])
+                continue
+            code = self.codes[k]
+            for name in {*code.changed, *s.values}:
+                start = next((p["value"] for p in code.params if p["name"] == name), None)
+                value = s.values.get(name, start)
+                if value is not None and value != code.changed.get(name, start):
+                    code.set(name, value)
+            code.changed = dict(s.values)
+        self.fly_setup(ident or self.setup)
 
-        self.tune[0] = gains(design, self.vehicle.gains)
-        self.mode_lock = LOCK[design.mode]
+    def fly_setup(self, ident: str) -> str:
+        """Change over to another control setup, also in flight. Unknown: the default one."""
+        setup = self.book.get(ident)
+        v = self.vehicle
+        if isinstance(v, Airframe):
+            law = setups.law(self.book, setup, self.base, self.outputs)
+            law = dataclasses.replace(law, zero=law.zero + self._zero())
+        else:
+            law = setups.gains(self.book, setup, v)
+            self.mode_lock = setups.lock(self.book, setup, isinstance(v, Multirotor))
+            if self.mode_lock is None:  # the quads for one mode, written in Python
+                self.mode_lock = getattr(v, "mode_lock", None)
+        self.tune[0] = jax.tree.map(lambda x, old: jnp.asarray(x, old.dtype), law, self.tune[0])
+        self._use_code(self.codes.get(setup.id))
+        self.setup = setup.id
+        return setup.id
+
+    def _use_code(self, code: FlightCode | None):
+        if code is self.code:
+            return
+        if self.code is not None:
+            self.code.on = False
+        self.code, self._sensed = code, None
+
+    def _zero(self):
+        """Deflections with centred sticks that let it fly level at its trim speed. In the
+        zero-points instead of the sticks they are the same for every setup."""
+        if not self.entry.glides or self.entry.extra.get("own_zero"):
+            return 0.0
+        trim = np.zeros(len(FUNCTIONS), np.float32)
+        trim[:3] = np.asarray(self._trimmed()[1].trim)
+        return self.base.law.mix @ trim
 
     # -------------------------------------------------------------- flight code
     def set_code(self, ident: str | None, changed: dict | None = None):
-        """Choose the user's own controller for this aircraft, None for the built-in one. It is
-        loaded, compiled and tried once here, so nothing has to wait in flight."""
-        new = None if ident is None else FlightCode(ident, changed or {}, 1.0 / self.dt)
-        old, self.code = self.code, new
+        """Fly one file besides the control setups, None: without it."""
+        old = self.codes.pop("", None)
         if old is not None:
             old.close()
-        self._closed = None
-        self._chunk = jax.jit(self._commanded, static_argnums=(0, 1))  # for its rate
-        self._warm_code()
-
-    def _warm_code(self):
-        c = self.code
-        if c is None or c.error is not None or self.state is None:
+        if ident is None:
+            self._use_code(self.codes.get(self.setup))
             return
-        kept = self.state, self._key
+        code = self.codes[""] = FlightCode(ident, changed or {}, 1.0 / self.dt)
+        self._use_code(code)
+        self._warm_code(code)
+
+    def reload(self, ident: str):
+        """The file of a setup again, whatever has changed."""
+        code = self.codes[ident]
+        code.load()
+        self._warm_code(code)
+
+    def adopt(self, entry: AircraftEntry):
+        """The same aircraft with other texts or control setups."""
+        self.entry = entry
+        self.info = self.info.model_copy(update={"title": entry.title})
+
+    def close(self):
+        for c in self.codes.values():
+            c.close()
+
+    def _warm_code(self, c: FlightCode):
+        if c.error is not None or self.state is None:
+            return
+        before, self.code = self.code, c
+        kept = self.state, self._key, self._sensed
+        self._sensed = None
         c.engage()
         limits, c.realtime = c.realtime, False
         if c.on:
             self._step_code(self.make_command(ControlFrame()), self._key)
         c.realtime = limits
-        self.state, self._key = kept
-        self._sensed = None
+        self.state, self._key, self._sensed = kept
         c.on = c.used = False
         c.busy.clear()
+        self.code = before
 
     def _first_look(self, tune, s, cmd, key):
         after, out = fdm_step(self._with(tune), self.env, s, cmd, key, self.dt)
         return felt(s, after, out, self.env, self.dt)
 
-    def _commanded(self, n, level, tune, s, sensed, cmd, u, lock, frame, key):
-        """``n`` physics steps under one command, and the channels after them. (Together,
-        because every call from Python costs more than the physics in it.)"""
+    def _commanded(self, level, n, every, tune, s, sensed, cmd, u, lock, frame, key):
+        """``n`` physics steps under one command, and the channels after them. (Together, because
+        every call from Python costs more than the physics in it.) ``n`` is an ordinary number for
+        the compiler: with rates that don't fit into a frame it changes from call to call."""
         v = self._with(tune)
-        key, *keys = jax.random.split(key, n + 1)
 
-        def body(carry, k):
-            s, _ = carry
+        def one(s, k):
             s, sensed, out = commanded_step(v, self.env, s, cmd, u, level, k, self.dt, lock)
-            return (s, sensed), (out, contact_peaks(out))
+            return s, sensed, out, contact_peaks(out)
 
-        (s, sensed), (outs, peaks) = jax.lax.scan(body, (s, sensed), jnp.stack(keys))
-        out = jax.tree.map(lambda x: x[-1], outs)
-        out["peaks"] = jax.tree.map(lambda x: jnp.max(x, axis=0), peaks)
-        look = observe(s, sensed, cmd, self.env, self.code.every * self.dt, frame)
-        return s, sensed, out, look, key
+        def body(_, carry):
+            s, _, _, peaks, key = carry
+            key, k = jax.random.split(key)
+            s, sensed, out, new = one(s, k)
+            return s, sensed, out, jax.tree.map(jnp.maximum, peaks, new), key
 
-    def _jax_frame(self, controller, tune, s, sensed, memory, u, debug, k, cmd, frame, lock, key):
+        like = jax.eval_shape(one, s, key)
+        blank = jax.tree.map(lambda x: jnp.zeros(x.shape, x.dtype), like[2])
+        least = jax.tree.map(lambda x: jnp.full(x.shape, -jnp.inf, x.dtype), like[3])
+        s, sensed, out, peaks, key = jax.lax.fori_loop(0, n, body, (s, sensed, blank, least, key))
+        out["peaks"] = peaks
+        return s, sensed, out, observe(s, sensed, cmd, self.env, every * self.dt, frame), key
+
+    def _jax_frame(
+        self, controller, every, tune, s, sensed, memory, u, debug, k, cmd, frame, lock, key
+    ):
         """One frame with a JAX controller in the loop."""
-        v, every = self._with(tune), self.code.every
+        v = self._with(tune)
         xs = (k + jnp.arange(self.n_sub), jax.random.split(key, self.n_sub))
 
         def body(carry, x):
@@ -190,8 +276,9 @@ class FDMSource:
                     self._u[:5] = [*np.asarray(cmd.sticks), float(cmd.mode)]
             n = min(left, c.every - self._k % c.every) if c.on else left
             self.state, self._sensed, out, look, key = self._chunk(
-                n, level, self.tune, self.state, self._sensed, cmd, self._u, lock, frame, key
-            )
+                level, n, c.every, self.tune, self.state, self._sensed, cmd, self._u, lock,
+                frame, key,
+            )  # fmt: skip
             pk = out.pop("peaks")
             pk = jax.device_get(pk)
             peaks = pk if peaks is None else jax.tree.map(np.maximum, peaks, pk)
@@ -202,12 +289,11 @@ class FDMSource:
     def _step_jax(self, cmd, lock, key):
         c = self.code
         before = self.state
-        if self._closed is None:
-            self._closed = eqx.filter_jit(self._jax_frame)
         try:
             carry, out = self._closed(
-                c.jax, self.tune, self.state, self._sensed, self._memory, self._u, self._debug,
-                jnp.asarray(self._k % c.every), cmd, jnp.asarray(self.surroundings), lock, key,
+                c.jax, c.every, self.tune, self.state, self._sensed, self._memory, self._u,
+                self._debug, jnp.asarray(self._k % c.every), cmd,
+                jnp.asarray(self.surroundings), lock, key,
             )  # fmt: skip
             self.state, self._sensed, self._memory, self._u, self._debug = carry
             u, c.debug = np.asarray(self._u), np.asarray(self._debug)
@@ -228,25 +314,28 @@ class FDMSource:
 
     # ------------------------------------------------------------------ spawns
     def _air_state(self):
-        if self.entry.kind == "fixed_wing":
+        if self.entry.hovers:
+            return self.vehicle.hover_state(self.entry.spawn_altitude)
+        return self._trimmed()[0]
+
+    def _trimmed(self):
+        """Level flight at the trim speed: state and command (sticks centred, with trim)."""
+        if self._trim_state is None:
             from ..fdm.trim import trim_fixed_wing
 
-            if self._trim_state is None:
-                e = self.entry
-                tr = trim_fixed_wing(
-                    self.vehicle, e.trim_speed or e.cruise_speed, e.spawn_altitude, self.env
+            e, v = self.entry, self.base
+            tr = trim_fixed_wing(v, e.trim_speed or e.cruise_speed, e.spawn_altitude, self.env)
+            if e.trim_speed and float(tr.residual_norm) > 0.05:  # too slow or too fast for it
+                tr = trim_fixed_wing(v, e.cruise_speed, e.spawn_altitude, self.env)
+            self._trim_state, self._trim_cmd = tr.state, tr.command(v)
+            if isinstance(v, Airframe):  # into the zero-points, see ``_zero``
+                law = self.tune[0]
+                self.tune[0] = dataclasses.replace(
+                    law, zero=jnp.asarray(law.zero + self._zero(), law.zero.dtype)
                 )
-                if e.trim_speed and float(tr.residual_norm) > 0.05:  # too slow or too fast for it
-                    tr = trim_fixed_wing(self.vehicle, e.cruise_speed, e.spawn_altitude, self.env)
-                self._trim_state = tr.state
-                self._trim_cmd = tr.command(self.vehicle)
-                # Added to the sticks, so that centred ones fly level at this speed. Nothing, if
-                # the zero-points of the surfaces were set by hand.
-                own = getattr(self.vehicle, "surface_zero", None) is not None
-                self.base_trim = np.zeros(3) if own else np.asarray(self._trim_cmd.trim)
-            return self._trim_state
-        # multirotor: hover
-        return self.vehicle.hover_state(self.entry.spawn_altitude)
+            else:  # added to the sticks, so that centred ones fly level at this speed
+                self.base_trim = np.asarray(self._trim_cmd.trim)
+        return self._trim_state, self._trim_cmd
 
     def _launch_state(self):
         """Hand launch: wings level, trimmed at ``launch_speed`` and ``launch_height``."""
@@ -254,7 +343,7 @@ class FDMSource:
             from ..fdm.trim import trim_fixed_wing
 
             e = self.entry
-            tr = trim_fixed_wing(self.vehicle, e.launch_speed, e.launch_height, self.env)
+            tr = trim_fixed_wing(self.base, e.launch_speed, e.launch_height, self.env)
             self._launch_cache = tr.state
         return self._launch_cache
 
@@ -325,13 +414,12 @@ class FDMSource:
             self.state = self._ground_state()
         self.state = eqx.tree_at(lambda s: s.t, self.state, jnp.zeros(()))
         self._sensed = None
-        if self.code is not None:
-            stamp = self.code.stamp
-            self.code.reset()
-            if self.code.stamp != stamp:  # another version of the file
-                self._closed = None
-                self._chunk = jax.jit(self._commanded, static_argnums=(0, 1))
-                self._warm_code()
+        for code in self.codes.values():
+            stamp = code.stamp
+            code.reset()
+            if code.stamp != stamp or id(code) not in self._warm:  # another version of the file
+                self._warm_code(code)
+                self._warm.add(id(code))
         return self.step(ControlFrame(sticks=[0, 0, 0, 0]), 0.0, advance=False)
 
     # -------------------------------------------------------------------- step
@@ -341,7 +429,7 @@ class FDMSource:
             sticks=jnp.asarray(c.sticks, dtype=jnp.float32),
             mode=jnp.asarray(c.mode if self.mode_lock is None else self.mode_lock, jnp.float32),
             trim=jnp.asarray(trim, dtype=jnp.float32),
-            aux=jnp.asarray(c.aux, dtype=jnp.float32),
+            aux=jnp.asarray([*c.aux, *[0.0] * N_AUX][:N_AUX], dtype=jnp.float32),
         )
 
     def step(self, control: ControlFrame, frame_dt: float, advance: bool = True) -> dict:
@@ -363,6 +451,7 @@ class FDMSource:
             _, out = self._peek(self.tune, self.state, cmd, k)
         frame = self._frame(control, self.state, out)
         frame["code"] = None if code is None else code.flag()
+        frame["setup"] = self.setup
         return frame
 
     def _frame(self, control: ControlFrame, state, out) -> dict:
@@ -379,7 +468,11 @@ class FDMSource:
             controls["surfaces"] = [float(x) for x in np.asarray(out["surfaces"])]
         if "motor_speed" in out:
             controls["motors"] = [float(x) for x in np.asarray(out["motor_speed"])]
+        if np.size(out.get("tilts", ())):
+            controls["tilts"] = [float(x) for x in np.asarray(out["tilts"])]
         extra = {}
+        if "wing_share" in out:
+            extra["wing_share"] = round(float(np.asarray(out["wing_share"])), 3)
         for k_ in ("prop_speed", "gear_load", "thrust"):
             if k_ in out:
                 extra[k_] = float(np.asarray(out[k_]))

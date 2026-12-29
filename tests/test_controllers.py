@@ -11,7 +11,7 @@ import pytest
 from aircraftsim.aircraft import REGISTRY, lookup, quad_x250
 from aircraftsim.fdm.types import Command, Environment
 from aircraftsim.fdm.vehicle import step
-from aircraftsim.hangar import controllers, spec, tuning
+from aircraftsim.hangar import controllers, setups, spec, tuning
 from aircraftsim.sources.fdm_source import FDMSource
 from aircraftsim.viz.protocol import ControlFrame
 
@@ -40,8 +40,9 @@ def _changed(design, **kw):
 # ---------------------------------------------------------------------------------- files
 def test_templates_are_the_built_in_gains(quad, built_in):
     for name, lock in (("quad_x250", None), ("quad_x250_acro", 0.0), ("quad_x250_angle", 1.0)):
-        g, got = controllers.gains_for(name, quad.inertia, quad.gains.thrust_max_est)
-        assert got == lock
+        g = controllers.gains(controllers.load(name), quad.gains)
+        book = setups.of(name)
+        assert setups.lock(book, book.first, True) == lock
         for a, b in zip(jax.tree.leaves(g), jax.tree.leaves(quad.gains), strict=True):
             np.testing.assert_allclose(a, b, rtol=1e-6)
     with pytest.raises(ValueError):
@@ -68,22 +69,22 @@ def test_files(built_in):
             controllers.load(bad)
 
 
-def test_choosing(built_in):
-    assert [controllers.chosen(n) for n in ("quad_x250", "quad_x250_acro")] == [
-        "quad_x250", "quad_x250_acro",
-    ]  # fmt: skip
+def test_an_aircraft_uses_shared_values():
+    """A setup names its design and holds only what differs from it."""
     d = controllers.create("Mine")
-    controllers.choose("quad_x250_acro", d.name)
-    assert controllers.chosen("quad_x250_acro") == "mine"
-    assert controllers.chosen("quad_x250") == "quad_x250"
+    book = setups.of("quad_x250_acro")
+    assert book.first.controller == "quad_x250_acro" and setups.design(book.first).mode == "acro"
+    book.setups[0] = book.first.model_copy(update={"controller": "mine", "values": {"p_yaw": 9.0}})
+    setups.save("quad_x250_acro", book)
+    again = setups.of("quad_x250_acro").first
+    assert setups.design(again).p == (*d.p[:2], 9.0)
+    controllers.save(_changed(d, p=(20, 20, 13)))  # reaches everybody who uses it
+    assert setups.design(again).p == (20, 20, 9)
     with pytest.raises(ValueError, match="still used"):
         controllers.delete("mine")
-    controllers.choose("quad_x250_acro", "quad_x250_acro")
+    book.setups[0] = book.first.model_copy(update={"controller": ""})
+    setups.save("quad_x250_acro", book)
     controllers.delete("mine")
-    with pytest.raises(KeyError):
-        controllers.choose("quad_x250", "mine")
-    with pytest.raises(KeyError):
-        controllers.choose("aerosonde", "quad_x250")
 
 
 # ------------------------------------------------------------------------------- analysis
@@ -225,7 +226,7 @@ def test_gradient_with_d(quad):
     assert float(jnp.abs(grad.kd[0])) > 0 and float(jnp.abs(grad.d_tau)) > 0
 
 
-def test_new_values_in_flight_need_no_compiling(built_in):
+def test_new_values_in_flight_need_no_compiling():
     src = FDMSource(REGISTRY["quad_x250"])
     src.reset("air")
     full = ControlFrame(sticks=[1.0, 0, 0, 0.3], mode=0, aux=[0, 0, 1, 0])
@@ -233,11 +234,14 @@ def test_new_values_in_flight_need_no_compiling(built_in):
         f = src.step(full, 1 / 60)
     assert np.degrees(f["omega"][0]) == pytest.approx(600, rel=0.1)
     compiled = src._step._cache_size()
-    src.set_controller(_changed(built_in, rate_max=(300, 300, 300)))
+    slow = {f"rate_max_{a}": 300.0 for a in ("roll", "pitch", "yaw")}
+    two = [spec.Setup(id="slow", title="Slow", values=slow),
+           spec.Setup(id="angle", title="Angle", controller="quad_x250_angle")]  # fmt: skip
+    src.set_book(setups.Book(two, "slow"), "slow")
     for _ in range(30):
         f = src.step(full, 1 / 60)
     assert np.degrees(f["omega"][0]) == pytest.approx(300, rel=0.05)
-    src.set_controller(controllers.load("quad_x250_angle"))  # locked: the switch is ignored
+    src.fly_setup("angle")  # locked: the switch is ignored
     for _ in range(60):
         f = src.step(full, 1 / 60)
     assert f["controls"]["mode"] == 1.0

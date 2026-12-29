@@ -1,6 +1,6 @@
-# Aerosonde UAV (Beard & McLain), editable: where the data come from
+# Aerosonde UAV (Beard & McLain): where the data come from
 
-Written by `tools/make_editable.py`. The built-in aircraft is the reference; this is what a copy of it starts from.
+Written by `tools/make_editable.py` from the same aircraft in Python, which stays the reference for tests.
 
 | What | Source |
 |---|---|
@@ -8,7 +8,7 @@ Written by `tools/make_editable.py`. The built-in aircraft is the reference; thi
 | Shape | drawn to span, wing area and wheel positions of the built-in one. Not the real Aerosonde, which has a pusher propeller and a tail on two booms |
 | Battery | our choice, 12S 10 Ah. The original has a constant voltage |
 
-| | built in | editable |
+| | in Python | here |
 |---|---|---|
 | Weight [kg] | 11 | 11 |
 | Inertia Jx [kg m²] | 0.8244 | 0.8244 |

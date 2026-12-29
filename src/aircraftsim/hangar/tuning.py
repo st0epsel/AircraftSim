@@ -1,7 +1,7 @@
-"""What a controller design does on a quad: step responses of the simulation model, margins of
+"""What a controller design does in hover: step responses of the simulation model, margins of
 the rate loops, damping of the closed loop; and suggested values.
 
-Everything is measured on the real model (``fdm/models/multirotor.py``) in hover. The quad and the
+Everything is measured on the real model (``fdm/models/``) in hover. The aircraft and the
 gains are arguments of the compiled functions, so after the first call a changed value costs a few
 milliseconds. Concept: docs/concepts/rotors-and-propellers.md, section 6."""
 
@@ -17,6 +17,7 @@ import jax.numpy as jnp
 import numpy as np
 from jax.flatten_util import ravel_pytree
 
+from ..fdm.models.airframe import Airframe
 from ..fdm.models.multirotor import Multirotor, rate_curve
 from ..fdm.types import Command, Environment
 from ..fdm.vehicle import Vehicle, step
@@ -33,16 +34,34 @@ OMEGA = np.geomspace(0.5, np.pi / DT, 900)  # [rad/s] up to half the physics rat
 
 
 # --------------------------------------------------------------------------- simulation
-def neutral(v: Multirotor) -> Multirotor:
-    """Without the static values that would make the compiler start again for every quad."""
+Hovering = Multirotor | Airframe
+
+
+def with_gains(v: Hovering, g) -> Hovering:
+    return v.with_gains(g) if isinstance(v, Airframe) else dataclasses.replace(v, gains=g)
+
+
+def neutral(v: Hovering) -> Hovering:
+    """Without the static values that would make the compiler start again for every quad, and with
+    the pilot's mode switch."""
+    if isinstance(v, Airframe):
+        law = dataclasses.replace(v.law, direct=0 * v.law.direct, lock=0 * v.law.lock - 1)
+        return dataclasses.replace(v, name="", law=law)
     return dataclasses.replace(v, name="", mode_lock=None)
 
 
+def _tops(v: Hovering):
+    """Largest thrust of each motor [N]; 0 for those that don't lift."""
+    if isinstance(v, Airframe):
+        return v.top * v.lift
+    return jnp.full(v.n_act, v.gains.thrust_max_est / v.n_act)
+
+
 @eqx.filter_jit
-def _fly(v: Multirotor, sticks, mode):
+def _fly(v: Hovering, sticks, mode):
     """Flights under constant sticks from hover: rates, tilt, command and motor output."""
     env, s0 = Environment.make(), v.hover_state(1000.0)
-    per_rotor = v.gains.thrust_max_est / v.n_act
+    tops = jnp.maximum(_tops(v), 1e-3)
 
     def one(stick, m):
         cmd = Command.make(mode=0.0, throttle=0.0)
@@ -51,7 +70,7 @@ def _fly(v: Multirotor, sticks, mode):
 
         def body(s, _):
             s2, out = step(v, env, s, cmd, KEY, DT)
-            y = (s2.rb.omega, out["euler"], out["rates_des"], out["rotor_thrust_cmd"] / per_rotor)
+            y = (s2.rb.omega, out["euler"], out["rates_des"], out["rotor_thrust_cmd"] / tops)
             return s2, y
 
         return jax.lax.scan(body, s0, None, length=int(T_MAX / DT))[1]
@@ -62,7 +81,7 @@ def _fly(v: Multirotor, sticks, mode):
 class _Cut(Vehicle):
     """The quad with its rate loop cut: the controller sees ``seen`` instead of its gyro."""
 
-    quad: Multirotor
+    quad: Hovering
     seen: jax.Array
 
     def controller(self, s, cmd, dt):
@@ -72,19 +91,22 @@ class _Cut(Vehicle):
         return self.quad.dynamics(*args)
 
 
-def _entries(v: Multirotor, leaves) -> np.ndarray:
+def _entries(v: Hovering, leaves) -> np.ndarray:
     """Which entries of the flat state belong to some parts of it."""
     none = jax.tree.map(jnp.zeros_like, v.hover_state(1000.0))
-    return np.asarray(ravel_pytree(eqx.tree_at(leaves, none, replace_fn=jnp.ones_like))[0]) > 0
+    marked = eqx.tree_at(leaves, none, replace_fn=jnp.ones_like)
+    if isinstance(v, Airframe) and v.prop.battery is not None:  # the charge only falls
+        marked = eqx.tree_at(lambda s: s.ext, marked, marked.ext.at[-1].set(0.0))
+    return np.asarray(ravel_pytree(marked)[0]) > 0
 
 
 # Around hover in Acro mode, attitude and position don't act back on these. Left in, their chain
 # of integrators would only add rounding errors.
-RATES = lambda s: (s.rb.omega, s.act, s.ctrl)
+RATES = lambda s: (s.rb.omega, s.act, s.ctrl, s.ext)
 
 
 @eqx.filter_jit
-def _linear(v: Multirotor):
+def _linear(v: Hovering):
     """One physics step in hover and Acro mode with the rate loop cut, linearised:
     x+ = A x + B seen + C sticks. With the loop closed, ``seen`` is the body rate."""
     env, s0 = Environment.make(), v.hover_state(1000.0)
@@ -99,7 +121,7 @@ def _linear(v: Multirotor):
     return jax.jacfwd(f, (0, 1, 2))(x0, jnp.zeros(3), level)
 
 
-def _closed(d: Design, v: Multirotor) -> dict:
+def _closed(d: Design, v: Hovering) -> dict:
     """Damping in Acro and in Angle mode. Angle mode is closed here instead of linearised: its
     tilt error is smoothed at zero, so the derivative there says nothing."""
     keep = _entries(v, RATES)
@@ -119,12 +141,12 @@ def _closed(d: Design, v: Multirotor) -> dict:
 
 # ---------------------------------------------------------------------- frequency response
 @lru_cache(maxsize=16)
-def _plant(v: Multirotor) -> np.ndarray:
+def _plant(v: ById) -> np.ndarray:
     """Body rate per commanded angular acceleration, for the three axes over ``OMEGA``.
     ``v`` is hashed by identity: the vehicle of a registry entry stays the same object."""
     g = v.v.gains
     unit = dataclasses.replace(g, kp=jnp.ones_like(g.kp), ki=0 * g.ki, kd=0 * g.kd)
-    a, b, _ = (np.asarray(m, float) for m in _linear(dataclasses.replace(v.v, gains=unit)))
+    a, b, _ = (np.asarray(m, float) for m in _linear(with_gains(v.v, unit)))
     keep = _entries(v.v, RATES)
     a, b = a[np.ix_(keep, keep)], b[keep]
     z = np.exp(1j * OMEGA * DT)[:, None, None]
@@ -137,7 +159,7 @@ def _plant(v: Multirotor) -> np.ndarray:
 class ById:
     """Makes a vehicle usable as the key of a cache."""
 
-    def __init__(self, v: Multirotor):
+    def __init__(self, v: Hovering):
         self.v = v
 
     def __eq__(self, other):
@@ -147,7 +169,17 @@ class ById:
         return id(self.v)
 
 
-def plant(v: Multirotor) -> np.ndarray:
+@lru_cache(maxsize=16)
+def _neutral(v: ById) -> Hovering:
+    return neutral(v.v)
+
+
+def _still(v: Hovering) -> Hovering:
+    """``neutral``, the same object every time, for the caches."""
+    return _neutral(ById(v))
+
+
+def plant(v: Hovering) -> np.ndarray:
     return _plant(ById(v))
 
 
@@ -220,7 +252,7 @@ def _metrics(t: np.ndarray, y: np.ndarray, goal: float) -> dict:
     }
 
 
-def _responses(d: Design, v: Multirotor) -> dict:
+def _responses(d: Design, v: Hovering) -> dict:
     sticks, modes, goals = [], [], []
     for full in (False, True):
         for k in range(3):
@@ -236,6 +268,7 @@ def _responses(d: Design, v: Multirotor) -> dict:
     omega, euler, _, motors = (
         np.asarray(x, float) for x in _fly(v, jnp.asarray(sticks, dtype), jnp.asarray(modes, dtype))
     )
+    motors = motors[..., np.asarray(_tops(v)) > 0]
     lag = float(v.motor_tau)  # slow motors, slow answers
     t_rate, t_tilt = np.clip(25 * lag, 0.6, 1.5), np.clip(50 * lag, 1.2, T_MAX)
     out = {}
@@ -258,9 +291,10 @@ def _responses(d: Design, v: Multirotor) -> dict:
     return out
 
 
-def analyse(d: Design, vehicle: Multirotor) -> dict:
+def analyse(d: Design, vehicle: Hovering) -> dict:
     """All the designer shows about a design on a quad."""
-    v = neutral(dataclasses.replace(vehicle, gains=gains(d, vehicle.gains)))
+    vehicle = _still(vehicle)
+    v = with_gains(vehicle, gains(d, vehicle.gains))
     g = plant(vehicle)
     loops = {a: margins(pid(d.p[k], d.i[k], d.d[k], d.d_tau) * g[k]) for k, a in enumerate(AXES)}
     out = {
@@ -335,10 +369,10 @@ def _yaw(g, w: float, tau: float, d_tau: float):
     return p, p * w / 5, 0.0
 
 
-def suggest(d: Design, vehicle: Multirotor, quickness: float) -> Design:
+def suggest(d: Design, vehicle: Hovering, quickness: float) -> Design:
     """New P, I, D and angle strength. ``quickness`` from 0 (gentle) to 1 (quick)."""
     q = min(1.0, max(0.0, quickness))
-    tau, g = float(vehicle.motor_tau), plant(vehicle)
+    tau, g = float(vehicle.motor_tau), plant(_still(vehicle))
     want = 0.25 * 4**q / tau
     roll, w_roll = _fastest(g[0], want, d.d_tau, True)
     pitch, w_pitch = (roll, w_roll) if d.linked else _fastest(g[1], want, d.d_tau, True)

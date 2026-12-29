@@ -57,6 +57,8 @@ class Shape:
     edges: tuple = ()  # (n, 3) the leading edges
     ends: np.ndarray = field(default_factory=nothing)  # triangles at the ends of control surfaces
     gap: float = 0.0  # [mm] beside them
+    ahead: tuple = (1.0, 0.0, 0.0)  # the usual direction of flight, for refining the mesh
+    around: bool = False  # without a wing: the wind comes from every side in turn
 
 
 @dataclass(frozen=True)

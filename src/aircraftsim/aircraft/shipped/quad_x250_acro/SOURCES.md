@@ -1,15 +1,16 @@
-# 250-class quadrotor, Acro only, editable: where the data come from
+# 250-class quadrotor, Acro only: where the data come from
 
-Written by `tools/make_editable.py`. The built-in aircraft is the reference; this is what a copy of it starts from.
+Written by `tools/make_editable.py` from the same aircraft in Python, which stays the reference for tests.
 
 | What | Source |
 |---|---|
 | Weight, balance, inertia, size | the built-in quad |
 | Motors and propellers | fitted: they give the built-in quad's thrust, top speed and lag with a full battery. Choose real ones from the catalogue to see what those do |
 | ESCs, battery, camera | real parts from the catalogue. The built-in quad's battery never runs empty; here the thrust falls as the battery empties |
-| Drag | typical for the size, scaled with the length of the arms, as in the original |
+| Model | a simple frame with a canopy, no real product |
+| Drag | typical for the size, as in the original: it doesn't follow from the model. As soon as the shape is changed, the silhouettes of the model give the drag |
 
-| | built in | editable |
+| | in Python | here |
 |---|---|---|
 | Weight [kg] | 0.6 | 0.6 |
 | Inertia Jx [kg m²] | 0.003 | 0.003 |

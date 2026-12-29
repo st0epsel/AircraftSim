@@ -9,7 +9,11 @@ from collections import namedtuple
 #: channel: {field: number of values}
 FIELDS = {
     "time": {"t": 1, "dt": 1},
-    "rc": {k: 1 for k in ("roll", "pitch", "yaw", "throttle", "mode", "arm", "flaps", "brake")},
+    "rc": {
+        **{k: 1 for k in ("roll", "pitch", "yaw", "throttle", "mode", "arm", "flaps", "brake")},
+        "transition": 1,
+        "aux": 6,
+    },
     "imu": {"gyro": 3, "accel": 3},
     "attitude": {"quat": 4, "euler": 3},
     "position": {"ned": 3, "height": 1},

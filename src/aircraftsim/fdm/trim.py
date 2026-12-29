@@ -28,6 +28,12 @@ def _n_props(vehicle) -> int:
     return getattr(vehicle, "n_props", 1)
 
 
+def _gains(vehicle):
+    """Of wing flight; an aircraft that can hover, too, has others besides."""
+    law = getattr(vehicle, "law", None)
+    return vehicle.gains if law is None else law.wing
+
+
 class TrimResult(eqx.Module):
     state: SimState
     act_cmd: Array  # [da, de, dr, df, throttle], virtual surfaces (before any mixer)
@@ -37,15 +43,16 @@ class TrimResult(eqx.Module):
     iterations: int = eqx.field(static=True)
 
     def command(self, vehicle) -> Command:
-        """Manual-mode command (sticks centred + trim offsets) that holds this trim."""
-        g = vehicle.gains
+        """Manual-mode command (sticks centred + trim offsets) that holds this trim. The switch
+        for the transition stands on wing flight, for aircraft that also hover."""
+        g = _gains(vehicle)
         da, de, dr, _, thr = (self.act_cmd[i] for i in range(5))
         trim = jnp.stack([da / g.da_max, -de / g.de_max, -dr / g.dr_max])
         return Command(
             sticks=jnp.stack([0.0 * thr, 0.0 * thr, 0.0 * thr, thr]),
             mode=jnp.zeros(()),
             trim=trim,
-            aux=jnp.array([0.0, 0.0, 1.0, 0.0]),
+            aux=jnp.array([0.0, 0.0, 1.0, 1.0]),
         )
 
 
@@ -58,9 +65,12 @@ def _fw_state(vehicle, z, airspeed, altitude, env: Environment, heading):
     pos = jnp.stack([0.0 * alpha, 0.0 * alpha, -(altitude - env.origin_alt) + 0.0 * alpha])
     rb = RigidBodyState(pos, vel, quat, jnp.zeros(3))
     surf_v = jnp.stack([da, de, dr, 0.0 * da])  # virtual surfaces [da, de, dr, df]
-    act = vehicle.mix_surfaces(surf_v)  # physical actuators (identity unless mixed)
+    if hasattr(vehicle, "trim_act"):  # with the motors' ESCs
+        act = act_cmd = vehicle.trim_act(surf_v, thr)
+    else:
+        act = vehicle.mix_surfaces(surf_v)  # physical actuators (identity unless mixed)
+        act_cmd = jnp.concatenate([act, thr[None]])
     s = vehicle.make_state(rb, act=act, ext=vehicle.trim_ext(z[6:]))
-    act_cmd = jnp.concatenate([act, thr[None]])
     return s, act_cmd, jnp.concatenate([surf_v, thr[None]])
 
 

@@ -2,7 +2,7 @@
 (``aircraftsim fly``) and the header ``X-AircraftSim``, which pages of other sites can't send.
 
 GET    /api/hangar                         own aircraft, finished or not
-POST   /api/hangar                         new one {title, kind}
+POST   /api/hangar                         new one {title, start}; start: empty or quad
 GET    /api/hangar/{name}                  everything the editor shows
 PUT    /api/hangar/{name}                  save the spec
 DELETE /api/hangar/{name}
@@ -21,10 +21,9 @@ GET    /api/parts/uiuc                     names of all propellers in the UIUC d
 POST   /api/parts/uiuc/{name}              download one of them
 POST   /api/parts/ballast                  own weight {name, mass, keep}
 POST   /api/parts/propeller                own propeller {name, diameter, pitch, text | points}
-GET    /api/controllers                    all designs, and the quads with the one each uses
-POST   /api/controllers                    new one {title, from}: a copy of another design
-GET/PUT/DELETE /api/controllers/{name}     one design; saving also reaches a quad in flight
-POST   /api/controllers/choose             {aircraft, controller}
+GET    /api/controllers                    shared hover values that control setups start from
+POST   /api/controllers                    new one {title, from} or {title, design}
+GET/PUT/DELETE /api/controllers/{name}     one of them; saving also reaches aircraft in flight
 POST   /api/controllers/analyse            step responses and margins of {design} on {aircraft}
 POST   /api/controllers/suggest            values for {design} on {aircraft}, {quickness} 0..1
 """
@@ -46,8 +45,8 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from pydantic import ValidationError
 
-from ..aircraft import REGISTRY, lookup
-from ..hangar import build, controllers, importer, jobs, parts, ranges, tuning
+from ..aircraft import lookup
+from ..hangar import build, controllers, hover, importer, jobs, parts, ranges, setups, tuning
 from ..hangar import spec as store
 from ..hangar.mass import body_properties
 from ..hangar.stl import Mesh, render_buffers
@@ -55,7 +54,7 @@ from ..hangar.tunnel import openfoam, sweep
 
 log = logging.getLogger("aircraftsim.hangar")
 Json = Annotated[dict, Body()]
-RESERVED = {*REGISTRY, "jsbsim_c172p", "parts", "controllers"}
+RESERVED = {"jsbsim_c172p", "parts", "controllers", "setups"}
 
 
 def readable(e: Exception) -> str:
@@ -85,7 +84,7 @@ def guarded(fn):
 
 
 # --------------------------------------------------------------------------------- content
-@lru_cache(maxsize=16)
+@lru_cache(maxsize=48)
 def _bodies(name: str, version: str) -> list[dict]:
     mesh, out = store.load_mesh(name), []
     for i in range(len(mesh)):
@@ -188,6 +187,31 @@ def _stick_moves(spec, cg) -> dict:
     }
 
 
+def _motor_moves(name: str, spec) -> list[dict]:
+    """What roll, pitch and yaw do to every motor, as soon as the aircraft can fly exactly so."""
+    vehicle = None
+    if spec.hovers:
+        try:
+            vehicle = lookup(name).extra["base"]
+        except (ValueError, KeyError, OSError):
+            pass
+    return build.motor_moves(spec, vehicle)
+
+
+def _tilt_angles(spec) -> dict:
+    """Mount id -> [degrees in hover, in wing flight], as its servo turns it."""
+    if not spec.of("tilt"):
+        return {}
+    at, ids = hover.tilts(spec), [m.id for m in hover.servos(spec)]
+    one = lambda m, k: round(float(np.degrees(at[k][ids.index(hover.leader(spec, m).id)])), 1)
+    return {m.id: [one(m, "hover"), one(m, "wing")] for m in spec.of("tilt")}
+
+
+def _origin(name: str) -> dict:
+    """Whether it comes with the program, and whether there is a changed version of it."""
+    return {"shipped": store.shipped(name), "changed": not store.original(name)}
+
+
 def state(name: str, spec=None) -> dict:
     """Everything that follows from a spec."""
     spec = spec or store.load(name)
@@ -197,9 +221,10 @@ def state(name: str, spec=None) -> dict:
     cg = report.get("cg")
     source = store.folder(name) / "source"
     drag = None
-    if spec.kind == "multirotor" and mesh is not None and len(spec.of("motor")) == 4:
+    if spec.hovers and not spec.glides and mesh is not None:
         measured = store.load_aero(name, "tunnel") or {}
-        drag = {"estimate": build.drag_areas(spec, mesh, None).tolist(),
+        given = store.load_aero(name, "estimate")
+        drag = {"estimate": build.drag_areas(spec, mesh, given).tolist(),
                 "tunnel": measured.get("drag_area")}  # fmt: skip
     cut, uncut = build.cut_version(spec, mesh), ""
     if cut:
@@ -222,7 +247,11 @@ def state(name: str, spec=None) -> dict:
         "hosts": {s.id: build.host(spec, mesh, s) for s in spec.surfaces if s.body is None}
         if mesh is not None
         else {},
-        "motors": build.motor_moves(spec),
+        "motors": _motor_moves(name, spec),
+        "outputs": setups.outputs(spec),
+        "tilts": _tilt_angles(spec),
+        "hovers": spec.hovers,
+        "glides": spec.glides,
         "tips": importer.tips(mesh).round(5).tolist() if mesh is not None else [],
         "files": sorted(p.name for p in source.glob("*") if p.suffix.lower() == ".stl"),
     }
@@ -230,6 +259,13 @@ def state(name: str, spec=None) -> dict:
 
 @lru_cache(maxsize=64)
 def _summary(name: str, version: tuple) -> dict:
+    try:  # one that flies is built already
+        e = lookup(name)
+        return {"name": name, "title": e.title, "kind": e.kind, "hovers": e.hovers,
+                "glides": e.glides, "ready": True, "visual": e.visual, "problems": [],
+                "damaged": False, "description": e.description}  # fmt: skip
+    except (ValueError, KeyError, OSError):
+        pass
     try:
         spec, mesh = store.load(name), store.load_mesh(name)
     except (ValueError, OSError) as e:
@@ -239,11 +275,12 @@ def _summary(name: str, version: tuple) -> dict:
     report = build.report(spec, mesh)
     visual = None
     try:
-        if mesh is not None or spec.kind == "multirotor":
+        if mesh is not None or spec.hovers:
             visual = build.visual(spec, mesh, np.array(report.get("cg", (0.0, 0.0, 0.0))))
     except ValueError:
         pass
-    return {"name": name, "title": spec.title, "kind": spec.kind, "ready": report["ready"],
+    return {"name": name, "title": spec.title, "kind": spec.kind, "hovers": spec.hovers,
+            "glides": spec.glides, "ready": report["ready"],
             "visual": visual, "problems": report["problems"], "damaged": False,
             "description": spec.description}  # fmt: skip
 
@@ -264,9 +301,6 @@ def create_router(session=None) -> APIRouter:
             raise HTTPException(403, "view only: start 'aircraftsim fly' to change aircraft")
         if request.headers.get("x-aircraftsim") is None:
             raise HTTPException(403, "missing header X-AircraftSim")
-        name = request.path_params.get("name", "")
-        if store.shipped(name) and not request.url.path.endswith("/duplicate"):
-            raise HTTPException(403, "comes with the program: make a copy to change it")
 
     def idle(name: str):
         if running.busy(name):
@@ -277,7 +311,7 @@ def create_router(session=None) -> APIRouter:
     def all_aircraft():
         return {
             "editable": session is not None,
-            "aircraft": [_summary(n, store.version(n)) for n in store.names()],
+            "aircraft": [_summary(n, store.version(n)) | _origin(n) for n in store.names()],
         }
 
     @api.post("/hangar")
@@ -286,24 +320,25 @@ def create_router(session=None) -> APIRouter:
         may_write(request)
         title = str(data.get("title", "")).strip() or "New aircraft"
         name = store.free_name(title, RESERVED)
-        if data.get("kind") == "multirotor":
-            spec = importer.sample_quad(name, title)
+        if data.get("start") == "quad":
+            importer.new_quad(name, title)
         else:
-            spec = store.Spec(name=name, title=title)
-        store.save(spec)
+            store.save(store.Spec(name=name, title=title))
         return state(name)
 
     @api.get("/hangar/{name}")
     @guarded
     def read(name: str):
-        return state(name) | {"job": running.state(name), "editable": session is not None}
+        return (state(name) | _origin(name)
+                | {"job": running.state(name), "editable": session is not None})  # fmt: skip
 
     @api.put("/hangar/{name}")
     @guarded
     def write(name: str, request: Request, data: Json):
         may_write(request)
         old = store.load(name)
-        spec = store.Spec.model_validate({**data, "name": name, "source": old.source.model_dump()})
+        kept = old.model_dump(include={"source", "setups", "setup"})  # these have their own routes
+        spec = store.Spec.model_validate({**data, "name": name, **kept})
         if len(spec.bodies) != len(old.bodies):
             raise ValueError("the model was imported again meanwhile: please reload the page")
         if any(b.computed for b in spec.bodies):
@@ -316,6 +351,8 @@ def create_router(session=None) -> APIRouter:
     @guarded
     def remove(name: str, request: Request):
         may_write(request)
+        if store.original(name):
+            raise HTTPException(403, "comes with the program and is as it came")
         running.stop(name)
         store.delete(name)
         return {"deleted": name}
@@ -324,7 +361,7 @@ def create_router(session=None) -> APIRouter:
     @guarded
     def duplicate(name: str, request: Request, data: Json):
         may_write(request)
-        title = str(data.get("title", "")).strip() or f"{store.source_title(name)} (copy)"
+        title = str(data.get("title", "")).strip() or f"{store.load(name).title} (copy)"
         return {"name": store.duplicate(name, title[:80], RESERVED).name}
 
     # ------------------------------------------------------------------------------ model
@@ -513,48 +550,41 @@ def create_router(session=None) -> APIRouter:
             str(data.get("name", "")), float(data.get("mass", 0)), bool(data.get("keep"))
         )
 
-    # ------------------------------------------------------------------ quad controllers
+    # ------------------------------------------------------------------- hover values
     def apply():
         if session is not None:
-            session.refresh_controllers()
+            session.refresh_setups()
 
     @api.get("/controllers")
     @guarded
     def designs():
         built_in, out = controllers.templates(), []
-        titles = controllers.quads()
-        users = {q: controllers.chosen(q) for q in titles}
         for name in [*built_in, *controllers.names()]:
             try:
                 d = controllers.load(name)
             except (ValueError, OSError) as e:
                 out.append({"name": name, "title": name, "damaged": readable(e), "used_by": []})
                 continue
-            used = [titles[q] for q, c in users.items() if c == name]
+            used = [*controllers.used_by(name).values()]
             out.append(d.model_dump() | {"built_in": name in built_in, "used_by": used})
-        quads = [{"name": q, "title": titles[q], "controller": c} for q, c in users.items()]
-        return {"editable": session is not None, "controllers": out, "quads": quads}
+        return {"editable": session is not None, "controllers": out}
 
     @api.post("/controllers")
     @guarded
     def new_design(request: Request, data: Json):
         may_write(request)
         title = str(data.get("title", "")).strip() or "My controller"
-        return controllers.create(title, str(data.get("from") or controllers.DEFAULT)).model_dump()
-
-    @api.post("/controllers/choose")
-    @guarded
-    def choose(request: Request, data: Json):
-        may_write(request)
-        controllers.choose(str(data.get("aircraft", "")), str(data.get("controller", "")))
-        apply()
-        return designs()
+        start = str(data.get("from") or controllers.DEFAULT)
+        if data.get("design"):
+            start = controllers.Design.model_validate(data["design"])
+        return controllers.create(title, start).model_dump()
 
     def _on_quad(data: dict):
         entry = lookup(str(data.get("aircraft", "")))
-        if entry.kind != "multirotor":
-            raise ValueError("the controller designer is for quads")
-        return controllers.Design.model_validate(data.get("design")), _vehicle(entry)
+        if not entry.hovers:
+            raise ValueError("these values are for aircraft that can hover")
+        v = entry.extra.get("base") or _vehicle(entry)
+        return controllers.Design.model_validate(data.get("design")), v
 
     @api.post("/controllers/analyse")
     @guarded
@@ -618,6 +648,8 @@ def _job_args(data: dict) -> list[str]:
             raise ValueError("unknown control surface")
         if test.get("speed"):
             out.append(f"--speed={float(test['speed']):g}")
+        if test.get("tilt") is not None:
+            out.append(f"--tilt={float(test['tilt']):g}")
         if test.get("whole"):
             out.append("--whole")
         out += ["--deflect", *(f"{i}={d:g}" for i, d in turn.items())]

@@ -85,4 +85,4 @@ Charge in %, voltage and current, in all three displays, and only for aircraft w
 | Simple thrust: linear in the throttle and, if wanted, in the airspeed | done (`LinearDrive`), aeroplanes only | — |
 | Slipstream over movable surfaces | done, `Δq = T/A` | over the fixed wing: only if flight data show the need |
 | Quad: battery limits rotor speed, computed motor lag | done (`RotorSupply`) | inflow effects, see the [rotor page](rotors-and-propellers.md) |
-| Batteries for the built-in aircraft | constant voltage | later |
+| Batteries for all aircraft | done, except the Cessna and other simple thrust units | — |

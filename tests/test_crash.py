@@ -6,7 +6,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from aircraftsim.aircraft import REGISTRY
+from aircraftsim.aircraft import REGISTRY, lookup
 from aircraftsim.fdm.rigid_body import RigidBodyState
 from aircraftsim.fdm.rotations import quat_from_euler, quat_to_dcm
 from aircraftsim.fdm.types import Command, Environment
@@ -15,6 +15,7 @@ from aircraftsim.sim.crash import CrashDetector, CrashLimits, contact_peaks
 from aircraftsim.sources.fdm_source import FDMSource
 from aircraftsim.viz.protocol import ControlFrame
 
+VTOL = ("winged_quad", "tiltrotor")
 LIM = CrashLimits(names=("wheel", "tip"), gear=(True, False), vn_gear=2.0, vn_structure=1.0,
                   load_factor=5.0)  # fmt: skip
 
@@ -54,7 +55,7 @@ def test_detector_criteria(vn, load, reason):
 def _drop(name, height, euler=(0.0, 0.0, 0.0), seconds=1.0):
     """Drop a vehicle from rest with its lowest contact point ``height`` above the ground;
     returns the detector events and the frames' peak gear sink speed."""
-    src = FDMSource(REGISTRY[name], frame_hz=60.0)
+    src = FDMSource(lookup(name), frame_hz=60.0)
     v = src.vehicle
     q = quat_from_euler(*euler)
     pts_ned_z = (np.asarray(v.contacts.points) @ np.asarray(quat_to_dcm(q)).T)[:, 2]
@@ -134,16 +135,16 @@ def gear_level_pitch(vehicle, gear) -> float:
 
 
 @pytest.mark.parametrize("attitude", ["level fuselage", "all gear together"])
-@pytest.mark.parametrize("name", ["aerosonde", "quad_x250", "c172p", "flying_wing"])
+@pytest.mark.parametrize("name", ["aerosonde", "quad_x250", "c172p", "flying_wing", *VTOL])
 def test_sink_rate_governs_gear_touchdowns(name, attitude):
     """A drop just below the gear's sink limit is a touchdown, just above it a hard landing:
     the load-factor backstop must not fire first (keeps the limits consistent). Checked with
     the fuselage level and in the attitude where all gear hit at once (largest load spike)."""
-    lim = REGISTRY[name].crash
+    lim = lookup(name).crash
     g = 9.80665
     th = 0.0
     if attitude == "all gear together":
-        th = gear_level_pitch(REGISTRY[name].build(), lim.gear)
+        th = gear_level_pitch(lookup(name).build(), lim.gear)
     _, _, det = _drop(name, (0.85 * lim.vn_gear) ** 2 / (2 * g), euler=(0.0, th, 0.0))
     assert det.crash is None, det.crash
     _, _, det = _drop(name, (1.25 * lim.vn_gear) ** 2 / (2 * g), euler=(0.0, th, 0.0))
