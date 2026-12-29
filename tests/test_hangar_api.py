@@ -133,6 +133,19 @@ def test_an_own_aircraft_can_not_replace_a_built_in_one(client):
     assert client.post("/api/hangar", json={"title": "Aerosonde"}).json()["name"] == "aerosonde_2"
 
 
+def test_a_shipped_aircraft_can_only_be_copied(client):
+    listed = {v["name"]: v for v in client.session.hello()["vehicles"]}
+    assert listed["ultra_stick"]["copy"] and not listed["ultra_stick"]["own"]
+    assert not listed["aerosonde"]["copy"]
+    assert client.get("/api/hangar").json()["aircraft"] == []
+    data = client.get("/api/hangar/ultra_stick").json()["spec"]
+    assert client.put("/api/hangar/ultra_stick", json=data).status_code == 403
+    assert client.delete("/api/hangar/ultra_stick").status_code == 403
+    new = client.post("/api/hangar/ultra_stick/duplicate", json={}).json()["name"]
+    assert [a["name"] for a in client.get("/api/hangar").json()["aircraft"]] == [new]
+    assert client.delete(f"/api/hangar/{new}").status_code == 200
+
+
 def test_bad_input_is_refused(client, hangar):
     client.post("/api/hangar", json={"title": "A"})
     put = lambda f, data: client.put(f"/api/hangar/a/files/{f}", content=data)
@@ -248,7 +261,10 @@ def test_battery_in_the_frame_and_endless_mode(client, hangar):
     hello = session.hello()
     assert [v["name"] for v in hello["vehicles"] if v.get("own")] == ["quad"]
     session.handle({"type": "vehicle", "name": "quad"})
-    failed = next(m for m in session.tick() if m.get("failed"))
+    for _ in range(500):
+        if failed := next((m for m in session.tick() if m.get("failed")), None):
+            break
+        time.sleep(0.01)
     assert failed["failed"] == "quad" and failed["current"] == "quad"
 
 

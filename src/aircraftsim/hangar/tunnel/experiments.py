@@ -1,0 +1,216 @@
+"""Which points the wind tunnel computes, in which order, and from which earlier flow each starts
+(docs/concepts/wind-tunnel.md, sections 2 and 3).
+
+Below the stall the flow doesn't remember how it came about. There a point starts from the most
+similar one, whatever is quickest: the speed before at the same angle, a neighbouring angle, or
+another deflection. Near the stall it does remember. There a point is reached the way an aircraft
+gets there: from the angle just below, on the same mesh and at the same speed."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
+
+import numpy as np
+
+from ..spec import Experiment, Experiments, Spec, Surface
+from ..surfaces import hinge_axis
+from .base import SolverError
+
+FIRST = 4.0  # [deg] where a series starts: attached flow, already with lift
+STALL = 10.0  # [deg] from here on the way to a point counts
+ALPHA = (-8, -4, 0, 2, 4, 6, 8, 10, 12, 14, 16, 20)
+SIDE_ALPHA, SIDE_BETA = (0, 6, 12), (5, 10, 20)
+DEFLECT, DEFLECT_ALPHA = 10.0, 4  # one run per kind of surface
+TABLE_DELTA, TABLE_ALPHA = (10, 20, -10, -20), (0, 8, 14)  # the full table
+MOST = 600  # points
+
+
+@dataclass(frozen=True)
+class Task:
+    shape: str  # "half", "full", "half s1+10 s2+10", ...
+    alpha: float
+    beta: float = 0.0
+    deflect: tuple = ()  # ((surface id, degrees), ...)
+    speed: float | None = None  # [m/s] None: the cruise speed
+    down: bool = False  # reached from a larger angle, for the hysteresis of the stall
+    start: str | None = None  # id of the point whose flow it starts from
+
+    @property
+    def id(self) -> str:
+        out = f"{self.shape} a{self.alpha:g} b{self.beta:g}"
+        return out + (f" v{self.speed:g}" if self.speed else "") + (" down" if self.down else "")
+
+    def says(self, names: dict[str, str]) -> str:
+        out = f"{self.alpha:g}° angle of attack"
+        if self.beta:
+            out += f", {self.beta:g}° sideslip"
+        if self.speed:
+            out += f", {self.speed:g} m/s"
+        if self.deflect:
+            out += ", " + " and ".join(f"{names.get(i, i)} at {d:g}°" for i, d in self.deflect)
+        return out + (", from above" if self.down else "")
+
+
+# ---------------------------------------------------------------------------------- shapes
+def kinds(spec: Spec, even: bool) -> list[list[Surface]]:
+    """Control surfaces, left and right partner together."""
+    left, out = list(spec.surfaces), []
+    while left:
+        s = left.pop(0)
+        group = [s]
+        if even:
+            mine = np.array(s.hinge) * np.array([1, -1, 1])
+            for o in left:
+                other = np.array(o.hinge)
+                if min(np.abs(mine - other).max(), np.abs(mine[::-1] - other).max()) < 0.01:
+                    group.append(o)
+                    left.remove(o)
+                    break
+        out.append(group)
+    return out
+
+
+def upright(s: Surface) -> bool:
+    return abs(hinge_axis(np.array(s.hinge[0]), np.array(s.hinge[1]))[1]) < 0.3
+
+
+def right_one(group: list[Surface]) -> Surface:
+    return max(group, key=lambda s: s.hinge[0][1] + s.hinge[1][1])
+
+
+def shape_name(spec: Spec, even: bool, deflect=(), beta: float = 0.0, whole=False) -> str:
+    """Name of the shape with these deflections. Half of it is enough if everything is the same
+    on both sides; that holds for flaps in pairs, but not for rudders."""
+    deg = {i: d for i, d in deflect if d}
+    if even and not beta and not whole:
+        same = all(
+            len(g) == 2 and not upright(g[0]) and deg.get(g[0].id) == deg.get(g[1].id)
+            for g in kinds(spec, True) if any(s.id in deg for s in g)
+        )  # fmt: skip
+    else:
+        same = False
+    return " ".join(["half" if same else "full", *(f"{i}{d:+g}" for i, d in deg.items())])
+
+
+# -------------------------------------------------------------------------------- the rows
+def default_rows(spec: Spec, even: bool, full: bool = False) -> Experiments:
+    """The sweep that a table to fly with needs."""
+    rows = [Experiment(alpha=list(ALPHA))]
+    if not full:
+        for g in kinds(spec, even):
+            rows.append(Experiment(alpha=[DEFLECT_ALPHA], deflect={s.id: DEFLECT for s in g}))
+    side = SIDE_BETA if even else tuple(k * b for b in SIDE_BETA for k in (1, -1))
+    rows.append(Experiment(alpha=list(SIDE_ALPHA), beta=list(side)))
+    if full:
+        if even:  # the same mesh as with one surface deflected
+            rows.append(Experiment(alpha=list(TABLE_ALPHA), whole=True))
+        for g in kinds(spec, even):
+            rows += [Experiment(alpha=list(TABLE_ALPHA), deflect={right_one(g).id: d})
+                     for d in TABLE_DELTA]  # fmt: skip
+    return Experiments(rows=rows)
+
+
+def rows_of(spec: Spec, even: bool, full: bool = False) -> Experiments:
+    return default_rows(spec, even, full) if full or not spec.experiments else spec.experiments
+
+
+def plan(spec: Spec, even: bool, full: bool = False, cruise: float = 15.0,
+         everything: bool = False) -> list[Task]:  # fmt: skip
+    """All points in the order they are computed. ``everything``: with those switched off."""
+    if spec.kind == "multirotor":
+        return [Task("quad", 0), Task("quad", 0, 90), Task("quad", 90)]
+    ex, known = rows_of(spec, even, full), {s.id for s in spec.surfaces}
+    tasks: dict[str, Task] = {}
+    for row in ex.rows:
+        if not row.on:
+            continue
+        turn = tuple((i, float(d)) for i, d in sorted(row.deflect.items()) if d and i in known)
+        for v in row.speeds or [None]:
+            v = None if v is None or abs(v / cruise - 1) < 0.005 else float(v)
+            for b in row.beta:
+                shape = shape_name(spec, even, turn, b, row.whole)
+                for a in row.alpha:
+                    t = Task(shape, float(a), float(b), turn, v)
+                    tasks.setdefault(t.id, t)
+    if ex.down:  # back from the largest angle, where the way counts
+        for t in list(tasks.values()):
+            top = max(o.alpha for o in tasks.values() if _series(o) == _series(t))
+            if STALL - 4 <= t.alpha < top and top > STALL:
+                t = replace(t, down=True)
+                tasks[t.id] = t
+    if len(tasks) > MOST:
+        raise SolverError(f"{len(tasks)} points are too many: {MOST} at most")
+    out = arrange(tasks.values(), cruise)
+    return out if everything else arrange([t for t in out if t.id not in ex.off], cruise)
+
+
+# ------------------------------------------------------------------------------- the order
+def _series(t: Task) -> tuple:
+    return t.shape, t.beta, t.speed
+
+
+def _stalls(alpha: float) -> bool:
+    return abs(alpha) > STALL
+
+
+def may_start(t: Task, o: Task, cruise: float) -> bool:
+    """Can ``t`` start from the flow of ``o`` without getting a wrong history?"""
+    if o.down and not t.down:
+        return False
+    if not _stalls(t.alpha) and not t.down:
+        return not _stalls(o.alpha)
+    same = o.shape == t.shape and o.beta == t.beta
+    same &= abs((o.speed or cruise) / (t.speed or cruise) - 1) < 0.01
+    if t.down:
+        return same and o.alpha > t.alpha
+    return same and 0 <= o.alpha * np.sign(t.alpha) <= abs(t.alpha)
+
+
+def distance(t: Task, o: Task, cruise: float) -> float:
+    """How different two flows are; roughly in degrees."""
+    a, b = dict(t.deflect), dict(o.deflect)
+    turn = sum(abs(a.get(i, 0) - b.get(i, 0)) for i in {*a, *b})
+    speed = abs(np.log((t.speed or cruise) / (o.speed or cruise)))
+    mesh = 1.0 if t.shape != o.shape else 0.0
+    return abs(t.alpha - o.alpha) + abs(t.beta - o.beta) + 0.2 * turn + 0.5 * speed + mesh
+
+
+def arrange(tasks: Iterable[Task], cruise: float) -> list[Task]:
+    """Order and starting point. Shape by shape, since each needs a mesh; the first ones first."""
+    tasks = [replace(t, start=None) for t in tasks]
+    shapes = list(dict.fromkeys(t.shape for t in tasks))
+    v = lambda t: t.speed or cruise
+    rank = {}
+    for t in tasks:
+        if not _stalls(t.alpha) and not t.down:  # angle by angle, speeds rising
+            up = t.alpha >= FIRST
+            rank[t.id] = (0, not up, abs(t.alpha - FIRST), v(t))
+        elif not t.down:  # speed by speed, angles growing
+            rank[t.id] = (1, t.alpha < 0, v(t), abs(t.alpha))
+        else:
+            rank[t.id] = (2, 0, v(t), -t.alpha)
+    beta = lambda t: (abs(t.beta), t.beta < 0)
+    tasks.sort(key=lambda t: (shapes.index(t.shape), *beta(t), *rank[t.id]))
+    out: list[Task] = []
+    for t in tasks:
+        known = [o for o in out if may_start(t, o, cruise)]
+        if known:  # among equals the latest one
+            best = min(reversed(known), key=lambda o: distance(t, o, cruise))
+            t = replace(t, start=best.id)
+        out.append(t)
+    return out
+
+
+def straight_enough(points: list[tuple[float, float, float, float]]) -> list[float]:
+    """Angles that could be left out: lift, drag and moment lie where their neighbours say.
+    ``points``: (alpha, CL, CD, Cm), of one series."""
+    out, points = [], sorted(points)
+    for (a0, *p), (a, *q), (a1, *r) in zip(points[:-2], points[1:-1], points[2:], strict=True):
+        if _stalls(a1) or _stalls(a0) or out and out[-1] == a0:
+            continue
+        s = (a - a0) / (a1 - a0)
+        off = [abs(y - (1 - s) * x - s * z) for x, y, z in zip(p, q, r, strict=True)]
+        if off[0] < 0.01 and off[1] < 0.001 and off[2] < 0.004:
+            out.append(a)
+    return out

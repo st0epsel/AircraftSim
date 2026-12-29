@@ -18,7 +18,7 @@ import shutil
 import tempfile
 import threading
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -136,6 +136,7 @@ class Surface(Model):
     body: int | None = None
     wing: int | None = None  # the lifting body it belongs to; None: the nearest one
     hinge: tuple[Vec3, Vec3]
+    gap: float = Field(1.0, ge=0, le=20)  # [mm] beside both ends, if it is drawn (``solids``)
     up: float = Field(20.0, ge=0, le=60)  # travel, trailing edge up (fins: to the left)
     down: float = Field(20.0, ge=0, le=60)
     speed: float = Field(400.0, gt=1, le=5000)  # [deg/s]
@@ -187,6 +188,15 @@ class Facing(Model):
     finer: int = Field(ge=0, le=5)  # halvings of the surface's cells
 
 
+class Stall(Model):
+    """Finer cells where the flow may separate: the rear part of every lifting surface."""
+
+    finer: int = Field(1, ge=0, le=4)  # halvings of the surface's cells
+    start: float = Field(0.3, ge=0, le=0.9)  # from here to the trailing edge [chords]
+    height: float = Field(0.15, gt=0, le=1)  # above the skin [chords of that surface]
+    below: bool = False  # the lower side of the main wing too; others always have both
+
+
 class Grid(Model):
     """The wind tunnel's mesh (docs/concepts/wind-tunnel.md, section 4): a coarse global mesh,
     halved in steps until the surface, and further where faces look into the wind or away from
@@ -200,8 +210,10 @@ class Grid(Model):
     )
     rear: list[Facing] = Field([Facing(angle=45, finer=2)], max_length=2)
     trailing: int = Field(3, ge=0, le=6)  # halvings along trailing edges and in thin places
+    ends: int = Field(4, ge=0, le=6)  # halvings at the ends of control surfaces cut out of a wing
     sharp: int = Field(1, ge=0, le=5)  # halvings along other sharp edges
     shells: list[Shell] = Field([], max_length=8)
+    stall: Stall | None = None
     between: int = Field(3, ge=1, le=10)  # cells of one size before the next size
     wake: int = Field(3, ge=0, le=10)  # doublings in the wake, compared with the surface
     wake_length: float = Field(2.5, ge=0, le=40)  # [chords] behind the aircraft
@@ -222,6 +234,28 @@ class Grid(Model):
         return self.base / 2**self.steps
 
 
+Angle = Annotated[float, Field(ge=-90, le=90, allow_inf_nan=False)]
+
+
+class Experiment(Model):
+    """A row of wind-tunnel points: every angle at every sideslip and speed."""
+
+    on: bool = True
+    alpha: list[Angle] = Field(min_length=1, max_length=60)
+    beta: list[Angle] = Field([0.0], min_length=1, max_length=30)
+    speeds: list[Annotated[float, Field(ge=1, le=150)]] = Field([], max_length=12)  # []: cruise
+    deflect: dict[str, Annotated[float, Field(ge=-60, le=60)]] = {}  # surface id -> degrees
+    whole: bool = False  # the whole aircraft, also where half of it would do
+
+
+class Experiments(Model):
+    """What the wind tunnel computes (docs/concepts/wind-tunnel.md, section 2)."""
+
+    rows: list[Experiment] = Field([], max_length=60)
+    off: list[str] = Field([], max_length=2000)  # ids of single points that are left out
+    down: bool = False  # near the stall also on the way back, to see its hysteresis
+
+
 class Spec(Model):
     format: int = 2  # 1: lights at the wing tips came by themselves, now they are parts
     name: str
@@ -238,6 +272,7 @@ class Spec(Model):
     cruise_speed: float | None = Field(None, gt=1, le=150)  # None: from the wing loading
     aero: Literal["estimate", "tunnel"] = "estimate"
     grid: Grid | None = None  # own mesh of the wind tunnel, beside the ready-made ones
+    experiments: Experiments | None = None  # None: the default sweep
 
     @model_validator(mode="after")
     def _consistent(self):
@@ -261,6 +296,18 @@ def slug(title: str) -> str:
     return s or "aircraft"
 
 
+#: Aircraft that come with the program, in the same format; they can be copied but not changed.
+SHIPPED = Path(__file__).parents[1] / "aircraft" / "shipped"
+
+
+def shipped(name: str) -> bool:
+    return valid_name(name) and (SHIPPED / name / "aircraft.json").is_file()
+
+
+def shipped_names() -> list[str]:
+    return sorted(p.parent.name for p in SHIPPED.glob("*/aircraft.json"))
+
+
 def valid_name(name: str) -> bool:
     return bool(re.fullmatch(r"[a-z0-9][a-z0-9_]{0,47}", name))
 
@@ -268,21 +315,23 @@ def valid_name(name: str) -> bool:
 def folder(name: str) -> Path:
     if not valid_name(name):
         raise KeyError(name)
-    return _root / name
+    return SHIPPED / name if shipped(name) else _root / name
 
 
 def names() -> list[str]:
     if not _root.is_dir():
         return []
     return sorted(
-        p.name for p in _root.iterdir() if valid_name(p.name) and (p / "aircraft.json").is_file()
+        p.name
+        for p in _root.iterdir()
+        if valid_name(p.name) and (p / "aircraft.json").is_file() and not shipped(p.name)
     )
 
 
 def free_name(title: str, taken=()) -> str:
     base, k = slug(title), 2
     name = base
-    while name in taken or (_root / name).exists():
+    while name in taken or shipped(name) or (_root / name).exists():
         name, k = f"{base}_{k}", k + 1
     return name
 
@@ -319,6 +368,8 @@ def load(name: str) -> Spec:
 
 
 def save(spec: Spec):
+    if shipped(spec.name):
+        raise ValueError("this aircraft comes with the program: make a copy to change it")
     with _lock:
         write_text(folder(spec.name) / "aircraft.json", spec.model_dump_json(indent=1))
 
@@ -337,7 +388,9 @@ def duplicate(name: str, title: str, taken=()) -> Spec:
     with _lock:
         spec = load(name)
         new = free_name(title, taken)
-        shutil.copytree(folder(name), folder(new), ignore=shutil.ignore_patterns("*.tmp", "cfd"))
+        shutil.copytree(
+            folder(name), folder(new), ignore=shutil.ignore_patterns("*.tmp", "cfd", "*.md")
+        )
         spec = spec.model_copy(update={"name": new, "title": title})
         save(spec)
         return spec
@@ -347,7 +400,7 @@ def delete(name: str):
     """Remove an aircraft for good. Only ever a folder directly inside the hangar."""
     with _lock:
         path = folder(name)
-        if not (path / "aircraft.json").is_file() or path.is_symlink():
+        if shipped(name) or not (path / "aircraft.json").is_file() or path.is_symlink():
             raise KeyError(name)
         shutil.rmtree(path)
 

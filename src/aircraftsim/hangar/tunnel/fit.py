@@ -37,7 +37,43 @@ def _at(table: np.ndarray, grids: list, where: list[float]) -> np.ndarray:
     return table
 
 
+def split_speeds(points: list[dict]) -> tuple[float | None, list[dict], dict[float, list[dict]]]:
+    """The main speed (the one with most angles of attack), its points, and the straight ones at
+    each other speed. The way back from the stall is only for looking at."""
+    points = [p for p in points if not p.get("down")]
+    plain = [p for p in points if not p["beta"] and not p["deflect"]]
+    count: dict[float | None, int] = {}
+    for p in plain or points:
+        count[p.get("speed")] = count.get(p.get("speed"), 0) + 1
+    main = max(count, key=lambda v: count[v])
+    others: dict[float, list[dict]] = {}
+    for p in plain:
+        if p.get("speed") != main:
+            others.setdefault(p["speed"], []).append(p)
+    return main, [p for p in points if p.get("speed") == main], others
+
+
+def _by_speed(est, base, a, main, others) -> dict | None:
+    """What changes with the speed: lift, drag and moments over the angle of attack, compared with
+    the main speed. Friction and separation depend on it; the rest hardly."""
+    rows = {main: np.zeros((len(a), 6))}
+    for v, points in others.items():
+        if len(points) < 2:
+            continue
+        x = [p["alpha"] for p in points]
+        off = np.array([np.array(p["k"]) - _at(base, [a], [p["alpha"]]) for p in points])
+        weights = [1.0 if p.get("settled", True) else UNSETTLED for p in points]
+        rows[v] = smooth(a, x, off, weights)
+        if est["symmetric"]:
+            rows[v][:, 1::2] = 0.0
+    if len(rows) < 2:
+        return None
+    speeds = sorted(rows)
+    return {"speeds": speeds, "change": np.round([rows[v] for v in speeds], 6).tolist()}
+
+
 def fit(est: dict, points: list[dict]) -> dict:
+    main, points, others = split_speeds(points)
     a = np.array(est["alpha_deg"], float)
     b = np.array(est["beta_deg"], float)
     d = np.array(est["delta_deg"], float)
@@ -90,6 +126,8 @@ def fit(est: dict, points: list[dict]) -> dict:
                 e = np.array([np.interp(size, known, [v[c] for v in values]) for c in range(6)])
                 new[i, j] += e * (ODD if sign < 0 else 1.0)
 
+    by_speed = _by_speed(est, new[:, j0], a, main, others)
+
     # --- damping: proportional to the lift slope of the real wing
     use = (a >= -4) & (a <= 6)
     slope = lambda t: np.polyfit(a[use], t[use, j0, 2], 1)[0]
@@ -110,7 +148,8 @@ def fit(est: dict, points: list[dict]) -> dict:
             "their values are averages."
         )
     mine = [{"alpha": p["alpha"], "k": p["k"], "settled": p.get("settled", True)}
-            for p in sorted(straight, key=lambda p: p["alpha"])]  # fmt: skip
+            | ({"speed": p["speed"]} if "speed" in p else {})
+            for p in sorted(sum(others.values(), straight), key=lambda p: p["alpha"])]  # fmt: skip
     return est | {
         "source": "tunnel",
         "static": np.round(new, 6).tolist(),
@@ -120,6 +159,8 @@ def fit(est: dict, points: list[dict]) -> dict:
         "points": mine,
         "factors": factors,
         "slope_ratio": round(ratio, 3),
+        "speed": main,
+        "by_speed": by_speed,
     }
 
 

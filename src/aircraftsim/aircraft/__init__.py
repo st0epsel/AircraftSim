@@ -136,7 +136,7 @@ def _registry() -> dict[str, AircraftEntry]:
 REGISTRY = _registry()
 
 
-@lru_cache(maxsize=8)
+@lru_cache(maxsize=16)
 def _own(name: str, version: tuple) -> AircraftEntry:
     from ..hangar.build import entry
 
@@ -144,13 +144,14 @@ def _own(name: str, version: tuple) -> AircraftEntry:
 
 
 def lookup(name: str) -> AircraftEntry:
-    """A built-in aircraft or one from the hangar (built again when its files have changed).
+    """A built-in aircraft, one that is shipped in the hangar's format (``aircraft/shipped``), or
+    one of the user's own (built again when its files have changed).
     ``KeyError`` if there is none, ``hangar.build.BuildError`` if it can't fly yet."""
     if name in REGISTRY:
         return REGISTRY[name]
     from ..hangar import spec
 
-    if not spec.valid_name(name) or name not in spec.names():
+    if not spec.valid_name(name) or not (spec.shipped(name) or name in spec.names()):
         raise KeyError(name)
     return _own(name, spec.version(name))
 
@@ -160,7 +161,7 @@ def entries() -> list[AircraftEntry]:
     from ..hangar import spec
 
     out = list(REGISTRY.values())
-    for name in spec.names():
+    for name in (*spec.shipped_names(), *spec.names()):
         try:
             out.append(lookup(name))
         except (ValueError, KeyError, OSError):  # unfinished, or a damaged file

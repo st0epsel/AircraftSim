@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from aircraftsim.aircraft import REGISTRY
+from aircraftsim.aircraft import lookup
 from aircraftsim.app.live import LiveSession
 from aircraftsim.sim.gates import Gate, GateDetector
 from aircraftsim.sim.obstacles import ObstacleDetector
@@ -24,7 +24,7 @@ from aircraftsim.sim.race import (
 )
 from aircraftsim.sim.worlds import WORLDS, World, make_course
 from aircraftsim.viz.protocol import ControlFrame, VehicleInfo
-from aircraftsim.viz.recorder import Recorder, write_batch
+from aircraftsim.viz.recorder import Recorder, load_log, write_batch
 from aircraftsim.viz.runs import RunStore
 from aircraftsim.viz.server import create_app
 
@@ -159,7 +159,7 @@ def test_course_line_crosses_every_gate_squarely(world):
 def test_every_course_is_clear_for_its_aircraft(world):
     """The computed line of every suited aircraft is a successful run without a strike."""
     for name in world.suits:
-        e = REGISTRY[name.removeprefix("jsbsim_")]
+        e = lookup(name.removeprefix("jsbsim_"))
         run = guide_run(world.gates, e.kind, e.cruise_speed, rate_hz=60.0)
         span = e.visual.get("span") or 3 * e.visual["arm"]
         assert world.gates[0].width > 1.2 * span, name
@@ -363,13 +363,34 @@ def test_session_strike_and_practice_are_not_stored(session):
     assert s.runs.runs("row") == []
 
 
+def test_a_race_is_recorded_from_the_start_gate(session, tmp_path):
+    s = session
+    s.handle({"type": "record", "value": True})
+    assert s.recorder is not None  # it stands in the start gate
+    s.handle({"type": "reset", "spawn": "air"})
+    assert s.recorder is None
+    drive(s, 0.6)  # 12 of the 15 m to the gate
+    assert s.recorder is None
+    drive(s, 2.4)
+    path = s.recorder.path
+    s.handle({"type": "reset", "spawn": "air"})
+    ep = load_log(path)["episodes"][0]
+    assert (
+        ep["pos"][0][0] < 0.5
+        and 0 <= ep["t"][0] < 0.03
+        and math.isclose(ep["t"][-1], 2.25, abs_tol=0.04)
+    )
+    entry = next(e for e in s.runs.recordings() if e["name"] == path.name)
+    assert math.isclose(entry["duration"], 2.25, abs_tol=0.04) and entry["crash"] == ""
+
+
 def test_start_gate_only_where_it_fits(session, monkeypatch):
     s = session
     monkeypatch.setitem(RowSource.info.visual, "span", 3.5)  # the opening is 4 m wide
     assert s.spawns() == ["air"]
     s.handle({"type": "reset", "spawn": "gate"})
     assert s.spawn == "air"
-    s.handle({"type": "vehicle", "name": "fake", "spawn": "air"})
+    s.select("fake", "air")
     monkeypatch.setitem(RowSource.info.visual, "span", 1.0)
     s.handle({"type": "world", "name": "flat"})
     assert s.spawn == "air" and s.race is None and "race" not in s.last_frame

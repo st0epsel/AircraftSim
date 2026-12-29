@@ -4,16 +4,18 @@ import * as THREE from "three";
 import { OrbitControls } from "three/OrbitControls";
 import { nedToThreeArr, quatNedToThree, nedToThree } from "../frames.js";
 import { buildVehicle } from "../models.js";
-import { indexAt } from "../store.js";
+import { TrajStore, indexAt } from "../store.js";
+import { WorldModel } from "../world.js";
 
 function label(text, color = "#cfd6e2") {
   const c = document.createElement("canvas");
-  c.width = 256; c.height = 64;
-  const g = c.getContext("2d");
-  g.font = "bold 34px sans-serif"; g.fillStyle = color; g.textAlign = "center"; g.textBaseline = "middle";
-  g.fillText(text, 128, 32);
+  const g = c.getContext("2d"), font = "bold 34px sans-serif";
+  g.font = font;
+  c.width = Math.max(256, Math.ceil(g.measureText(text).width) + 16); c.height = 64;
+  g.font = font; g.fillStyle = color; g.textAlign = "center"; g.textBaseline = "middle";
+  g.fillText(text, c.width / 2, 32);
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false }));
-  s.userData.aspect = 4;
+  s.userData.aspect = c.width / c.height;
   return s;
 }
 
@@ -31,6 +33,7 @@ export class CubeView {
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = true;
     this.scene.add(new THREE.HemisphereLight("#ffffff", "#334", 2.0));
+    this.map = new WorldModel(this.scene, { model: true });
     this.group = new THREE.Group();
     this.scene.add(this.group);
     this.markers = new THREE.Group();
@@ -41,6 +44,9 @@ export class CubeView {
     new ResizeObserver(() => this.resize()).observe(canvas);
     this.resize();
   }
+
+  setWorld(world) { this.map.set(world); }
+  setMap(share) { this.map.setOpacity(share); }
 
   resize() {
     const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
@@ -53,13 +59,13 @@ export class CubeView {
   rebuild() {
     const eps = this.store.episodes();
     this.scene.remove(this.group);
-    this.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+    this.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.isSprite) { o.material.map.dispose(); o.material.dispose(); } });
     this.group = new THREE.Group();
     this.scene.add(this.group);
     this.eps = eps;
     this.builtVersion = this.store.version;
     if (!eps.length) { this.info.textContent = "Nothing selected: tick a trajectory in the list."; return; }
-    const box = new THREE.Box3();
+    const box = new THREE.Box3(), crashes = [];
     for (const ep of eps) {
       const arr = new Float32Array(ep.pos.length * 3);
       ep.pos.forEach((p, i) => nedToThreeArr(p, arr, 3 * i));
@@ -67,8 +73,14 @@ export class CubeView {
       geo.setAttribute("position", new THREE.BufferAttribute(arr, 3));
       geo.computeBoundingBox();
       box.union(geo.boundingBox);
-      const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: ep.color }));
-      this.group.add(line);
+      const line = (from, to, look = {}) => {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute("position", new THREE.BufferAttribute(arr.subarray(3 * from, 3 * to), 3));
+        this.group.add(new THREE.Line(g, new THREE.LineBasicMaterial({ color: ep.color, ...look })));
+      };
+      line(0, ep.end);
+      if (ep.end < ep.pos.length) line(Math.max(0, ep.end - 1), ep.pos.length, { transparent: true, opacity: 0.25 });
+      if (ep.crash) crashes.push(ep.crash);
       // Start marker
       const s = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 8), new THREE.MeshBasicMaterial({ color: ep.color }));
       s.position.set(arr[0], arr[1], arr[2]);
@@ -95,6 +107,15 @@ export class CubeView {
     lbl("N ↑", c.x, 0, box.min.z - m * 0.04);
     lbl("E →", box.max.x + m * 0.05, 0, c.z);
     lbl(`${box.max.y.toFixed(0)} m`, box.min.x, box.max.y, box.min.z);
+    for (const crash of crashes) {
+      const at = nedToThree(crash.pos), cross = label("✕", "#ff3b30");
+      cross.position.copy(at); cross.scale.set(m * 0.16, m * 0.04, 1); cross.renderOrder = 10;
+      this.group.add(cross);
+      if (crashes.length > 8) continue; // too many to read
+      const s = label(TrajStore.reason(crash), "#ff8a80");
+      s.position.set(at.x, at.y + m * 0.028, at.z); s.scale.set(m * 0.019 * s.userData.aspect, m * 0.019, 1); s.renderOrder = 10;
+      this.group.add(s);
+    }
     this.info.textContent = `Drag to turn, wheel to zoom · box ${size.z.toFixed(0)} m N × ${size.x.toFixed(0)} m E × ${size.y.toFixed(0)} m up`;
     if (!this.fitted) this.fit();
   }

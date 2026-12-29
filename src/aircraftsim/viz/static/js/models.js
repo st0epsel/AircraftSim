@@ -3,7 +3,7 @@
 // mapped into three.js with FRD_TO_THREE once.
 import * as THREE from "three";
 import { FRD_TO_THREE, partQuat } from "./frames.js";
-import { Hinged, cutFlap, loadMesh } from "./meshes.js";
+import { Hinged, loadCut, loadMesh } from "./meshes.js";
 
 function box(sx, sy, sz, mat, x = 0, y = 0, z = 0) {
   const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
@@ -152,19 +152,19 @@ function meshModel(v) {
     all.add(box(3 * s, s, s, new THREE.MeshBasicMaterial({ color: i ? "#30ff60" : "#ff3030" }), ...p));
   });
   const hinges = (v.surfaces || []).map(() => null);
-  g.userData.ready = loadMesh(v.name, v.version).then((bodies) => {
+  // (Without the cut, for example of a deleted aircraft, the surfaces just don't move.)
+  g.userData.ready = Promise.all([loadMesh(v.name, v.version), loadCut(v.name, v.cut).catch(() => new Map())]).then(([bodies, cut]) => {
     const own = new Map();
     (v.surfaces || []).forEach((s, i) => { if (s.body !== null && bodies[s.body]) own.set(s.body, i); });
     bodies.forEach(({ geometry }, i) => {
-      (v.surfaces || []).forEach((s, j) => { // drawn on this body: cut out of it
-        const cut = s.body === null && s.wing === i && s.b ? cutFlap(geometry, [s.a, s.b], Math.abs(s.axis[1]) <= 0.3) : null;
-        if (!cut) return;
-        const m = new THREE.Mesh(cut.flap, moving);
+      (v.surfaces || []).forEach((s, j) => { // drawn on this body
+        if (s.body !== null || s.wing !== i || !cut.has(s.id)) return;
+        const m = new THREE.Mesh(cut.get(s.id), moving);
         m.castShadow = true;
         hinges[j] = new Hinged(m, s.a, s.axis);
         all.add(hinges[j].pivot);
-        geometry = cut.rest;
       });
+      geometry = cut.get(`body ${i}`) || geometry;
       const m = new THREE.Mesh(geometry, own.has(i) ? moving : skin);
       m.castShadow = true;
       if (!own.has(i)) return all.add(m);

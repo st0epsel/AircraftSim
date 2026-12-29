@@ -9,9 +9,11 @@ A **world** is what surrounds the aircraft: obstacles, [gates](gates.md), decora
 | World | Contents | Course made for |
 |---|---|---|
 | `flat` | grass field, 800 × 30 m runway, trees; a one-room building and a flagpole for scale | no gates |
-| `gates` | the same field with a wide loop of gates; a good place to learn | flying wing, Aerosonde, quads |
-| `canyon` | winding gorge of rock walls with three rock bridges to fly under and four rock needles to avoid | flying wing, Aerosonde, quads |
-| `city` | blocks of towers and houses, 40 m wide streets, a sky bridge, an arch behind the finish | flying wing, Aerosonde, quads |
+| `gates` | the same field with a wide loop of gates; a good place to learn | small aeroplanes, quads |
+| `canyon` | winding gorge of rock walls with three rock bridges to fly under and four rock needles to avoid | small aeroplanes, quads |
+| `coast` | cliffs on the right, sea with rock stacks on the left, a natural arch to fly through, a lighthouse, a ship at anchor | small aeroplanes, quads |
+| `alpine` | river valley between mountains: pines, a viaduct and a cable car to fly under, a dam to climb over, a lake | small aeroplanes, quads |
+| `city` | blocks of towers and houses, 40 m wide streets, a sky bridge, an arch behind the finish | small aeroplanes, quads |
 | `hall` | open-roofed warehouse, 60 × 46 m, with shelves, pillars and roof beams | quads only |
 | `airrace` | wide circuit between 130 m high pylons | C172P, Aerosonde |
 
@@ -19,22 +21,27 @@ A **world** is what surrounds the aircraft: obstacles, [gates](gates.md), decora
 - **Flagpole:** 8 m high, 10 cm thick, at N 50 / E 21, with a hanging 2 × 2 m Swiss flag. The flag is decoration and cannot be hit.
 - **Trees** are decoration too.
 
+*Small aeroplanes* are the Aerosonde, the flying wing and the three [shipped aircraft](aircraft-editor.md#8-shipped-aircraft): Ultra Stick, racing wing and pylon racer.
+
 Every world except `flat` has a [race course](races.md): a start gate, intermediate gates and a finish gate.
 
 | Course | Gates (with start and finish) | Opening [m] | Length [m] | Tightest turn [m] | Time of the computed line |
 |---|---|---|---|---|---|
 | `gates` | 6 | 8 × 5 | 966 | 131 | wing 69 s, Aerosonde 39 s, quad 81 s |
 | `canyon` | 9 | 9 × 6 | 1105 | 110 | wing 79 s, Aerosonde 44 s, quad 92 s |
+| `coast` | 9 | 9 × 6 | 1254 | 129 | Aerosonde 50 s, Ultra Stick 74 s, racing wing 60 s, pylon racer 50 s |
+| `alpine` | 9 | 9 × 6 | 1189 | 120 | Aerosonde 48 s, Ultra Stick 70 s, racing wing 57 s, pylon racer 48 s |
 | `city` | 10 | 9 × 6 | 799 | 49 | wing 57 s, Aerosonde 32 s, quad 67 s |
 | `hall` | 8 | 2.4 × 1.8 | 179 | 4 | quad 30 s |
 | `airrace` | 7 | 45 × 28 | 4518 | 496 | C172P 90 s, Aerosonde 181 s |
 
 - A turn of radius *r* at speed *V* needs a bank angle of atan(*V*²/(*g r*)). The tightest combination is the Aerosonde in the city: 25 m/s and 49 m need 53° of bank.
+- **The canyon sets the measure** for the coast and the valley: bends of at least 110 m radius, climbs below 9°, gates of 9 × 6 m, at least 18 m of room beside the line. Single obstacles may stand closer, but not nearer than 5.5 m. A test checks this.
 - The course line keeps at least 3 m from every obstacle. A test flies the computed line of every suited aircraft through every course without a strike.
 - Any aircraft can be flown in any world. The start screen says when the course was not made for the chosen one.
 - The positions are provisional, because a good course depends on the aircraft's type and power.
 
-Canyon walls and city blocks are generated from a fixed random seed, so they are the same every time. In the canyon, the city and the hall, walls can block the view of the ground-pilot camera.
+Rock walls, forest and city blocks are generated from a fixed random seed, so they are the same every time. In the canyon, the city and the hall, walls can block the view of the ground-pilot camera.
 
 ## 2. Obstacles
 
@@ -45,7 +52,7 @@ Obstacles are built from two **primitives**, given in NED metres:
 | `Box` | centre, size (along, across, vertical), yaw about the vertical |
 | `Cylinder` | centre of the base, radius, height; always vertical |
 
-The building is a list of wall boxes with gaps for the door and the windows. A gate's frame is four boxes ([`Gate.bar_boxes`](../../src/aircraftsim/sim/gates.py)). The viewer draws exactly the shapes that are tested, so what you see is what you can hit.
+The building is a list of wall boxes with gaps for the door and the windows. A gate's frame is four boxes ([`Gate.bar_boxes`](../../src/aircraftsim/sim/gates.py)). The viewer draws exactly the shapes that are tested, so what you see is what you can hit. The exception are pines: they are tested as cylinders but drawn with a pointed top. Beach and river (`World.patches`) are colour on the flat ground, so water carries an aircraft like land does.
 
 ## 3. Strike detection
 
@@ -78,9 +85,9 @@ Two limits to keep in mind:
 
 | Concept | Code today | Target / open |
 |---|---|---|
-| Six worlds, selectable in the viewer and with `--world` | done | terrain that is not flat: **open** |
+| Eight worlds, selectable in the viewer and with `--world` | done | terrain that is not flat: **open** |
 | Building, flagpole and gate frames raise the crash flag | done (`sim/obstacles.py`, tested) | physical collision: later |
-| Five race courses, checked with the computed line | done, provisional positions | courses from a file or an editor: **open** |
+| Seven race courses, checked with the computed line | done, provisional positions | courses from a file or an editor: **open** |
 | Trees | decoration only | could become cylinders |
 | Terrain heightfield in `Environment` | not built | section 4 |
 | Signed distances as training costs | not built | section 4 |

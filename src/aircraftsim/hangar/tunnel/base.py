@@ -18,6 +18,11 @@ from .picture import Picture
 RHO, NU = 1.225, 1.46e-5  # air at 15 degrees C, sea level
 
 
+def nothing() -> np.ndarray:
+    """No triangles."""
+    return np.zeros((0, 3, 3))
+
+
 class SolverError(ValueError):
     """The solver can't do this; the message is for the user."""
 
@@ -49,7 +54,19 @@ class Shape:
     span: float
     chord: float
     point: tuple[float, float, float]  # moments are about this point
-    edges: tuple = ()  # (n, 3) lines that need a finer mesh: the leading edges
+    edges: tuple = ()  # (n, 3) the leading edges
+    ends: np.ndarray = field(default_factory=nothing)  # triangles at the ends of control surfaces
+    gap: float = 0.0  # [mm] beside them
+
+
+@dataclass(frozen=True)
+class Start:
+    """An earlier point whose flow a new one starts from. The solver was told to ``keep`` it."""
+
+    folder: Path  # of its shape
+    name: str
+    flow: Flow  # what it was computed for
+    half: bool
 
 
 @dataclass
@@ -78,11 +95,19 @@ class Solver(Protocol):
         """Get ready for a shape, or find out that this was done before. Returns facts about the
         mesh for the record. Raises ``SolverError``."""
 
-    def run(self, shape: Shape, folder: Path, flow: Flow, progress: Progress) -> Result:
-        """Compute one point. May start from the previous one in the same folder."""
+    def run(self, shape: Shape, folder: Path, flow: Flow, progress: Progress,
+            start: Start | None = None) -> Result:  # fmt: skip
+        """Compute one point, from rest or from the flow of an earlier one."""
 
-    def clean(self, folder: Path):
-        """Delete what is only needed to compute more points."""
+    def keep(self, folder: Path, name: str | None, only: set[str]):
+        """Keep the flow of the point just computed under a name, and of the others kept before
+        only those named."""
+
+    def kept(self, folder: Path) -> set[str]:
+        """Names of the flows that can be started from."""
+
+    def ready(self, shape: Shape, folder: Path) -> bool:
+        """Is this shape prepared already?"""
 
 
 def lift_and_drag(history: np.ndarray, shape: Shape, flow: Flow) -> tuple[np.ndarray, np.ndarray]:
@@ -108,6 +133,6 @@ def coefficients(r: Result, shape: Shape, flow: Flow) -> list[float]:
 
 
 __all__ = [
-    "NU", "RHO", "Flow", "Progress", "Result", "Shape", "Solver", "SolverError", "asdict",
+    "NU", "RHO", "Flow", "Progress", "Result", "Shape", "Solver", "SolverError", "Start", "asdict",
     "coefficients", "lift_and_drag",
 ]  # fmt: skip

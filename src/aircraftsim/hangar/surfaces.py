@@ -104,7 +104,8 @@ def edge_lines(tri: np.ndarray, step: float, from_y: float = -np.inf) -> tuple:
         before = np.zeros((0, 2, 3))
         for v in at:
             hit = (p.min(1) < v) & (p.max(1) > v)
-            ends = _outlines(cut(tri[hit], axis, v), normal[hit], axis, side)
+            found = _outlines(cut(tri[hit], axis, v), normal[hit], axis, side)
+            ends = np.array([x[:2] for x in found]).reshape(-1, 2, 3)
             if axis == 2:
                 ends = ends[ends[:, :, 1].mean(1) > from_y - step]  # with a fin in the middle
             for k, out in enumerate((lead, trail)):
@@ -130,10 +131,11 @@ def _followed(lines: list) -> np.ndarray:
     return x[[not s or tuple(p) in starts for s, p in zip(single, x[:, 1], strict=True)]]
 
 
-def _outlines(seg: np.ndarray, normal: np.ndarray, axis: int, side: int) -> np.ndarray:
-    """Front and rear end (n, 2, 3) of each closed outline that looks like a wing's section."""
+def _outlines(seg: np.ndarray, normal: np.ndarray, axis: int, side: int) -> list[tuple]:
+    """Each closed outline that looks like a wing's section: its front and rear end, and which of
+    the segments belong to it. ``normal``: sizes of the components, for every segment."""
     if not len(seg):
-        return np.zeros((0, 2, 3))
+        return []
     p = seg.reshape(-1, 3)
     tree = cKDTree(p)
     pairs = tree.query_pairs(2e-6, output_type="ndarray")
@@ -161,8 +163,93 @@ def _outlines(seg: np.ndarray, normal: np.ndarray, axis: int, side: int) -> np.n
         le, te = (r[near].mean(0) for near in (r[:, 0] > x0 - 0.002 * length,
                                                r[:, 0] < x1 + 0.002 * length))  # fmt: skip
         le[0], te[0] = x0, x1
-        out.append([le, te])
-    return np.array(out).reshape(-1, 2, 3)
+        out.append((le, te, mine))
+    return out
+
+
+@dataclass
+class Rows:
+    """One lifting surface as the stall sees it: sections that follow each other along the span."""
+
+    upright: bool  # a fin, or the steeper kind of V-tail
+    chord: float  # mean [m]
+    area: float  # [m²]
+    width: float  # along the span [m]
+    seg: np.ndarray  # (n, 2, 3) pieces of the outlines
+    at: np.ndarray  # (n,) where on the chord they are, 0 in front, 1 at the rear
+    up: np.ndarray  # (n,) upwards part of the outward normal
+    main: bool = False
+
+    @classmethod
+    def of(cls, upright: bool, gap: float, sections: list[_Section]) -> Rows:
+        """``gap``: distance of the sections."""
+        chord = np.array([s.le[0] - s.te[0] for s in sections])
+        at = [(s.le[0] - s.seg[:, :, 0].mean(1)) / c for s, c in zip(sections, chord, strict=True)]
+        up = -np.concatenate([s.normal[:, 2] for s in sections])
+        return cls(upright, float(np.average(chord, weights=chord)), float(chord.sum() * gap),
+                   gap * len({s.k for s in sections}), np.concatenate([s.seg for s in sections]),
+                   np.concatenate(at), up)  # fmt: skip
+
+
+def lifting_rows(tri: np.ndarray, step: float) -> list[Rows]:
+    """Wings, tails, fins and winglets, in separate bodies or in one piece, found by their
+    sections as in ``edge_lines``. The largest surface that lies flat is the main wing, with its
+    other half if the fuselage is in between. ``tri`` has its normals outwards."""
+    if not len(tri):
+        return []
+    normal = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    normal = normal / np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-30)
+    out, chord = [], 0.0  # chord: that of the main wing, once it is known
+    for axis, side in ((1, 2), (2, 1)):  # first what lies flat
+        p = tri[:, :, axis]
+        lo, hi = p.min(), p.max()
+        n = max(2, int((hi - lo) / step))
+        gap, sections = (hi - lo) / n, []
+        for k, v in enumerate(lo + (np.arange(n) + 0.47) * gap):
+            hit = (p.min(1) < v) & (p.max(1) > v)
+            seg, nn = cut(tri[hit], axis, v), normal[hit]
+            for le, te, mine in _outlines(seg, np.abs(nn), axis, side):
+                sections.append(_Section(k, le, te, seg[mine], nn[mine]))
+        # Slices of a long fuselage look like sections, too, but make a narrow surface. They go
+        # first, for the tail often ends where the fuselage ends.
+        parts = _joined(sections, 4 * gap, te=False)
+        rows = [Rows.of(axis == 2, gap, x) for x in parts]
+        if axis == 1 and rows:
+            chord = max(rows, key=lambda r: r.area * r.width).chord
+        slim = [r.width < 0.3 * r.chord and r.chord > 1.3 * chord for r in rows]
+        sections = [s for x, bad in zip(parts, slim, strict=True) if not bad for s in x]
+        # Behind a hinge line, or beside a control surface, only one of the two edges goes on.
+        for x in _joined(sections, 4 * gap):
+            if len({s.k for s in x}) >= 3:  # otherwise the corner of something
+                out.append(Rows.of(axis == 2, gap, x))
+    flat = [r for r in out if not r.upright]
+    if flat:
+        most = max(flat, key=lambda r: r.area * r.width).area
+        for r in flat:
+            r.main = bool(r.area > 0.5 * most and r.width > 0.3 * r.chord)
+    return out
+
+
+@dataclass
+class _Section:
+    k: int  # number of the plane
+    le: np.ndarray
+    te: np.ndarray
+    seg: np.ndarray
+    normal: np.ndarray
+
+
+def _joined(sections: list[_Section], near: float, te: bool = True) -> list[list[_Section]]:
+    """Sections that belong to one surface: neighbours with the same leading edge, or also with
+    the same trailing edge."""
+    if not sections:
+        return []
+    k = np.array([s.k for s in sections])
+    ends = [np.array([s.le for s in sections])] + te * [np.array([s.te for s in sections])]
+    same = [np.linalg.norm(x[:, None] - x[None], axis=2) < near for x in ends]
+    link = (np.abs(k[:, None] - k[None]) <= 2) & np.any(same, axis=0)
+    label = connected_components(coo_matrix(link), False)[1]
+    return [[sections[i] for i in np.flatnonzero(label == g)] for g in np.unique(label)]
 
 
 def section(seg: np.ndarray, side: int):
@@ -313,78 +400,6 @@ def rotate(p: np.ndarray, hinge, rad) -> np.ndarray:
     u, r, rad = hinge_axis(a, b), p - a, np.asarray(rad)[..., None]
     along = np.sum(r * u, axis=-1, keepdims=True) * u
     return a + r * np.cos(rad) + np.cross(u, r) * np.sin(rad) + along * (1 - np.cos(rad))
-
-
-def bend(tri: np.ndarray, hinge, deg: float) -> np.ndarray:
-    """A body with the control surface that is drawn on it deflected: everything behind the hinge
-    line, between its two ends, turns about it. (The viewer shows the same part: ``cutFlap`` in
-    meshes.js.) The skin stays closed. It bends over a strip as long as the wing is thick there,
-    and beside the ends it is stretched over a narrow step."""
-    a, b = sorted(np.array(hinge, float), key=lambda q: q[_along(hinge)])
-    k = _along(hinge)
-    side, slope = 3 - k, (b - a) / (b[k] - a[k])
-    length = b[k] - a[k]
-    line = lambda p, i: a[i] + slope[i] * (p[..., k] - a[k])
-    behind = lambda p: (line(p, 0) - p[..., 0]) / np.hypot(1, slope[0])
-    reach = 0.5 * length if k == 2 else np.inf  # another fin in the same body stays
-    mine = lambda p: np.abs(p[..., side] - line(p, side)) < reach
-
-    q = np.concatenate([cut(tri, k, a[k] + f * length) for f in (0.1, 0.3, 0.5, 0.7, 0.9)])
-    q = q.reshape(-1, 3)
-    q = q[mine(q)]
-    chord = behind(q).max(initial=0.0)
-    if chord <= 0:
-        raise ValueError("there is nothing behind this hinge line")
-    near = np.abs(q[:, side] - line(q, side))[np.abs(behind(q)) < 0.15 * chord]
-    thick = near.max(initial=0.1 * chord if not len(near) else 0.0)
-    r = float(np.clip(thick, 0.05 * chord, 0.4 * chord))
-    step = min(0.12 * chord, 0.1 * length)
-    for d in (-1, -0.5, 0, 0.5, 1):
-        tri = _split(tri, behind(tri) - d * r)
-    for end in (a[k], b[k]):
-        for d in (-0.5, 0.5):
-            tri = _split(tri, tri[..., k] - (end + d * step))
-    share = np.clip((behind(tri) + r) / (2 * r), 0, 1)
-    share *= np.clip((tri[..., k] - a[k]) / step + 0.5, 0, 1)
-    share *= np.clip((b[k] - tri[..., k]) / step + 0.5, 0, 1) * mine(tri)
-    return rotate(tri, hinge, np.radians(deg) * share)
-
-
-def _along(hinge) -> int:
-    """The coordinate a hinge line runs along: 1 for wings and tails, 2 for fins."""
-    return 1 if abs(hinge_axis(*np.array(hinge, float))[1]) > 0.3 else 2
-
-
-def _split(tri: np.ndarray, d: np.ndarray) -> np.ndarray:
-    """Cut triangles where ``d`` (one value per corner) is 0. Neighbours are cut at exactly the
-    same points, so a closed body stays closed."""
-    d = np.where(np.abs(d) < 1e-9, 0.0, d)
-    crossed = (d.min(1) < 0) & (d.max(1) > 0)
-    keep, t, d = tri[~crossed], tri[crossed], d[crossed]
-
-    def between(i, j):  # always from the negative to the positive corner
-        rows = np.arange(len(t))
-        swap = d[rows, i] > 0
-        i, j = np.where(swap, j, i), np.where(swap, i, j)
-        u = (d[rows, i] / (d[rows, i] - d[rows, j]))[:, None]
-        return t[rows, i] + u * (t[rows, j] - t[rows, i])
-
-    out = [keep]
-    zero = (d == 0).any(1)
-    if zero.any():  # through a corner: two triangles
-        full, t, d = (t, d), t[zero], d[zero]
-        o = np.argmin(np.abs(d), axis=1)
-        i, j = (o + 1) % 3, (o + 2) % 3
-        rows, m = np.arange(len(t)), between(i, j)
-        out += [np.stack([t[rows, o], t[rows, i], m], 1), np.stack([t[rows, o], m, t[rows, j]], 1)]
-        t, d = full[0][~zero], full[1][~zero]
-    if len(t):  # one corner alone on its side: three triangles
-        o = np.argmax(np.sign(d) == -np.sign(np.sign(d).sum(1, keepdims=True)), axis=1)
-        i, j, rows = (o + 1) % 3, (o + 2) % 3, np.arange(len(t))
-        m, n = between(o, i), between(o, j)
-        out += [np.stack([t[rows, o], m, n], 1), np.stack([m, t[rows, i], t[rows, j]], 1),
-                np.stack([m, t[rows, j], n], 1)]  # fmt: skip
-    return np.concatenate(out)
 
 
 def suggest_hinge(tri: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

@@ -20,7 +20,8 @@ class Job:
     def __init__(self, name: str, kind: str, args: list[str] = ()):
         self.name, self.kind = name, kind
         self.state = {"kind": kind, "running": True, "progress": 0.0, "text": "Starting",
-                      "error": None, "started": time.time()}  # fmt: skip
+                      "error": None, "started": time.time(),
+                      "mesh": "--mesh-only" in args}  # only a mesh, no flow  # fmt: skip
         self.stopped = False
         cmd = [sys.executable, "-m", KINDS[kind], name, str(store.root().resolve()), *args]
         self.proc = subprocess.Popen(

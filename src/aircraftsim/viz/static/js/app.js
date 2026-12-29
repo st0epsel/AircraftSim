@@ -193,12 +193,15 @@ function openWindow(id) {
   if (id === "controls") controls.open();
   else if (!$(id).open) $(id).showModal();
 }
-let loading = null; // the aircraft that was asked for
+let loading = null; // the aircraft that was asked for; the server knows it, too
 let relaunch = false; // the aircraft was changed on the game screen: wait at the start with the new one
+function showLoading(name) {
+  loading = name;
+  menu.setLoading(name && (hello.vehicles.find((x) => x.name === name) || menu.own.find((x) => x.name === name) || { name, title: name }));
+}
 function selectVehicle(name) {
   relaunch = phase !== "menu";
-  menu.setLoading(hello.vehicles.find((x) => x.name === name) || menu.own.find((x) => x.name === name) || { title: name });
-  loading = name;
+  showLoading(name);
   toast(`loading ${name} (first time compiles, a few seconds)…`);
   link.send({ type: "vehicle", name, spawn: $("spawn").value });
 }
@@ -250,8 +253,9 @@ function toast(msg) {
 }
 
 // ---------------------------------------------------------------- link
-link.on("open", () => { $("st-ws").textContent = "connected"; $("st-ws").className = "pill good"; });
+link.on("open", () => { loading = null; $("st-ws").textContent = "connected"; $("st-ws").className = "pill good"; });
 link.on("close", () => { $("st-ws").textContent = "offline"; $("st-ws").className = "pill bad"; });
+link.on("loading", (m) => { if (hello) showLoading(m.name); }); // perhaps chosen in another window
 link.on("hello", (m) => {
   hello = m;
   const sel = $("vehicle");
@@ -260,20 +264,20 @@ link.on("hello", (m) => {
     const o = document.createElement("option");
     o.value = v.name; o.textContent = v.title; sel.appendChild(o);
   }
-  if (m.current) sel.value = m.current;
+  if (m.current) sel.value = m.loading || m.current;
   sel.disabled = !(m.vehicles || []).length;
   const quad = !!m.info && m.info.kind === "multirotor";
   $("btn-tune").classList.toggle("hidden", !quad);
   if (designer.docked && !(quad && designer.quad === m.current)) designer.dock(false);
   updateSpawns(m.info, m.spawn);
   const arrived = loading !== null && m.current === loading;
-  if (!loading || arrived || m.failed === loading) { menu.setLoading(null); loading = null; }
+  if (m.loading) { if (m.loading !== menu.loading) showLoading(m.loading); } else if (!loading || arrived || m.failed === loading) showLoading(null);
   if (m.failed) { toast(`${m.failed} can't be loaded: ${m.reason}`); flyNext = false; }
   if (!!m.endless !== (settings.battery === "endless")) sendBattery();
   $("chk-record").checked = !!m.recording;
   analyze.worlds = m.worlds || [];
   if (m.info) live.setVehicle(m.info.visual);
-  else { // recorded logs only
+  else if (!m.live) { // recorded logs only
     $("tabs").classList.add("hidden");
     $("an-back").classList.add("hidden");
     openAnalyze();
@@ -286,8 +290,8 @@ link.on("hello", (m) => {
     if (m.info) ghosts.refresh(m.world.name, m.current);
     if (phase === "menu") analyze.card(m.world);
   }
-  if ((relaunch && phase !== "menu") || (flyNext && arrived)) { flyNext = false; toStart(); }
-  relaunch = false;
+  if (arrived && ((relaunch && phase !== "menu") || flyNext)) { flyNext = false; toStart(); }
+  if (!m.loading) relaunch = false;
   resetDisplays();
 });
 let shownWorld = null;

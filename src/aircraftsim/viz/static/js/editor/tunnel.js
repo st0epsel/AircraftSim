@@ -2,11 +2,13 @@
 // the convergence of the point being computed, and the controls of the flow picture on the stage.
 import { legend, lineChart } from "./chart.js";
 import { SCALES, forgetFlows, gradient, loadFlow } from "./flow.js";
+import { switchPoint } from "./experiments.js";
 import { button, h, section } from "./forms.js";
 
 const $ = (id) => document.getElementById(id);
 const deg = (v) => `${v < 0 ? "−" : ""}${Math.abs(v)}°`;
-const STATES = { done: "computed", unsettled: "did not settle, average", running: "being computed", waiting: "waiting", failed: "failed" };
+const pct = (x) => `${(100 * x).toFixed(0)} %`;
+const STATES = { done: "computed", unsettled: "did not settle, average", running: "being computed", waiting: "waiting", failed: "failed", off: "left out" };
 
 // Names of the deflected surfaces: both elevons at 10° are "Elevons +10°".
 export function turned(ed, deflect) {
@@ -17,17 +19,17 @@ export function turned(ed, deflect) {
   return deflect.map(([i, d]) => `${name(i)} ${sign(d)}`).join(", ");
 }
 export function says(ed, p) {
-  return [`${deg(p.alpha)} angle of attack`, p.beta && `${deg(p.beta)} sideslip`, turned(ed, p.deflect)].filter(Boolean).join(", ");
+  return [`${deg(p.alpha)} angle of attack`, p.beta && `${deg(p.beta)} sideslip`, turned(ed, p.deflect), p.speed && `${p.speed} m/s`, p.down && "from above"].filter(Boolean).join(", ");
 }
 // The lift with its flutter, where the flow never comes to rest.
 const values = (p) => (p.CL === undefined ? "" : `lift ${p.CL.toFixed(3)}${p.spread > 0.01 ? ` ± ${p.spread.toFixed(2)}` : ""}, drag ${p.CD.toFixed(4)}`);
 
-// The single test being computed, from its id: "test coarse half s1-10 s2-10 a8 b0".
+// The single test being computed, from its id: "test coarse half s1-10 s2-10 a8 b0 v16".
 function runningTest(now) {
-  const m = now && /^test (\w+) (.*) a(-?[\d.]+) b(-?[\d.]+)$/.exec(now.id);
+  const m = now && /^test (\w+) (.*?) a(-?[\d.]+) b(-?[\d.]+)(?: v([\d.]+))?$/.exec(now.id);
   if (!m) return null;
   const deflect = [...m[2].matchAll(/ (\S+?)([+-][\d.]+)(?= |$)/g)].map(([, id, d]) => [id, +d]);
-  return { id: m[2] + ` a${m[3]} b${m[4]}`, mesh: m[1], alpha: +m[3], beta: +m[4], deflect, state: "running", flow: null };
+  return { id: `${m[2]} a${m[3]} b${m[4]}${m[5] ? ` v${m[5]}` : ""}`, mesh: m[1], alpha: +m[3], beta: +m[4], speed: m[5] ? +m[5] : null, deflect, state: "running", flow: null };
 }
 
 // --------------------------------------------------------------------------------- the map
@@ -45,25 +47,28 @@ export function tunnelMap(ed, f) {
     if (key === seen) return;
     seen = key;
     const alphas = [...new Set(points.map((p) => p.alpha))].sort((a, b) => a - b), rows = new Map();
+    const halves = s.points.some((q) => q.id.startsWith("half"));
     for (const p of points) {
-      const name = [p.beta ? `Sideslip ${deg(p.beta)}` : "", turned(ed, p.deflect)].filter(Boolean).join(", ").replace(/^./, (c) => c.toUpperCase()) || (!p.mesh && s.points.some((q) => q !== p && q.alpha === p.alpha && !q.beta && !q.deflect.length && q.id < p.id) ? "Whole model" : "Straight");
-      const row = p.mesh ? `Test ${p.mesh}: ${name}${p.id.startsWith("full") && !p.beta ? ", whole model" : ""}` : name;
+      const whole = halves && p.id.startsWith("full") && !p.beta, plain = [p.beta ? `sideslip ${deg(p.beta)}` : "", turned(ed, p.deflect)].filter(Boolean).join(", ") || "straight";
+      const name = [plain, p.speed && `${p.speed} m/s`, whole && "whole", p.down && "down"].filter(Boolean).join(", ");
+      const row = p.mesh ? `Test ${p.mesh}: ${name}` : name.replace(/^./, (c) => c.toUpperCase());
       if (!rows.has(row)) rows.set(row, new Map());
       rows.get(row).set(p.alpha, p);
     }
     const cell = (p) => {
       if (!p) return h("span", {});
-      const run = runs(p), state = run ? "running" : p.state;
-      const b = h("button", { type: "button", class: `tn-point ${state}${ed.flow && ed.flow.point === (run ? "live" : p.flow) ? " shown" : ""}`, disabled: !p.flow && !run, onclick: () => ed.showFlow(run ? "live" : p.flow),
-        title: [says(ed, p), p.mesh && `single test, ${meshName(p.mesh)}`, STATES[state], values(p), p.error, p.flow || run ? "Click to see the flow" : state === "waiting" ? "" : "no picture of the flow", p.cells && `${Math.round(p.cells / 1000)},000 cells, ${p.iterations} iterations`, p.yplus && `y⁺ ${p.yplus[2]} on average, ${p.yplus[1]} at most`, p.old && "computed with earlier settings of this mesh"].filter(Boolean).join("\n") });
+      const run = runs(p), state = run ? "running" : p.off ? "off" : p.state, choice = !p.mesh && !p.flow && !run && !ed.readonly && !!s.experiments;
+      const b = h("button", { type: "button", class: `tn-point ${state}${(s.straight || []).includes(p.id) && !p.mesh ? " straight" : ""}${ed.flow && ed.flow.point === (run ? "live" : p.flow) ? " shown" : ""}`, disabled: !p.flow && !run && !choice, onclick: () => (choice ? switchPoint(ed, p.id) : ed.showFlow(run ? "live" : p.flow)),
+        title: [says(ed, p), p.mesh && `single test, ${meshName(p.mesh)}`, STATES[state], values(p), p.error, p.flow || run ? "Click to see the flow" : choice ? (p.off ? "Click to compute it, too" : "Click to leave it out") : state === "waiting" ? "" : "no picture of the flow", p.cells && `${Math.round(p.cells / 1000)},000 cells, ${p.iterations} iterations`, p.yplus && `y⁺ ${p.yplus[2]} on average, ${p.yplus[1]} at most`, p.again && "the first try failed; this is a second one from rest, with smaller steps", p.old && "computed with earlier settings of this mesh"].filter(Boolean).join("\n") });
       if (run) b.style.setProperty("--share", `${360 * now.share}deg`);
       return b;
     };
     const grid = h("div", { class: "tn-grid" }, h("small", { text: "Angle of attack" }), ...alphas.map((a) => h("small", { class: "num", text: deg(a) })),
       ...[...rows].flatMap(([name, row]) => [h("span", { class: "tn-row", text: name.replace(/^Test (\w+?)(?:_\w+)?: /, "Test, $1: "), title: name }), ...alphas.map((a) => cell(row.get(a)))]));
     grid.style.gridTemplateColumns = `minmax(78px, 1fr) repeat(${alphas.length}, ${alphas.length > 9 ? 18 : 26}px)`;
-    const used = new Set(points.map((p) => (runs(p) ? "running" : p.state)));
-    const hint = points.some((p) => p.flow || runs(p)) ? "Click a blue or a yellow point to see its flow." : points.some((p) => p.state !== "waiting") ? "These points were computed without pictures of the flow." : "Nothing computed yet. “Start” computes all points, and each can be clicked as soon as it is done.";
+    const used = new Set(points.map((p) => (runs(p) ? "running" : p.off ? "off" : p.state)));
+    const seen_ = points.some((p) => p.flow || runs(p)), open = !ed.readonly && s.experiments && points.some((p) => !p.mesh && !p.flow);
+    const hint = [seen_ && "Click a blue or a yellow point to see its flow.", open && "Click a waiting point to leave it out."].filter(Boolean).join(" ");
     box.replaceChildren(h("p", { class: "hint", text: hint }), grid, h("div", { class: "tn-key" }, ...Object.keys(STATES).filter((k) => used.has(k)).map((k) => h("span", {}, h("i", { class: `tn-point ${k}` }), STATES[k]))));
   });
   return box;
@@ -100,6 +105,9 @@ export function ownTest(ed, f) {
     i.addEventListener("input", () => { const v = parseFloat(i.value), ok = Math.abs(v) <= lim; i.classList.toggle("bad", !ok); if (ok) set(v); });
     return f.row(label, i, "°");
   };
+  const speed = h("input", { type: "number", step: 1, min: 1, max: 150, value: want.speed ?? "", "aria-label": "Speed" });
+  speed.addEventListener("input", () => { const v = speed.value === "" ? null : parseFloat(speed.value), ok = v === null || (v >= 1 && v <= 150); speed.classList.toggle("bad", !ok); if (ok) want.speed = v; });
+  f.live(() => { speed.placeholder = ed.sweep && ed.sweep.speed ? `${ed.sweep.speed.toFixed(1)} (cruise)` : "cruise"; });
   const list = h("div", { class: "ed-list" }), go = button("Compute this one", () => ed.startJob({ kind: "tunnel", mesh: ed.tunnel.mesh, test: want }), { class: "ed-button go" }), hint = h("p", { class: "hint" });
   let seen = "";
   f.live(() => {
@@ -115,7 +123,7 @@ export function ownTest(ed, f) {
   const quad = ed.doc.kind === "multirotor";
   return h("details", { class: "ed-more", open: ed.wishOpen, ontoggle: (e) => { ed.wishOpen = e.target.open; } }, h("summary", { text: "Test of your own" }),
     h("p", { class: "hint", text: "Any angle and deflection, just to look at the flow. It doesn't change the aircraft's data." }),
-    field("Angle of attack", () => want.alpha, (v) => { want.alpha = v; }, 90), field("Sideslip, wind from the right", () => want.beta, (v) => { want.beta = v; }, 90),
+    field("Angle of attack", () => want.alpha, (v) => { want.alpha = v; }, 90), field("Sideslip, wind from the right", () => want.beta, (v) => { want.beta = v; }, 90), f.row("Speed", speed, "m/s"),
     ...(quad ? [] : ed.doc.surfaces.map((s) => field(s.name, () => want.deflect[s.id] || 0, (v) => { want.deflect[s.id] = v; }, 60))),
     hint, h("div", { class: "btnrow" }, go), list);
 }
@@ -131,13 +139,14 @@ export class FlowPanel {
     $("fl-lines").addEventListener("change", (e) => { ed.view.flow.set({ lines: e.target.checked }); this._legend(); });
     $("fl-skin").addEventListener("change", (e) => { ed.view.flow.set({ skin: e.target.checked }); this._legend(); });
     $("fl-mesh").addEventListener("click", () => { const s = ed.sweep || {}, p = [...(s.points || []), ...(s.tests || [])].find((q) => q.flow === ed.flow.point); ed.showGrid(p ? p.drawn : ed.job.now.grid); });
+    $("fl-air").addEventListener("click", () => ed.view.step(!ed.view.wide));
     this.wanted = 0;
   }
   // All points with a picture that differ from the shown one in the angle of attack only, or else
   // all with a picture.
   row() {
     const { ed } = this, s = ed.sweep || {}, all = [...(s.points || []), ...(s.tests || [])].filter((p) => p.flow), here = all.find((p) => p.flow === (ed.flow || {}).point);
-    const like = (p) => JSON.stringify([p.beta, p.deflect, p.mesh]);
+    const like = (p) => JSON.stringify([p.beta, p.deflect, p.mesh, p.speed, p.down]);
     const row = here ? all.filter((p) => like(p) === like(here)).sort((a, b) => a.alpha - b.alpha) : all;
     return row.length > 1 ? row : all;
   }
@@ -153,12 +162,14 @@ export class FlowPanel {
   // point: file name, "live" or null. Returns when it is on the screen.
   async show(point) {
     const { ed } = this, n = ++this.wanted;
-    if (!point) { this.play(false); ed.flow = null; ed.view.showFlow(null); $("ed-flow").classList.add("hidden"); return; }
+    if (!point) { this.play(false); ed.flow = null; if (ed.view.wind) { ed.view.showFlow(null); ed.view.setAir(null); } $("ed-flow").classList.add("hidden"); return; }
     try {
       const d = await loadFlow(ed.name, point, point !== "live");
       if (n !== this.wanted || !ed.doc) return;
       ed.flow = { point, head: d.head };
       ed.view.showFlow(d);
+      ed.view.setAir(d.head.box, d.head.half);
+      $("fl-air").classList.toggle("hidden", !d.head.box);
       $("ed-flow").classList.remove("hidden");
       this._caption(); this._legend();
     } catch (e) { if (n === this.wanted) ed._status(e.message, true); }
@@ -181,4 +192,13 @@ export class FlowPanel {
     $("fl-legend").replaceChildren(...(cp.length ? [bar("cp", `Pressure (${cp.join(", ")})`)] : []), ...(speed.length ? [bar("speed", `Speed (${speed.join(", ")})`)] : []));
   }
 }
-export { forgetFlows, section };
+// How a computation is going. other: something else to say than what the job itself reports
+export function jobNote(ed, box, kind, other) {
+  const j = other || ed.job;
+  if (!j || (!other && j.kind !== kind)) return box.replaceChildren();
+  const bar = h("div", { class: "bar" }, h("div", { class: "fill" }));
+  bar.firstChild.style.width = pct(j.progress);
+  if (j.running) return box.replaceChildren(h("span", { text: j.text }), bar, ...(other ? [] : [button("Stop", () => ed.stopJob())]));
+  const done = j.mesh ? "Done: the mesh is on the left." : kind === "tunnel" && ed.doc.aero !== "tunnel" && ed.state.curves.tunnel ? "Done. To use the result, choose “Wind tunnel” under “Fly with”." : "Done.";
+  box.replaceChildren(j.error ? h("p", { class: "hint warn", text: j.error }) : h("p", { class: "hint", text: j.stopped ? (kind === "tunnel" && !j.mesh ? "Stopped. The finished points are kept." : "Stopped.") : done }));
+}

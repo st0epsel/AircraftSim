@@ -3,8 +3,8 @@ import { api } from "../api.js";
 import { COLORS, legend, lineChart, table } from "./chart.js";
 import { Form, button, gram, h, metre, section } from "./forms.js";
 import { sticks } from "./sticks.js";
-import { lookInside, meshSettings } from "./grid.js";
-import { convergence, ownTest, tunnelMap } from "./tunnel.js";
+import { jobNote } from "./tunnel.js";
+import { dragStep, tunnelStep } from "./wind.js";
 
 const ROLES = [["wing", "Wing"], ["tail", "Horizontal tail"], ["fin", "Fin, winglet"], ["surface", "Control surface"], ["fuselage", "Fuselage"],
   ["wheel", "Wheel"], ["skid", "Skid"], ["pin", "Hinge pin (no weight)"], ["other", "Other"]];
@@ -213,7 +213,7 @@ function surfaceStep(ed, f) {
     return row;
   }));
   const draw = wings.length ? h("details", { class: "ed-more", open: !doc.surfaces.length && !free.length }, h("summary", { text: "Draw one on a wing" }),
-    h("p", { class: "hint", text: "For models without separate control surfaces: you set the hinge line, and everything behind it on the wing moves (orange in the picture). It works in flight like a separate one." }),
+    h("p", { class: "hint", text: "For models without separate control surfaces: you set the hinge line, and everything behind it is cut out of the wing (orange in the picture), with flat ends at right angles to the hinge. The wind tunnel computes the same solid." }),
     ...wings.map(([i, b]) => h("div", { class: "ed-draw" }, h("span", { text: b.name }),
       ...(ed.upright(i) ? [button("+ Rudder", () => ed.drawSurface(i, [1]))] : [button("+ Pair", () => ed.drawSurface(i, [-1, 1])), button("Left", () => ed.drawSurface(i, [-1])), button("Right", () => ed.drawSurface(i, [1]))])))) : null;
   return [
@@ -236,6 +236,7 @@ function surfaceDetails(ed, f, s) {
     f.text({ label: "Name", key: `${id} name`, get: () => now().name, set: (v, d) => { inDoc(d).name = v; } }),
     h("h4", { text: "Hinge line in mm (behind the nose, right, up)" }), point(0), point(1),
     s.body !== null ? h("div", { class: "btnrow" }, button("Suggest again", () => ed.suggestHinge(id), { disabled: ed.readonly })) : null,
+    s.body === null ? num("Gap at both ends", "gap", "mm", 1, 0, 20, 1, "Between the surface and the wing beside it. The hinge itself is closed, as with tape. The wind tunnel computes this gap; its mesh needs very small cells there") : null,
     h("h4", { text: "Used for" }), h("div", { class: "ed-shares" }, ...Object.keys(PRESETS).map(share)),
     f.check({ label: "Turn the direction around", key: `${id} inv`, get: () => now().invert, set: (v, d) => { inDoc(d).invert = v; } }),
     h("h4", { text: "Travel and servo" }), num("Up", "up", "°", 0, 0, 60, 1, "For fins: to the left"), num("Down", "down", "°", 0, 0, 60, 1, "For fins: to the right"),
@@ -274,55 +275,24 @@ function aeroStep(ed, f) {
   f.live(() => outdated.classList.toggle("hidden", !ed.state.report.aero_outdated));
   return [
     section(null, h("p", { class: "hint", text: "How the air acts on the aircraft. Moving weights later needs no new calculation." }),
-      h("div", { class: "btnrow" }, button("Quick estimate", () => ed.startJob({ kind: "estimate" }), { class: "ed-button go", disabled: ed.readonly })), outdated, job,
+      h("div", { class: "btnrow" }, button("Quick estimate", () => ed.startJob({ kind: "estimate" }), { class: "ed-button go", disabled: ed.readonly })), outdated, job, howItWorks(),
       f.number({ label: "Cruise speed", unit: "m/s", key: "cruise", digits: 1, min: 1.5, max: 150, empty: null, placeholder: ed.state.report.speeds ? `${ed.state.report.speeds.cruise.toFixed(1)} (automatic)` : "automatic", get: () => ed.doc.cruise_speed, set: (v, d) => { d.cruise_speed = v; } }),
       ed.state.curves.estimate && ed.state.curves.tunnel ? f.select({ label: "Fly with", key: "aero", options: [["estimate", "Quick estimate"], ["tunnel", "Wind tunnel"]], get: () => ed.doc.aero, set: (v, d) => { d.aero = v; } }) : null),
-    tunnelSection(ed, f),
     box,
     section("Key figures", ...figures(ed, f)),
   ];
 }
 
-// ------------------------------------------------------------------------------ wind tunnel
-const SIZES = [["coarse", "Coarse: quick, for a first look"], ["medium", "Medium"], ["fine", "Fine: needs 8 GB of memory"], ["own", "Own settings"]];
-const hours = (m) => (m < 90 ? `${Math.max(1, Math.round(m / 5) * 5)} min` : `${(m / 60).toFixed(1)} hours`);
-function tunnelSection(ed, f, quad = false) {
-  const note = h("div", {}), job = h("div", { class: "ed-job" }), start = button("Start", () => ed.startJob({ kind: "tunnel", ...ed.tunnel }), { class: "ed-button go" });
-  const pick = (label, key, options) => { const s = h("select", { disabled: ed.readonly }, ...options.map(([v, t]) => h("option", { value: v, text: t }))); f.live(() => { if (document.activeElement !== s) s.value = ed.tunnel[key]; }); s.addEventListener("change", () => { ed.tunnel[key] = s.value; ed.meshChosen = true; s.blur(); ed.sweep = null; ed.form.refresh(); ed.askTunnel(); }); return f.row(label, s); };
-  const full = h("input", { type: "checkbox", checked: ed.tunnel.full, disabled: ed.readonly });
-  full.addEventListener("change", () => { ed.tunnel.full = full.checked; ed.sweep = null; ed.form.refresh(); ed.askTunnel(); });
-  f.live(() => {
-    const s = ed.sweep, busy = !!ed.job && ed.job.running, left = s && s.runs - s.done;
-    start.disabled = ed.readonly || busy || !s || !!s.error || !s.installed || !left;
-    start.textContent = s && s.done && left ? "Continue" : "Start";
-    note.replaceChildren(...(!s ? [h("p", { class: "hint", text: "…" })] : s.error ? [h("p", { class: "hint warn", text: s.error })] : [
-      s.installed ? null : h("p", { class: "hint warn", text: "OpenFOAM isn't installed on this computer. The README says how; or run “aircraftsim tunnel” on one that has it." }),
-      h("p", { class: "hint", text: left ? `${s.runs} points${s.done ? `, ${s.done} of them done` : ""}${s.failed ? `, ${s.failed} failed and will be tried again` : ""}. That takes roughly ${hours(s.minutes)}; the first points show it more exactly.` : `All ${s.runs} points are done.` }),
-    ].filter(Boolean)));
-  });
-  f.live(() => jobNote(ed, job, "tunnel"));
-  setTimeout(() => ed.askTunnel());
-  return section("Wind tunnel",
-    h("p", { class: "hint", text: quad ? "Computes the drag from the front, the side and the top, without propellers." : "Computes the flow around the model itself, instead of estimating it. It runs beside everything else, can be stopped at any time and goes on where it was." }),
-    pick("Mesh", "mesh", SIZES),
-    quad ? null : h("label", { class: "chk", title: "Every surface at four deflections and three angles of attack" }, full, " Full table for each control surface (longer)"),
-    meshSettings(ed, f), note, h("div", { class: "btnrow" }, start), job, convergence(ed, f), lookInside(ed, f),
-    h("h4", { text: "Points" }), tunnelMap(ed, f), ownTest(ed, f));
-}
-// Quads with a model: only their drag comes from the shape.
-function dragStep(ed, f) {
-  const cm2 = (v) => `${(10000 * v).toFixed(0)} cm²`;
-  const line = (i, label) => f.output(label, () => { const d = ed.state.drag; return d && (d.tunnel ? `${cm2(d.tunnel[i])} (estimate ${cm2(d.estimate[i])})` : cm2(d.estimate[i])); });
-  return [section(null, h("p", { class: "hint", text: "The drag area is the drag coefficient times the area. The estimate takes the silhouette." }), line(0, "From the front"), line(1, "From the side"), line(2, "From the top"),
-    ed.state.drag && ed.state.drag.tunnel ? f.select({ label: "Fly with", key: "aero", options: [["estimate", "Estimate"], ["tunnel", "Wind tunnel"]], get: () => ed.doc.aero, set: (v, d) => { d.aero = v; } }) : null), tunnelSection(ed, f, true)];
-}
-function jobNote(ed, box, kind) {
-  const j = ed.job;
-  if (!j || j.kind !== kind) return box.replaceChildren();
-  const bar = h("div", { class: "bar" }, h("div", { class: "fill" }));
-  bar.firstChild.style.width = pct(j.progress);
-  if (j.running) return box.replaceChildren(h("span", { text: j.text }), bar, button("Stop", () => ed.stopJob()));
-  box.replaceChildren(j.error ? h("p", { class: "hint warn", text: j.error }) : h("p", { class: "hint", text: j.stopped ? (j.kind === "tunnel" ? "Stopped. The finished points are kept." : "Stopped.") : j.kind === "tunnel" && ed.doc.aero !== "tunnel" && ed.state.curves.tunnel ? "Done. To use the result, choose “Wind tunnel” under “Fly with”." : "Done." }));
+// The long version is in docs/concepts/aircraft-editor.md, section 5.
+function howItWorks() {
+  const p = (title, text) => h("p", { class: "hint" }, h("b", { text: `${title} ` }), text);
+  return h("details", { class: "ed-more" }, h("summary", { text: "How does the quick estimate work?" }),
+    p("The shape.", "Wings, tails and fins are cut into slices across the span. Each slice gives its chord, twist and section, straight from your model."),
+    p("Lift.", "A vortex lattice: every slice is replaced by small vortices, just strong enough that no air flows through the wing. All surfaces are solved together, so the tail feels the air that the wing turns down. This also gives the damping when the aircraft rolls, pitches or yaws, and the effect of the control surfaces."),
+    p("Drag and stall.", "The lattice knows no friction. So a neural network that was trained on a section program (NeuralFoil) says for every slice how much drag it has at this speed, and how much lift it can carry before the flow separates."),
+    p("Fuselage.", "Simple formulas for slender bodies: friction, and a moment that lifts the nose further."),
+    p("Expect about", "10 % on the lift, 5 to 10 % of the chord on the neutral point, 10 to 30 % on damping and drag. Control surfaces come out too strong, by up to 75 % on an aircraft with published values. The real stall usually comes earlier."),
+    p("Not included:", "gaps, separated flow at the hinges, and what wing and fuselage do to each other's friction. That is what the wind tunnel is for."));
 }
 function figures(ed, f) {
   const r = () => ed.state.report, aero = () => ed.state.curves[r().aero_source === "tunnel" ? "tunnel" : "estimate"] || ed.state.curves.estimate;
@@ -389,6 +359,7 @@ export const STEPS = [
   { id: "parts", title: "Electronics", focus: "part", xray: true, build: partStep, done: (ed) => ["battery", "motor"].every((k) => ed.doc.parts.some((p) => p.kind === k)) },
   { id: "surfaces", title: "Control surfaces", focus: "surface", build: surfaceStep, show: wing, done: (ed) => ed.doc.surfaces.length > 0 },
   { id: "aero", title: "Aerodynamics", focus: "body", build: aeroStep, show: wing, done: (ed) => !!ed.state.report.aero_source && !ed.state.report.aero_outdated },
+  { id: "tunnel", title: "Wind tunnel", focus: "body", build: tunnelStep, optional: true, show: (ed) => wing(ed) && !!ed.state.mesh, done: (ed) => !!ed.state.curves.tunnel },
   { id: "drag", title: "Drag", focus: "body", build: dragStep, show: (ed) => !wing(ed) && !!ed.state.mesh, done: () => true },
   { id: "controller", title: "Flight controller", focus: "part", xray: true, build: controllerStep, show: (ed) => !wing(ed), done: () => true },
   { id: "controls", title: "Controls", focus: "surface", build: controlsStep, done: (ed) => !wing(ed) || ed.doc.surfaces.length > 0 },

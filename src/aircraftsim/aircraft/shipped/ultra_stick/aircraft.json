@@ -1,0 +1,654 @@
+{
+ "format": 2,
+ "name": "ultra_stick",
+ "title": "Ultra Stick 25e",
+ "kind": "fixed_wing",
+ "description": "Sport aerobatic aeroplane for beginners in aerobatics, flown as a research aircraft at the University of Minnesota. Rolls quickly, stalls gently, lands slowly.",
+ "color": "#d8433b",
+ "source": {
+  "files": [],
+  "unit": "mm",
+  "forward": "+x",
+  "up": "+z"
+ },
+ "bodies": [
+  {
+   "name": "Wing",
+   "role": "wing",
+   "mass": 0.36,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false
+  },
+  {
+   "name": "Tail",
+   "role": "tail",
+   "mass": 0.03,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false
+  },
+  {
+   "name": "Fin",
+   "role": "fin",
+   "mass": 0.014,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false
+  },
+  {
+   "name": "Fuselage",
+   "role": "fuselage",
+   "mass": 0.22,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false
+  },
+  {
+   "name": "Aileron left",
+   "role": "surface",
+   "mass": 0.025,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false
+  },
+  {
+   "name": "Aileron right",
+   "role": "surface",
+   "mass": 0.025,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false
+  },
+  {
+   "name": "Elevator",
+   "role": "surface",
+   "mass": 0.012,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false
+  },
+  {
+   "name": "Rudder",
+   "role": "surface",
+   "mass": 0.007,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false
+  },
+  {
+   "name": "Wheel left",
+   "role": "wheel",
+   "mass": 0.055,
+   "hollow": false,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false
+  },
+  {
+   "name": "Wheel right",
+   "role": "wheel",
+   "mass": 0.055,
+   "hollow": false,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false
+  },
+  {
+   "name": "Tail wheel",
+   "role": "wheel",
+   "mass": 0.008,
+   "hollow": false,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false
+  }
+ ],
+ "parts": [
+  {
+   "id": "motor",
+   "kind": "motor",
+   "name": "E-flite Power 25, 870 Kv",
+   "mass": 0.19,
+   "pos": [
+    0.012,
+    0.0,
+    0.0
+   ],
+   "size": [
+    0.054,
+    0.035,
+    0.035
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {
+    "kv": 870.0,
+    "R": 0.03,
+    "i0": 2.4,
+    "i_max": 44.0,
+    "diameter": 0.035
+   },
+   "color": "",
+   "source": "Data sheet values; the resistance is chosen so that full throttle gives the measured 240 W",
+   "propeller": {
+    "name": "APC 12x6E",
+    "diameter": 0.3048,
+    "pitch": 0.1524,
+    "mass": 0.03,
+    "CT": [
+     0.06209681825519577,
+     -0.00019295815911263403,
+     -0.24261436978980414
+    ],
+    "CP": [
+     0.022200525776942388,
+     0.02917837044862604,
+     -0.11867661068254765
+    ],
+    "source": "University of Minnesota, UAV simulation, Ultrastick_config.m (2011): wind tunnel, January 2011"
+   },
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false
+  },
+  {
+   "id": "esc",
+   "kind": "esc",
+   "name": "Hobbywing Skywalker 40A V2",
+   "mass": 0.036,
+   "pos": [
+    -0.1,
+    0.0,
+    0.0
+   ],
+   "size": [
+    0.06,
+    0.025,
+    0.008
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {
+    "i_max": 40.0,
+    "R": 0.005
+   },
+   "color": "",
+   "source": "Hobbywing Skywalker V2 manual; resistance: estimate",
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false
+  },
+  {
+   "id": "battery",
+   "kind": "battery",
+   "name": "LiPo 3S 3000 mAh 30C",
+   "mass": 0.245,
+   "pos": [
+    -0.2688,
+    0.0,
+    0.0
+   ],
+   "size": [
+    0.135,
+    0.042,
+    0.02
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {
+    "cells": 3.0,
+    "capacity": 3.0,
+    "R": 0.0167,
+    "c_rating": 30.0,
+    "v_cut": 3.3
+   },
+   "color": "",
+   "source": "typical value; resistance: estimate",
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false
+  },
+  {
+   "id": "rx",
+   "kind": "receiver",
+   "name": "Receiver with antennas",
+   "mass": 0.01,
+   "pos": [
+    -0.33,
+    0.0,
+    0.0
+   ],
+   "size": [
+    0.04,
+    0.025,
+    0.012
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {},
+   "color": "",
+   "source": "typical value",
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false
+  },
+  {
+   "id": "s1",
+   "kind": "servo",
+   "name": "Hitec HS-65MG (6 V)",
+   "mass": 0.0119,
+   "pos": [
+    -0.36,
+    -0.35,
+    -0.045
+   ],
+   "size": [
+    0.023600000000000003,
+    0.0116,
+    0.024
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {
+    "speed": 545.5,
+    "lag": 0.03
+   },
+   "color": "",
+   "source": "Hitec data sheet",
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false
+  },
+  {
+   "id": "s2",
+   "kind": "servo",
+   "name": "Hitec HS-65MG (6 V)",
+   "mass": 0.0119,
+   "pos": [
+    -0.36,
+    0.35,
+    -0.045
+   ],
+   "size": [
+    0.023600000000000003,
+    0.0116,
+    0.024
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {
+    "speed": 545.5,
+    "lag": 0.03
+   },
+   "color": "",
+   "source": "Hitec data sheet",
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false
+  },
+  {
+   "id": "s3",
+   "kind": "servo",
+   "name": "Hitec HS-65MG (6 V)",
+   "mass": 0.0119,
+   "pos": [
+    -0.42,
+    -0.02,
+    0.0
+   ],
+   "size": [
+    0.023600000000000003,
+    0.0116,
+    0.024
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {
+    "speed": 545.5,
+    "lag": 0.03
+   },
+   "color": "",
+   "source": "Hitec data sheet",
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false
+  },
+  {
+   "id": "s4",
+   "kind": "servo",
+   "name": "Hitec HS-65MG (6 V)",
+   "mass": 0.0119,
+   "pos": [
+    -0.42,
+    0.02,
+    0.0
+   ],
+   "size": [
+    0.023600000000000003,
+    0.0116,
+    0.024
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {
+    "speed": 545.5,
+    "lag": 0.03
+   },
+   "color": "",
+   "source": "Hitec data sheet",
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false
+  },
+  {
+   "id": "fpv",
+   "kind": "camera",
+   "name": "FPV camera 19 mm",
+   "mass": 0.008,
+   "pos": [
+    -0.2,
+    0.0,
+    -0.085
+   ],
+   "size": [
+    0.022,
+    0.019,
+    0.019
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {
+    "fov": 60.0
+   },
+   "color": "",
+   "source": "typical value",
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false
+  },
+  {
+   "id": "light_left",
+   "kind": "light",
+   "name": "Light, red",
+   "mass": 0.001,
+   "pos": [
+    -0.29416,
+    -0.635,
+    -0.06267
+   ],
+   "size": [
+    0.012,
+    0.006,
+    0.006
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {},
+   "color": "#ff3030",
+   "source": "typical value",
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false
+  },
+  {
+   "id": "light_right",
+   "kind": "light",
+   "name": "Light, green",
+   "mass": 0.001,
+   "pos": [
+    -0.29416,
+    0.635,
+    -0.06267
+   ],
+   "size": [
+    0.012,
+    0.006,
+    0.006
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {},
+   "color": "#30ff60",
+   "source": "typical value",
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false
+  },
+  {
+   "id": "rest",
+   "kind": "ballast",
+   "name": "Wiring, glue, fittings",
+   "mass": 0.5794,
+   "pos": [
+    -0.2688,
+    0.0,
+    0.0
+   ],
+   "size": [
+    0.05,
+    0.02,
+    0.02
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {},
+   "color": "",
+   "source": "what is missing to the total weight",
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false
+  }
+ ],
+ "surfaces": [
+  {
+   "id": "a1",
+   "name": "Aileron left",
+   "body": 4,
+   "wing": 0,
+   "hinge": [
+    [
+     -0.42024,
+     -0.6,
+     -0.045
+    ],
+    [
+     -0.42024,
+     -0.1,
+     -0.045
+    ]
+   ],
+   "gap": 1.0,
+   "up": 25.0,
+   "down": 25.0,
+   "speed": 150.0,
+   "lag": 0.02,
+   "roll": 1.0,
+   "pitch": 0.0,
+   "yaw": 0.0,
+   "flap": 0.0,
+   "invert": false
+  },
+  {
+   "id": "a2",
+   "name": "Aileron right",
+   "body": 5,
+   "wing": 0,
+   "hinge": [
+    [
+     -0.42024,
+     0.1,
+     -0.045
+    ],
+    [
+     -0.42024,
+     0.6,
+     -0.045
+    ]
+   ],
+   "gap": 1.0,
+   "up": 25.0,
+   "down": 25.0,
+   "speed": 150.0,
+   "lag": 0.02,
+   "roll": 1.0,
+   "pitch": 0.0,
+   "yaw": 0.0,
+   "flap": 0.0,
+   "invert": false
+  },
+  {
+   "id": "e",
+   "name": "Elevator",
+   "body": 6,
+   "wing": 1,
+   "hinge": [
+    [
+     -1.00047,
+     -0.235,
+     -0.0
+    ],
+    [
+     -1.00047,
+     0.235,
+     -0.0
+    ]
+   ],
+   "gap": 1.0,
+   "up": 25.0,
+   "down": 25.0,
+   "speed": 150.0,
+   "lag": 0.02,
+   "roll": 0.0,
+   "pitch": 1.0,
+   "yaw": 0.0,
+   "flap": 0.0,
+   "invert": false
+  },
+  {
+   "id": "r",
+   "name": "Rudder",
+   "body": 7,
+   "wing": 2,
+   "hinge": [
+    [
+     -0.97835,
+     0.0,
+     -0.005
+    ],
+    [
+     -0.98965,
+     0.0,
+     -0.165
+    ]
+   ],
+   "gap": 1.0,
+   "up": 25.0,
+   "down": 25.0,
+   "speed": 150.0,
+   "lag": 0.02,
+   "roll": 0.0,
+   "pitch": 0.0,
+   "yaw": 1.0,
+   "flap": 0.0,
+   "invert": false
+  }
+ ],
+ "control": {
+  "roll": 20.0,
+  "pitch": 16.0,
+  "yaw": 22.0,
+  "flap": 25.0,
+  "bank_max": 50.0,
+  "pitch_max": 25.0,
+  "pitch_offset": 2.0,
+  "kp_roll": 0.7,
+  "kd_roll": 0.05,
+  "kp_pitch": 1.0,
+  "ki_pitch": 0.5,
+  "kd_pitch": 0.08,
+  "k_yaw_damp": 0.1
+ },
+ "controller": "quad_x250",
+ "cruise_speed": 17.0,
+ "aero": "estimate",
+ "grid": null,
+ "experiments": null
+}

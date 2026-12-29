@@ -4,16 +4,26 @@ OpenFOAM solver itself on a very coarse mesh where it is installed."""
 import contextlib
 import dataclasses
 import gzip
+import hashlib
 import json
 import re
 
 import numpy as np
 import pytest
 
-from aircraftsim.hangar import build, mass, spec, stl
-from aircraftsim.hangar.surfaces import bend, edge_lines, rotate
+from aircraftsim.hangar import build, solids, spec
+from aircraftsim.hangar.surfaces import edge_lines, lifting_rows, rotate
 from aircraftsim.hangar.tunnel import grid, openfoam, picture, sweep
-from aircraftsim.hangar.tunnel.base import RHO, Flow, Result, Shape, SolverError, coefficients
+from aircraftsim.hangar.tunnel.base import (
+    RHO,
+    Flow,
+    Result,
+    Shape,
+    SolverError,
+    Start,
+    coefficients,
+    lift_and_drag,
+)
 from aircraftsim.hangar.tunnel.fit import ODD, smooth
 
 from . import hangar_models as models
@@ -55,6 +65,7 @@ class Fake:
     def __init__(self, est, fail=(), unsettled=(), stop_after=None):
         self.est, self.fail, self.unsettled = est, fail, unsettled
         self.stop_after, self.asked, self.meshes = stop_after, [], []
+        self.starts, self.boxes, self.last = [], {}, {}
 
     def prepare(self, shape, folder, progress):
         if shape.key not in self.meshes:
@@ -62,8 +73,17 @@ class Fake:
         progress(0.5, "mesh")
         return {"cells": 1000}
 
-    def clean(self, folder):
-        self.meshes.append(f"cleaned {folder.name}")
+    def keep(self, folder, name, only):
+        box = self.boxes.setdefault(folder.name, set())
+        box &= only
+        if name:
+            box.add(name)
+
+    def kept(self, folder):
+        return self.boxes.get(folder.name, set())
+
+    def ready(self, shape, folder):
+        return shape.key in self.meshes
 
     @staticmethod
     def truth(est, alpha, beta, elevons=0.0):
@@ -81,10 +101,11 @@ class Fake:
                 k = k + 0.7 * np.array([np.interp(alpha, a, d[:, c]) for c in range(6)])
         return k
 
-    def run(self, shape, folder, flow, progress):
+    def run(self, shape, folder, flow, progress, start=None):
         if self.stop_after is not None and len(self.asked) >= self.stop_after:
             raise KeyboardInterrupt
         self.asked.append((shape.key, flow.alpha, flow.beta))
+        self.starts.append(start and (start.folder.name, start.name))
         progress(0.5, "computing")
         if (flow.alpha, flow.beta) in self.fail:
             raise SolverError("blew up")
@@ -101,12 +122,12 @@ class Fake:
 class Pictures(Fake):
     """With a convergence history and a small picture of the flow."""
 
-    def run(self, shape, folder, flow, progress):
-        r = super().run(shape, folder, flow, lambda *a: None)
+    def run(self, shape, folder, flow, progress, start=None):
+        r = super().run(shape, folder, flow, lambda *a: None, start)
         pos = np.array([[0, 0, 0], [-0.2, 0, 0], [-0.2, 0.5, 0], [0, 0.5, -0.01]])
         skin = picture.Patch(pos, np.array([[0, 1, 2], [0, 2, 3]]), np.array([1, 0, -1.5, 0.25]),
                              np.zeros(4))  # fmt: skip
-        r.picture = picture.Picture(100, shape.half, skin, [], [(pos, np.ones(4))])
+        r.picture = picture.Picture(100, shape.half, skin, [], [(pos, np.ones(4), -1)])
         h = np.c_[np.arange(1, 201), np.tile(r.force, (200, 1)), np.tile(r.moment, (200, 1))]
         progress(0.7, "140 of at most 200 iterations", history=h, picture=r.picture)
         return r
@@ -149,49 +170,6 @@ def test_turned_surface():
     np.testing.assert_allclose(rotate(down, right.hinge, np.radians(-10.0)), tri, atol=1e-12)
     whole = sweep.triangles(s, mesh, ((right.id, 10.0),))
     assert np.sum(np.any(whole != sweep.triangles(s, mesh), axis=(1, 2))) <= len(tri)
-
-
-def test_drawn_surface_bends_the_wing():
-    """One closed body stays closed; what lies behind the hinge line turns about it."""
-    v = np.array([[x, y, z] for x in (0, 1) for y in (0, 1) for z in (0, 1)], float)
-    f = np.array([[0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5], [0, 4, 5], [0, 5, 1],
-                  [2, 3, 7], [2, 7, 6], [0, 2, 6], [0, 6, 4], [1, 5, 7], [1, 7, 3]])  # fmt: skip
-    size, sweep_back = np.array([0.2, 1.2, 0.02]), 0.15
-    v = (v - [1, 0.5, 0.5]) * size
-    v[:, 0] -= sweep_back * np.abs(v[:, 1])  # swept tips; the middle section is missing, fine
-    tri = v[f]
-    hinge = ((-0.15 - 0.0, -0.4, 0.0), (-0.15 - 0.0, 0.5, 0.0))
-    for deg in (10.0, -20.0):
-        out = bend(tri, hinge, deg)
-        bodies = stl.split(out)
-        assert len(bodies) == 1 and stl.is_closed(bodies[0][1])
-        v0, v1 = mass.solid(*stl.split(tri)[0])[0], mass.solid(*bodies[0])[0]
-        assert v1 == pytest.approx(v0, rel=0.02)
-        p = out.reshape(-1, 3)
-        inside = (p[:, 1] > -0.392) & (p[:, 1] < 0.492) & (p[:, 0] < -0.17)
-        beside = (p[:, 1] < -0.41) | (p[:, 1] > 0.51) | (p[:, 0] > -0.13)
-        # the middle of the trailing edge goes along a circle, the rest stays
-        edge = p[inside & (p[:, 0] < p[inside, 0].min() + 0.008)]
-        edge = (edge.min(0) + edge.max(0)) / 2
-        assert edge[2] == pytest.approx(0.14 * np.sin(np.radians(deg)), rel=0.02)
-        assert edge[0] == pytest.approx(-0.15 - 0.14 * np.cos(np.radians(deg)), rel=0.01)
-        old = tri.reshape(-1, 3)
-        assert np.abs(p[beside, 2]).max() <= np.abs(old[:, 2]).max() + 1e-12
-    np.testing.assert_allclose(mass.solid(*stl.split(bend(tri, hinge, 0.0))[0])[0], v0, rtol=1e-9)
-    with pytest.raises(ValueError, match="nothing behind"):
-        bend(tri, ((-0.5, -0.4, 0.0), (-0.5, 0.5, 0.0)), 10.0)
-
-    # The same on the model: a hinge line drawn on the wing body, on one side only.
-    s, mesh = models.wing()
-    x = max(s.surfaces, key=lambda x: x.hinge[0][1])
-    ahead = np.array(x.hinge) + [0.03, 0, 0]
-    drawn = x.model_copy(update={"body": None, "hinge": tuple(map(tuple, ahead.tolist()))})
-    s = s.model_copy(update={"surfaces": [drawn]})
-    whole, plain = sweep.triangles(s, mesh, ((x.id, 10.0),)), sweep.triangles(s, mesh)
-    left = lambda t: np.sort(t[t[..., 1].max(1) < 0].ravel())
-    assert whole[..., 2].max() > plain[..., 2].max() - 1e-9 and len(whole) > len(plain)
-    assert np.ptp(left(whole)) == pytest.approx(np.ptp(left(plain)))
-    assert all(stl.is_closed(f) for _, f in stl.split(whole))
 
 
 def test_own_test(wing):
@@ -276,7 +254,7 @@ def test_sweep_recovers_the_true_aircraft(wing):
     points = sweep.run("wing", solver, say=lambda **kw: said.append(kw))
     assert len(points) == 22 == len(solver.asked)
     assert said[-1]["progress"] == 1.0 and any("sideslip" in x.get("text", "") for x in said)
-    assert sum(m.startswith("cleaned") for m in solver.meshes) == 3  # half, full, deflected
+    assert len(solver.meshes) == 3  # half, full, deflected
     aero = spec.load_aero("wing", "tunnel")
     a, b = aero["alpha_deg"], aero["beta_deg"]
     static = np.array(aero["static"])
@@ -372,8 +350,8 @@ def test_full_table(wing):
     class Detailed(Fake):
         """Elevons whose effect fades with the deflection: 80 % at 10 degrees, 50 % at 20."""
 
-        def run(self, shape, folder, flow, progress):
-            r = super().run(shape, folder, flow, progress)
+        def run(self, shape, folder, flow, progress, start=None):
+            r = super().run(shape, folder, flow, progress, start)
             if m := re.search(r"_(s\d)([pm])(\d+)$", shape.key):
                 deg = int(m[3]) * (1 if m[2] == "p" else -1)
                 table = np.array(self.est["surfaces"][m[1]])[:, self.est["delta_deg"].index(deg)]
@@ -417,13 +395,16 @@ def test_quad_drag(tmp_path):
             assert not shape.half
             return {"cells": 1}
 
-        def run(self, shape, folder, flow, progress):
+        def run(self, shape, folder, flow, progress, start=None):
             area = np.array([0.01, 0.02, 0.03])
             v = flow.motion
             return Result(-0.5 * RHO * flow.speed**2 * area * v * np.abs(v), np.zeros(3))
 
-        def clean(self, folder):
+        def keep(self, folder, name, only):
             pass
+
+        def kept(self, folder):
+            return set()
 
     old = spec.root()
     spec.set_root(tmp_path)
@@ -534,7 +515,8 @@ def test_edges_of_a_conventional_aircraft():
 
 def test_edges_follow_a_deflected_flap():
     wing = _plank((0, 0, 0), (0, 0.6, 0), 0.2)
-    down = bend(wing, ((-0.15, 0.2, 0.0), (-0.15, 0.4, 0.0)), 20)
+    flap = spec.Surface(id="f", name="Flap", hinge=((-0.15, 0.2, 0.0), (-0.15, 0.4, 0.0)))
+    down = solids.cut(wing, [flap]).turned({"f": 20})
     _, trail = edge_lines(down, 0.004)
     y, z = trail[:, 1, 1], trail[:, 1, 2]
     inside = (y > 0.21) & (y < 0.39)
@@ -590,6 +572,69 @@ def test_faces_by_their_angle_to_the_wind():
     g = grid.preset("medium", body)
     found = grid.refined(g, body)
     assert len(found["front0"]) == 2 and len(found["front1"]) == 0  # each face only once
+
+
+def test_stall_areas_of_wing_tail_and_fin():
+    """The rear part of every lifting surface, in one piece or not: of the main wing its upper
+    side, of tail and fin both. A fuselage is none, though its slices look like sections."""
+    wing = [_plank((-0.3, 0.03 * s, 0), (-0.4, 0.8 * s, -0.08), 0.2) for s in (1, -1)]
+    tail = [_plank((-1.0, 0, -0.02), (-1.05, 0.3 * s, -0.02), 0.1) for s in (1, -1)]
+    fin = _plank((-0.98, 0.001, -0.05), (-1.08, 0.001, -0.25), 0.12, upright=True)
+    vee = [_plank((-1.0, 0.03 * s, -0.02), (-1.05, 0.2 * s, -0.17), 0.1) for s in (1, -1)]
+    pod = _box([1.1, 0.05, 0.05])
+    for others, sides in ((tail + [fin], 2), (vee, 2)):
+        body = grid.Body(np.concatenate([*wing, *others, pod]), 0.2)
+        main, *rest = body.stall(spec.Stall(start=0.3))
+        assert main.main and not any(a.main for a in rest) and rest
+        assert main.chord == pytest.approx(0.2, rel=0.02) and main.height == 0.15 * main.chord
+        y, z = main.seg[:, :, 1], main.seg[:, :, 2]
+        assert y.max() > 0.78 and y.min() < -0.78  # both halves, though apart
+        assert np.all(z <= -0.1 * (np.abs(y) - 0.03) / 0.77 * 0.8 + 1e-6)  # upwards is negative
+        x_le = -0.3 - 0.1 * (np.abs(y) - 0.03) / 0.77
+        behind = (x_le - main.seg[:, :, 0]) / 0.2
+        assert behind.mean(1).min() > 0.29 and behind.max() == pytest.approx(1, abs=1e-6)
+        other = np.concatenate([a.seg for a in rest])
+        assert other[:, :, 0].max() < -0.9  # nothing on the fuselage
+        # as much skin above as below, or left as right
+        more = body.stall(spec.Stall(start=0.3, below=True))
+        assert more[0].skin == pytest.approx(sides * main.skin, rel=0.1)
+        assert sum(a.skin for a in more[1:]) == pytest.approx(sum(a.skin for a in rest))
+    names = [r.upright for r in grid.Body(np.concatenate([*wing, *tail, fin, pod]), 0.2).rows]
+    assert names.count(True) == 1 and names.count(False) in (2, 3)
+    assert lifting_rows(np.zeros((0, 3, 3)), 0.01) == []
+
+
+def test_stall_areas_with_a_control_surface():
+    """A wing with a flap cut out of it is still one surface."""
+    wing = _plank((0, 0, 0), (0, 0.6, 0), 0.2)
+    flap = spec.Surface(id="f", name="Flap", hinge=((-0.15, 0.2, 0.0), (-0.15, 0.4, 0.0)))
+    for angle in (0, 20, -20):
+        body = grid.Body(solids.cut(wing, [flap]).turned({"f": angle}), 0.2)
+        (area,) = body.stall(spec.Stall())
+        assert area.main and np.ptp(area.seg[:, :, 1]) > 0.57
+
+
+def test_stall_setting_in_the_mesh(wing, tmp_path):
+    """It reaches the mesher, the forecast and the table, and without it nothing changes: results
+    from before there was the setting stay valid."""
+    body = sweep._body(spec.load("wing"), spec.load_mesh("wing"))
+    g = grid.preset("medium", body)
+    old = g.model_dump(exclude={"memory", "stall"})
+    text = json.dumps([grid.METHOD, old], sort_keys=True)
+    assert grid.digest(g) == hashlib.sha1(text.encode()).hexdigest()[:8]
+    fine = g.model_copy(update={"stall": spec.Stall(finer=2, start=0, height=0.2)})
+    assert grid.digest(fine) != grid.digest(g)
+    assert grid.guess(fine, body)["whole"] > 1.1 * grid.guess(g, body)["whole"]
+    zone = next(z for z in grid.zones(fine, body) if z["name"] == "Stall, main wing")
+    assert zone["size"] == pytest.approx(g.surface / 4, rel=0.01)
+    assert "stall" in grid.refined(fine, body) and "stall" not in grid.refined(g, body)
+    shape = sweep.Shape("x", body.tri, True, 0.3, 1.2, 0.2, (0, 0, 0))
+    for settings, there in ((fine, True), (g, False)):
+        folder = tmp_path / str(there)
+        openfoam.write_case(shape, folder, settings, 1)
+        said = (folder / "system/snappyHexMeshDict").read_text()
+        assert ("stall0 { mode distance; levels ((" in said) == there
+        assert (folder / "constant/geometry/stall0.stl").is_file() == there
 
 
 def test_box_of_air():
@@ -777,5 +822,18 @@ def test_openfoam_on_a_block(tmp_path, monkeypatch):
     wider = dataclasses.replace(shape, triangles=tri * [1, 1.5, 1])
     assert solver.prepare(wider, folder, say)["cells"] != facts["cells"]
     assert solver._latest(folder) == 0
-    solver.clean(folder)
-    assert not folder.exists()
+    # The flow of a point is kept under a name and started from again, at another speed.
+    facts = solver.prepare(shape, folder, say)
+    a = solver.run(shape, folder, Flow(15, 0), say)
+    solver.keep(folder, "a", {"a"})
+    assert solver.kept(folder) == {"a"}
+    fast = solver.run(shape, folder, Flow(30, 0), say, Start(folder, "a", Flow(15, 0), True))
+    assert "again" not in fast.notes  # the start was accepted
+    # It goes on where the other one ended; from rest, the first drag would be next to nothing.
+    h = openfoam._history(folder / "postProcessing/forces/0/forces.dat", shape)
+    drag = lift_and_drag(h, shape, Flow(30, 0))[1]
+    assert drag[0] == pytest.approx(coefficients(a, shape, Flow(15, 0))[0], rel=0.05)
+    assert np.abs(drag / drag[0] - 1).max() < 0.15
+    assert solver.kept(folder) == {"a"}
+    solver.keep(folder, None, set())
+    assert not solver.kept(folder)

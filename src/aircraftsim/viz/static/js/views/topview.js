@@ -1,7 +1,7 @@
 // 2D top view (north up, east right): tracks, grid with metric labels, scale bar,
 // start/end markers and the scrubbed position. Wheel = zoom, drag = pan, dbl-click = fit.
 // Without an info element it is a plain small map without texts (start screen).
-import { indexAt } from "../store.js";
+import { TrajStore, indexAt } from "../store.js";
 
 function niceStep(span) {
   const raw = span / 8;
@@ -138,14 +138,30 @@ export class TopView {
     for (const ep of eps) {
       if (ep.pos.length < 2) continue;
       g.strokeStyle = ep.color; g.lineWidth = 1.8;
-      g.beginPath();
-      ep.pos.forEach((p, i) => { const [x, y] = this.toScreen(p[1], p[0]); if (i) g.lineTo(x, y); else g.moveTo(x, y); });
-      g.stroke();
+      const track = (from, to) => {
+        g.beginPath();
+        for (let i = from; i < to; i++) { const [x, y] = this.toScreen(ep.pos[i][1], ep.pos[i][0]); if (i > from) g.lineTo(x, y); else g.moveTo(x, y); }
+        g.stroke();
+      };
+      track(0, ep.end);
+      if (ep.end < ep.pos.length) { g.globalAlpha = 0.3; track(Math.max(0, ep.end - 1), ep.pos.length); g.globalAlpha = 1; }
       const [sx, sy] = this.toScreen(ep.pos[0][1], ep.pos[0][0]);
       g.fillStyle = ep.color; g.beginPath(); g.arc(sx, sy, 4, 0, Math.PI * 2); g.fill();
       const last = ep.pos[ep.pos.length - 1];
       const [ex, ey] = this.toScreen(last[1], last[0]);
-      g.fillRect(ex - 3, ey - 3, 6, 6);
+      if (ep.end === ep.pos.length && !ep.crash) g.fillRect(ex - 3, ey - 3, 6, 6);
+      if (ep.crash) {
+        const [x, y] = this.toScreen(ep.crash.pos[1], ep.crash.pos[0]);
+        for (const [color, width] of [["#11151c", 6], ["#ff3b30", 3]]) {
+          g.strokeStyle = color; g.lineWidth = width; g.beginPath();
+          g.moveTo(x - 6, y - 6); g.lineTo(x + 6, y + 6); g.moveTo(x + 6, y - 6); g.lineTo(x - 6, y + 6); g.stroke();
+        }
+        if (texts && eps.length < 9) {
+          const text = TrajStore.reason(ep.crash);
+          g.fillStyle = "#11151ccc"; g.fillRect(x + 9, y - 9, g.measureText(text).width + 8, 17);
+          g.fillStyle = "#ff8a80"; g.fillText(text, x + 13, y + 4);
+        }
+      }
       // Scrubbed position: triangle pointing along the heading
       const i = indexAt(ep.t, time);
       if (i >= 0) {

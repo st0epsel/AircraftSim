@@ -4,18 +4,25 @@ import * as THREE from "three";
 import { api } from "../api.js";
 import { unpack } from "./flow.js";
 import { button, h } from "./forms.js";
-import { turned } from "./tunnel.js";
 
 const $ = (id) => document.getElementById(id);
-const AXES = [["y", "Along", "Plane along the aircraft, seen from the side"], ["x", "Across", "Plane across the aircraft, seen from the front"], ["z", "Level", "Horizontal plane, seen from above"]];
+// Name of each plane, how its position is told, and the sign of that.
+const AXES = [["y", "Along", "Plane along the aircraft, seen from the side", "mm to the right", 1], ["x", "Across", "Plane across the aircraft, seen from the front", "mm behind the nose", -1], ["z", "Level", "Horizontal plane, seen from above", "mm above the nose", -1]];
 // What is refined, and why: name in the file, text, colour
-const FOUND = [["front0", "front, narrow angle", "#ff7a1a"], ["front1", "front, wide angle", "#ffc27a"], ["rear0", "rear", "#b07cff"], ["rear1", "rear, wide angle", "#d9c2ff"], ["trail", "trailing edges", "#3ddc84"], ["thin", "thin places", "#ffe14d"]];
+const FOUND = [["front0", "front, narrow angle", "#ff7a1a"], ["front1", "front, wide angle", "#ffc27a"], ["rear0", "rear", "#b07cff"], ["rear1", "rear, wide angle", "#d9c2ff"], ["trail", "trailing edges", "#3ddc84"], ["thin", "thin places", "#ffe14d"], ["ends", "ends of control surfaces", "#38d6e8"], ["stall", "where the flow may separate", "#ff5d8f"]];
+const PLANES = { x: "#ff8f6b", y: "#7ee787", z: "#8fb8ff" }; // outline and handle of each plane
+// Where a plane is, in words: below zero it is on the other side.
+const OTHER = { "to the right": "to the left", "behind the nose": "ahead of the nose", "above the nose": "below the nose" };
+const place = (v, unit) => { const side = unit.slice(3); return `${Math.abs(v)} mm ${v < 0 ? OTHER[side] : side}`; };
 const mm = (v) => (v >= 1000 ? `${(v / 1000).toFixed(v >= 10000 ? 0 : 1)} m` : `${v.toFixed(v >= 20 ? 0 : v >= 2 ? 1 : 2)} mm`);
 const many = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} million` : `${Math.round(n / 1000)},000`);
 
 // One hue: bright for the finest cells, dark for the largest.
 const FINE = new THREE.Color("#e3f1ff"), MID = new THREE.Color("#3f97f0"), WIDE = new THREE.Color("#2b4a72");
 function shade(t, out) { return t < 0.5 ? out.copy(FINE).lerp(MID, 2 * t) : out.copy(MID).lerp(WIDE, Math.min(1, 2 * t - 1)); }
+
+// Length, width and height of the box of air
+const air = ([lo, hi], half) => `${(hi[0] - lo[0]).toFixed(1)} × ${((half ? 2 : 1) * (hi[1] - lo[1])).toFixed(1)} × ${(hi[2] - lo[2]).toFixed(1)} m`;
 
 async function load(path) {
   const r = await fetch(`/api/hangar/${path}`);
@@ -24,10 +31,10 @@ async function load(path) {
 }
 
 export class GridModel {
-  constructor(parent) { this.group = new THREE.Group(); parent.add(this.group); this.planes = {}; this.shown = null; }
+  constructor(parent) { this.group = new THREE.Group(); parent.add(this.group); this.planes = {}; this.grips = {}; this.shown = null; }
   clear() {
     this.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
-    this.group.clear(); this.planes = {}; this.shown = null; this.skin = null;
+    this.group.clear(); this.planes = {}; this.grips = {}; this.shown = null; this.skin = null;
   }
   show(d) {
     this.clear(); this.shown = d;
@@ -45,7 +52,51 @@ export class GridModel {
     this._found(get, head.half);
     this.found.visible = false;
     for (const [axis] of AXES) this.plane(axis, get(`${axis}.pos`), get(`${axis}.level`));
+    this._handles(pos, head);
   }
+  // Around each plane an outline, and at its edge a grip to drag it with.
+  _handles(pos, head) {
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < pos.length; i++) { const k = i % 3; if (pos[i] < lo[k]) lo[k] = pos[i]; if (pos[i] > hi[k]) hi[k] = pos[i]; }
+    if (head.half) lo[1] = -hi[1];
+    const room = 0.12 * Math.max(...hi.map((v, i) => v - lo[i]));
+    this.lo = lo.map((v) => v - room); this.hi = hi.map((v) => v + room);
+    const [a, b] = [this.lo, this.hi], mid = a.map((v, i) => (v + b[i]) / 2);
+    const corners = { x: [[0, a[1], a[2]], [0, b[1], a[2]], [0, b[1], b[2]], [0, a[1], b[2]]], y: [[a[0], 0, a[2]], [b[0], 0, a[2]], [b[0], 0, b[2]], [a[0], 0, b[2]]], z: [[a[0], a[1], 0], [b[0], a[1], 0], [b[0], b[1], 0], [a[0], b[1], 0]] };
+    const place = { x: [0, b[1], mid[2]], y: [mid[0], 0, a[2]], z: [a[0], mid[1], 0] };
+    for (const [axis] of AXES) {
+      const color = PLANES[axis], i = "xyz".indexOf(axis), g = new THREE.Group(), dir = new THREE.Vector3().setComponent(i, 1);
+      g.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(corners[axis].map((p) => new THREE.Vector3(...p))), new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.7 })));
+      const grip = new THREE.Group(), mat = new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true });
+      grip.add(new THREE.Mesh(new THREE.SphereGeometry(0.55, 16, 12), mat));
+      for (const way of [1, -1]) {
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(0.62, 1.3, 16), mat);
+        cone.position.copy(dir).multiplyScalar(1.55 * way);
+        cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().multiplyScalar(way));
+        grip.add(cone);
+      }
+      const reach = new THREE.Mesh(new THREE.SphereGeometry(2.6, 8, 6), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })); // easier to hit
+      reach.userData.axis = axis;
+      grip.add(reach); grip.traverse((o) => { o.renderOrder = 30; });
+      grip.position.set(...place[axis]);
+      g.add(grip);
+      g.position.setComponent(i, head.at[axis]);
+      g.visible = this.planes[axis].visible;
+      this.grips[axis] = { group: g, grip, reach, i, at: head.at[axis] };
+      this.group.add(g);
+    }
+  }
+  // Move the outline; the cut itself follows when the server has made it.
+  hold(axis, v) {
+    const g = this.grips[axis];
+    g.at = Math.max(this.lo[g.i], Math.min(this.hi[g.i], v));
+    g.group.position.setComponent(g.i, g.at);
+    return g.at;
+  }
+  see(axis, on) { this.planes[axis].visible = on; if (this.grips[axis]) this.grips[axis].group.visible = on; }
+  fade(axis, on) { this.planes[axis].traverse((o) => { if (o.material) o.material.opacity = on ? 0.22 : 1; }); }
+  // Grips are as large on the screen from near as from far.
+  frame(camera) { for (const { grip } of Object.values(this.grips)) grip.scale.setScalar(0.0062 * camera.position.distanceTo(grip.getWorldPosition(new THREE.Vector3()))); }
   // What will be refined, on the skin: faces by their angle to the wind, and lines.
   _found(get, mirror) {
     this.found = new THREE.Group(); this.kinds = [];
@@ -56,7 +107,7 @@ export class GridModel {
       const g = new THREE.BufferGeometry();
       g.setAttribute("position", new THREE.BufferAttribute(p, 3));
       const o = name === "thin" ? new THREE.Points(g, new THREE.PointsMaterial({ color, size: 2, sizeAttenuation: false }))
-        : name === "trail" ? new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color, depthTest: false }))
+        : name === "trail" || name === "stall" ? new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color, depthTest: name === "stall" }))
           : new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }));
       o.renderOrder = name === "trail" ? 9 : 1;
       this.found.add(o);
@@ -64,13 +115,11 @@ export class GridModel {
     }
     this.group.add(this.found);
   }
-  // Without a mesh: the skin, what will be refined, and the box of air.
-  _sketch({ get, head }) {
+  // Without a mesh: the skin and what will be refined.
+  _sketch({ get }) {
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(get("body"), 3)); g.computeVertexNormals();
     this.group.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: "#aeb6c2", side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 })));
-    const box = new THREE.Box3(new THREE.Vector3(...head.box[0]), new THREE.Vector3(...head.box[1]));
-    this.group.add(new THREE.Box3Helper(box, "#5f86b8"));
     this._found(get, false);
   }
   plane(axis, pos, level) {
@@ -79,7 +128,7 @@ export class GridModel {
     const col = new Float32Array(2 * pos.length / 2), c = new THREE.Color(), g = new THREE.BufferGeometry();
     for (let i = 0; i < level.length; i++) { shade((this.finest - level[i]) / 7, c); for (const k of [0, 3]) { col[6 * i + k] = c.r; col[6 * i + k + 1] = c.g; col[6 * i + k + 2] = c.b; } }
     g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.setAttribute("color", new THREE.BufferAttribute(col, 3));
-    const lines = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true })), group = new THREE.Group();
+    const lines = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true })), group = new THREE.Group();
     group.add(lines);
     if (this.shown.head.half && axis !== "y") { const m = lines.clone(); m.scale.y = -1; group.add(m); }
     group.visible = seen; this.planes[axis] = group; this.group.add(group);
@@ -94,14 +143,29 @@ export class GridPanel {
     $("gr-skin").addEventListener("change", (e) => { const m = ed.view.grid; for (const s of [m.skin, m.skinToo]) if (s) s.children[1].visible = e.target.checked; });
     $("gr-found").addEventListener("change", (e) => this._mark(e.target.checked));
     this.rows = {};
-    $("gr-planes").replaceChildren(...AXES.map(([axis, name, title]) => {
-      const on = h("input", { type: "checkbox", checked: axis === "y" }), at = h("input", { type: "range", step: 0.5, "aria-label": `${name}: position` }), value = h("small", {});
-      on.addEventListener("change", () => { ed.view.grid.planes[axis].visible = on.checked; });
-      at.addEventListener("input", () => { value.textContent = this._says(axis, +at.value); });
-      at.addEventListener("change", () => this._move(axis, +at.value));
-      this.rows[axis] = { on, at, value };
-      return h("div", { class: "gr-plane", title }, h("label", { class: "chk" }, on, ` ${name}`), at, value);
+    $("gr-planes").replaceChildren(...AXES.map(([axis, name, title, unit, sign]) => {
+      const on = h("input", { type: "checkbox", checked: axis === "y" }), at = h("input", { type: "number", step: 1, "aria-label": `${name}: position` }), key = h("i", {});
+      key.style.background = PLANES[axis];
+      on.addEventListener("change", () => ed.view.grid.see(axis, on.checked));
+      at.addEventListener("change", () => { const v = parseFloat(at.value); if (Number.isFinite(v)) this.pull(axis, (sign * v) / 1000, true); });
+      const tag = h("div", { class: "st-tag" });
+      this.rows[axis] = { on, at, sign, unit, tag };
+      return h("div", { class: "gr-plane", title: `${title}. Drag its handle in the picture, or type the position` }, h("label", { class: "chk" }, on, key, ` ${name}`), at, h("small", { text: unit }));
     }));
+    $("gr-air").addEventListener("click", () => ed.view.step(!ed.view.wide));
+  }
+  // The user drags a plane (done: let go), or types where it should be.
+  pull(axis, v, done) {
+    const { grid } = this.ed.view, row = this.rows[axis];
+    if (!grid.shown || !grid.grips[axis]) return;
+    v = grid.hold(axis, v);
+    row.on.checked = true; grid.see(axis, true); grid.fade(axis, true);
+    this._write(axis, v);
+    if (done) this._move(axis, v);
+  }
+  _write(axis, v) {
+    const row = this.rows[axis], mm_ = Math.round(1000 * row.sign * v) || 0;
+    row.at.value = mm_; row.tag.textContent = place(mm_, row.unit);
   }
   _mark(on) {
     const m = this.ed.view.grid;
@@ -110,50 +174,52 @@ export class GridPanel {
     $("gr-found-key").replaceChildren(...(on && m.kinds ? m.kinds : []).map(([text, color]) => { const i = h("i", {}); i.style.background = color; return h("span", {}, i, text); }));
   }
   // The settings on the skin, before there is a mesh.
-  async sketch() {
+  async sketch(deflect = []) {
     const { ed } = this, n = ++this.wanted;
     try {
-      const d = await load(`${ed.name}/sketch?mesh=${ed.tunnel.mesh}`), { box, base } = d.head;
+      const d = await load(`${ed.name}/sketch?mesh=${ed.tunnel.mesh}&turn=${deflect.map(([i, v]) => `${i}=${v}`).join(",")}`), { box, base } = d.head;
       if (n !== this.wanted || !ed.doc) return;
-      this.point = "sketch"; ed.view.showGrid(d);
+      this.point = "sketch"; ed.view.showGrid(d); ed.view.setAir(box, false);
       $("ed-grid").classList.remove("hidden"); $("ed-grid").classList.add("sketch");
       $("gr-title").textContent = "What will be refined";
-      $("gr-values").textContent = `Not a mesh yet. Box of air: ${[0, 1, 2].map((i) => (box[1][i] - box[0][i]).toFixed(1)).join(" × ")} m, global cells of ${mm(base)}`;
+      $("gr-values").textContent = `Not a mesh yet. Box of air ${air(box)}, global cells of ${mm(base)}`;
       this._mark(true);
     } catch (e) { if (n === this.wanted) ed._status(e.message, true); }
   }
-  _says(axis, v) { return axis === "x" ? `${Math.round(-v)} mm behind the nose` : axis === "y" ? (Math.abs(v) < 2 ? "middle" : `${Math.abs(Math.round(v))} mm ${v > 0 ? "right" : "left"}`) : `${Math.abs(Math.round(v))} mm ${v > 0 ? "below" : "above"} the nose`; }
   async _move(axis, v) {
-    const { ed } = this, row = this.rows[axis], n = (row.n = (row.n || 0) + 1);
-    row.value.textContent = "cutting …";
+    const { ed } = this, { grid } = ed.view, row = this.rows[axis], n = (row.n = (row.n || 0) + 1), point = this.point;
+    const mirrored = axis === "y" && v < 0 && grid.shown.head.half; // the left half is the mirror image
+    row.tag.textContent = "cutting …";
     try {
-      const d = await load(`${ed.name}/plane/${this.point}/${axis}?at=${v / 1000}`);
-      if (n !== row.n || !ed.view.grid.shown) return;
-      ed.view.grid.plane(axis, d.get(`${axis}.pos`), d.get(`${axis}.level`));
-      row.on.checked = true; ed.view.grid.planes[axis].visible = true;
-      row.value.textContent = this._says(axis, v);
-    } catch (e) { row.value.textContent = this._says(axis, v); ed._status(e.message, true); }
+      const d = await load(`${ed.name}/plane/${point}/${axis}?at=${mirrored ? -v : v}`);
+      if (n !== row.n || this.point !== point || !grid.shown) return;
+      grid.plane(axis, d.get(`${axis}.pos`), d.get(`${axis}.level`));
+      if (mirrored) grid.planes[axis].scale.y = -1;
+      row.from = v;
+    } catch (e) {
+      if (n !== row.n || this.point !== point || !grid.shown) return;
+      ed._status(e.message, true);
+      grid.hold(axis, row.from); grid.fade(axis, false); // back to where the cut is
+    }
+    grid.see(axis, row.on.checked);
+    this._write(axis, grid.grips[axis].at);
   }
   async show(point) {
     const { ed } = this, n = ++this.wanted;
-    if (!point) { ed.view.showGrid(null); this.point = null; $("ed-grid").classList.add("hidden"); return; }
+    if (!point) { if (this.point) { ed.view.showGrid(null); ed.view.setAir(null); } this.point = null; $("ed-grid").classList.add("hidden"); return; }
     try {
       const d = await load(`${ed.name}/flow/${point}`);
       if (n !== this.wanted || !ed.doc) return;
       this.point = point;
       ed.view.showGrid(d);
-      const { head } = d, r = head.report, box = ed.view.box, lo = [box.min.x, box.min.y, box.min.z], hi = [box.max.x, box.max.y, box.max.z];
-      for (const [i, axis] of ["x", "y", "z"].entries()) {
-        const { on, at, value } = this.rows[axis], v = 1000 * head.at[axis], room = 0.15 * (hi[i] - lo[i]);
-        at.min = Math.floor(1000 * (lo[i] - room)); at.max = Math.ceil(1000 * (hi[i] + room));
-        if (head.half && axis === "y") at.min = 0;
-        at.value = v; value.textContent = this._says(axis, v); on.checked = axis === "y";
-      }
+      const { head } = d, r = head.report;
+      for (const [axis] of AXES) { this.rows[axis].on.checked = axis === "y"; this.rows[axis].from = head.at[axis]; this._write(axis, head.at[axis]); }
+      ed.view.setAir(r.domain, head.half, AXES.map(([axis]) => ({ el: this.rows[axis].tag, of: ed.view.grid.grips[axis] })));
       $("gr-skin").checked = true;
       $("ed-grid").classList.remove("hidden", "sketch");
       this._mark(false);
       $("gr-title").textContent = `Mesh: ${head.mesh.startsWith("own") ? "your settings" : head.mesh}`;
-      $("gr-values").textContent = [`${many(r.cells)} cells`, head.half && "half the aircraft, the other half is its mirror image", r.domain && `the air reaches ${[r.domain[1][0], -r.domain[0][0], r.domain[1][1]].map((x) => x.toFixed(1)).join(" / ")} m ahead / behind / to the side`].filter(Boolean).join(" · ");
+      $("gr-values").textContent = [`${many(r.cells)} cells`, head.half && "half the aircraft, the other half is its mirror image", r.domain && `box of air ${air(r.domain, head.half)}`].filter(Boolean).join(" · ");
       const fact = (name, value, bad, hint) => h("span", { class: bad ? "warn" : "", title: hint }, h("small", { text: name }), h("b", { text: value }));
       $("gr-facts").replaceChildren(
         fact("Check", r.ok ? "passed" : r.complaints[0] || "failed", !r.ok, "OpenFOAM's checkMesh"),
@@ -163,12 +229,6 @@ export class GridPanel {
       $("gr-legend").replaceChildren(...r.levels.map((cells, i) => [cells, i]).filter(([cells]) => cells).reverse().map(([cells, i]) => { const s = h("i", {}); s.style.background = shade((finest - i) / 7, c).getStyle(); return h("span", { title: `${cells.toLocaleString("en")} cells of this size` }, s, mm((1000 * r.cube) / 2 ** i)); }));
     } catch (e) { if (n === this.wanted) ed._status(e.message, true); }
   }
-}
-
-// "grid_medium_half_s1m10_s2m10" -> ": Elevons −10°"
-function shapeOf(ed, p) {
-  const m = /_(half|full|quad)((?:_[a-z0-9]+?[pm]\d+)*)$/.exec(p), turn = m ? [...m[2].matchAll(/_([a-z0-9]+?)([pm])(\d+)(?=_|$)/g)].map(([, id, sign, d]) => [id, (sign === "m" ? -1 : 1) * d]) : [];
-  return [turn.length ? `: ${turned(ed, turn)}` : "", m && m[1] === "full" ? (turn.length ? ", whole" : ": whole aircraft") : ""].join("");
 }
 
 // ---------------------------------------------------------------------------------- settings
@@ -183,7 +243,7 @@ export function meshSettings(ed, f) {
     const copy = JSON.parse(JSON.stringify(from));
     ed.edit(`grid ${key}`, (doc) => { fn(copy); doc.grid = copy; });
     ed.tunnel.mesh = "own"; ed.meshChosen = true; ed.form.refresh();
-    clearTimeout(later); later = setTimeout(async () => { await ed.askTunnel(); if (ed.gridPanel.point === "sketch") ed.gridPanel.sketch(); }, 600);
+    clearTimeout(later); later = setTimeout(async () => { await ed.askTunnel(); if (ed.gridPanel.point === "sketch") ed.showGrid("sketch"); }, 600);
   };
   const input = (label, get, set, min, max, digits, key = label) => {
     const i = h("input", { type: "number", min, max, step: 10 ** -digits, disabled: ed.readonly, "aria-label": label });
@@ -233,42 +293,60 @@ export function meshSettings(ed, f) {
   f.live(() => { const g = now(); limit.checked = !!(g && g.memory); gb.disabled = ed.readonly || !limit.checked; cell.disabled = ed.readonly || limit.checked; });
   const surfaceRow = f.output("Cell on the surface", () => (now() ? `${mm(surface())}` : null));
 
-  const table = h("div", {}), forecast = h("p", { class: "hint" }), split = h("div", { class: "gr-split" }), show = h("div", { class: "btnrow" });
-  const build = button("Build the mesh", () => { ed.showMesh = true; ed.startJob({ kind: "tunnel", mesh: ed.tunnel.mesh, only_mesh: true, test: { ...ed.wish } }); }, { class: "ed-button go" });
-  const preview = button("Show what gets refined", () => ed.showGrid("sketch"));
+  // Stall areas: off, or with these three numbers and a choice of sides.
+  const stall = h("input", { type: "checkbox", disabled: ed.readonly }), below = h("input", { type: "checkbox", disabled: ed.readonly }), zone = (g) => g.stall || {};
+  const part = (label, key, max) => input(label, (g) => g.stall && 100 * g.stall[key], (g, v) => { if (g.stall) g.stall[key] = v / 100; }, key === "height" ? 1 : 0, max, 0);
+  const stallRows = h("div", {},
+    f.row("Cell there", size("Stall areas: cell size", (g) => (g.stall ? -g.stall.finer : undefined), (g, v) => { if (g.stall) g.stall.finer = -v; }, [0, -1, -2, -3]), ""),
+    f.row("From", part("Stall areas: start in % of the chord", "start", 90), "% of the chord", "From here to the trailing edge. 0: from the leading edge"),
+    f.row("Height above the skin", part("Stall areas: height in % of the chord", "height", 100), "% of the chord"),
+    h("label", { class: "chk", title: "For negative angles of attack. Tails and fins always have both sides" }, below, " Also below the main wing"));
+  stall.addEventListener("change", () => change("stall", (g) => { g.stall = stall.checked ? { finer: 1, start: 0.3, height: 0.15, below: false } : null; }));
+  below.addEventListener("change", () => change("stall below", (g) => { if (g.stall) g.stall.below = below.checked; }));
+  f.live(() => { const g = now(), s = g && zone(g); stall.disabled = below.disabled = ed.readonly || !g; stall.checked = !!(g && g.stall); below.checked = !!(s && s.below); stallRows.classList.toggle("hidden", !stall.checked); });
+
+  const table = h("div", {}), split = h("div", { class: "gr-split" });
   let seen = "";
   f.live(() => {
-    const s = ed.sweep, busy = !!ed.job && ed.job.running;
-    build.disabled = ed.readonly || busy || !s || !s.installed;
-    preview.disabled = !s || !!s.error;
-    const g = s && s.grid, key = JSON.stringify([g, s && s.memory]);
+    const s = ed.sweep, g = s && s.grid, key = JSON.stringify(g);
     if (key === seen || !g) return;
     seen = key;
-    const tight = s.memory && g.memory > 0.8 * s.memory;
-    forecast.className = `hint${tight ? " warn" : ""}`;
-    forecast.textContent = `Whole aircraft: roughly ${many(g.split.whole)} cells and ${g.memory.toFixed(1)} GB${s.memory ? ` (${s.memory.toFixed(1)} GB are free)` : ""}.${g.half ? " Without sideslip half of that is enough." : ""} Building shows the true number.`;
-    const parts = [["global", "global mesh"], ["near", "shells and wake"], ["surface", "surface and wall layers"], ["faces", "front and rear"], ["edges", "trailing edges"]];
+    const parts = [["global", "global mesh"], ["near", "shells and wake"], ["surface", "surface and wall layers"], ["faces", "front and rear"], ["stall", "stall areas"], ["edges", "trailing edges"]].filter(([k]) => k in g.split);
     split.replaceChildren(...parts.map(([k, text]) => { const share = g.split[k] / g.split.whole, bar = h("i", {}); bar.style.width = `${Math.max(1, 100 * share)}%`; return h("div", {}, h("span", { text }), h("div", {}, bar), h("small", { text: `${Math.round(100 * share)} %` })); }));
     table.replaceChildren(h("table", { class: "gr-table" }, h("tr", {}, h("th", { text: "Where" }), h("th", { text: "Cell" }), h("th", { text: "Share of the span" })),
       ...g.zones.map((z) => h("tr", {}, h("td", {}, z.name, h("small", { text: z.where })), h("td", { text: mm(z.size) }), h("td", { text: z.share > 1 ? `1/${z.share}` : "1" })))));
-    show.replaceChildren(...g.pictures.map((p) => button(`Show the mesh${shapeOf(ed, p)}`, () => ed.showGrid(p))));
   });
   const title = (text) => h("h4", { text });
-  return h("details", { class: "ed-more", open: ed.gridOpen, ontoggle: (e) => { ed.gridOpen = e.target.open; } }, h("summary", { text: "Mesh: look at it and change it" }),
+  return h("details", { class: "ed-more", open: ed.gridOpen, ontoggle: (e) => { ed.gridOpen = e.target.open; } }, h("summary", { text: "Settings of the mesh" }),
     h("p", { class: "hint", text: "A coarse mesh fills the box of air. It is halved in steps until the surface, and further at the front and the rear. Change any value and it becomes your own mesh, saved with the aircraft." }),
     title("Global mesh"),
     h("label", { class: "ed-row", title: "The cells are made as small as the limit allows, for the whole aircraft" }, h("span", {}, limit, " Memory, at most"), gb, h("small", { text: "GB" })),
     f.row("Cell of the global mesh", cell, "mm"), num("Steps down to the surface", "steps", "", 0, 1, 9, "Each step halves the cells"), surfaceRow,
     title("Faces towards the wind"), h("p", { class: "hint", text: "0° looks straight into the wind. On a swept leading edge even the foremost face is off by the sweep." }), angles("front", "Front"),
     title("Faces away from the wind"), angles("rear", "Rear"),
-    title("Edges"), sized("Trailing edges, thin places", "trailing", FINER, "Also sharp ones, where no face looks backwards"), sized("Other sharp edges", "sharp", FINER),
+    title("Edges"), sized("Trailing edges, thin places", "trailing", FINER, "Also sharp ones, where no face looks backwards"), sized("Other sharp edges", "sharp", FINER), sized("Ends of control surfaces", "ends", [0, -1, -2, -3, -4, -5, -6], "The side faces of drawn surfaces, and the gap beside them. It needs two or three cells across, or the mesher closes it"),
+    title("Stall areas"), h("p", { class: "hint", text: "Finer cells where the flow may separate: the rear of the main wing's upper side, and both sides of tails and fins. They are found from the shape. Worth it from a few degrees below the stall on; “Show what gets refined” marks them." }),
+    h("label", { class: "chk" }, stall, " Refine the stall areas"), stallRows,
     title("Shells around the surface"), h("p", { class: "hint", text: "Up to this distance from the surface, cells are at most this big (“equidistant refinement”)." }), shells,
     num("Cells before the next size", "between", "", 0, 1, 10, "1: sizes change at once. More: gradually"),
     title("Wake"), sized("Cell in the wake", "wake", [0, 1, 2, 3, 4, 5, 6], "", 1), num("Length behind", "wake_length", "chords", 1, 0, 40),
     title("Box of air, from the aircraft"), num("In front", "ahead", "spans", 1, 0.5, 50), num("Behind", "behind", "spans", 1, 0.5, 50), num("To each side", "beside", "spans", 1, 0.5, 50), num("Above", "above", "spans", 1, 0.5, 50), num("Below", "below", "spans", 1, 0.5, 50),
     title("Thin layers on the wall"), num("Number", "layers", "", 0, 0, 20), num("Growth from one to the next", "growth", "×", 2, 1, 2), num("Thickness of the outermost", "last", "cells", 2, 0.05, 1.5),
-    title("What this leads to"), table, title("Where the cells go"), split, forecast, h("div", { class: "btnrow" }, preview, build), show,
+    title("What this leads to"), table, title("Where the cells go"), split,
     title("Computing"), num("Iterations, at most", "iterations", "", 0, 150, 10000));
+}
+
+// How large the mesh will be, and whether the gaps beside the control surfaces stay open in it.
+export function meshForecast(ed, f) {
+  const size = h("p", { class: "hint" }), gap = h("p", { class: "hint warn" });
+  f.live(() => {
+    const s = ed.sweep, g = s && s.grid, tight = g && s.memory && g.memory > 0.8 * s.memory, ends = g && g.zones.find((z) => z.name === "Ends of surfaces"), across = ends && /^([\d.]+) cells across/.exec(ends.where);
+    size.className = `hint${tight ? " warn" : ""}`;
+    size.textContent = g ? `Whole aircraft: roughly ${many(g.split.whole)} cells and ${g.memory.toFixed(1)} GB${s.memory ? ` (${s.memory.toFixed(1)} GB are free)` : ""}.${g.half ? " Without sideslip half of that is enough." : ""}${across && across[1] >= 2 ? ` ${across[1]} cells across the gap beside the control surfaces.` : ""}` : "";
+    gap.textContent = across && across[1] < 2 ? `Only ${across[1]} cells across the gap beside the control surfaces: the mesher may close it in places. Make “Ends of control surfaces” finer, or the gap wider.` : "";
+    gap.classList.toggle("hidden", !gap.textContent);
+  });
+  return h("div", {}, size, gap);
 }
 
 // ------------------------------------------------------------------------- the solver's own files

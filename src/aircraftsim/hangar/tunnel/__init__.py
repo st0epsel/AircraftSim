@@ -18,6 +18,7 @@ def options(p: argparse.ArgumentParser):
     )
     p.add_argument("--alpha", type=float, help="only one test at this angle of attack")
     p.add_argument("--beta", type=float, default=0.0, help="its sideslip (default 0)")
+    p.add_argument("--speed", type=float, help="its speed in m/s (default: cruise)")
     p.add_argument(
         "--deflect",
         nargs="*",
@@ -28,4 +29,5 @@ def options(p: argparse.ArgumentParser):
     p.add_argument(
         "--mesh-only", action="store_true", help="only build the mesh (with --deflect, --beta)"
     )
+    p.add_argument("--whole", action="store_true", help="and of the whole aircraft, not half")
     p.add_argument("--cores", type=int, help="processes (default: all real cores)")

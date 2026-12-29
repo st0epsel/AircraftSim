@@ -65,6 +65,8 @@ class SweepAero(eqx.Module):
     z_wing: Array  # body z of the wing relative to the CG [m]
     sweep_c2: Array
     edge: Array = eqx.field(default_factory=lambda: jnp.asarray(0.052))  # blend beyond the sweep
+    speed_grid: Array | None = None  # (nv,) m/s, if the change with the speed is known
+    by_speed: Array | None = None  # (nv, na, 6) added to ``static``; constant beyond the grid
 
     def outside(self, alpha: Array, beta: Array) -> Array:
         """0 inside the swept range, 1 well outside; the change takes about 6 degrees."""
@@ -97,6 +99,8 @@ class SweepAero(eqx.Module):
         sig = self.outside(alpha, beta)
 
         k = interp2d_cubic(alpha, beta, self.alpha_grid, self.beta_grid, self.static)
+        if self.by_speed is not None:
+            k = k + interp2d_cubic(speed, alpha, self.speed_grid, self.alpha_grid, self.by_speed)
         k_lift, k_drag = ground_effect_factors(
             height_agl - self.z_wing, self.b**2 / self.S, self.b, self.k_ge, self.sweep_c2
         )

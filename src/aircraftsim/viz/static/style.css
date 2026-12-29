@@ -192,9 +192,9 @@ body.at-home .sim-only { display: none; }
   background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 10px; }
 .choice span { color: var(--muted); }
 .choice:disabled { opacity: .45; cursor: not-allowed; }
-#menu-loading { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 8px; align-items: center; justify-content: center;
+.loading-note { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 8px; align-items: center; justify-content: center;
   text-align: center; color: #fff; background: rgba(12, 16, 24, .62); }
-#menu-loading b { font-size: 17px; } #menu-loading small { color: #cfd6e2; }
+.loading-note b { font-size: 17px; } .loading-note small { color: #cfd6e2; }
 .spinner { width: 44px; height: 44px; border-radius: 50%; border: 4px solid #ffffff40; border-top-color: #fff;
   animation: spin .9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -365,7 +365,13 @@ td.num { text-align: right !important; font-variant-numeric: tabular-nums; }
 .values table { width: 100%; border-collapse: collapse; margin-top: 6px; font-variant-numeric: tabular-nums; } .values td, .values th { padding: 2px 4px; text-align: right; font-weight: 400; border-top: 1px solid var(--line); } .values th { color: var(--muted); }
 
 /* The wind tunnel's mesh: on the stage and its settings */
-#gr-planes { display: flex; flex-wrap: wrap; gap: 4px 22px; } .gr-plane { display: grid; grid-template-columns: 74px 120px 150px; gap: 8px; align-items: center; } .gr-plane small { color: var(--muted); font-variant-numeric: tabular-nums; }
+#gr-planes { display: flex; flex-wrap: wrap; gap: 4px 22px; } .gr-plane { display: grid; grid-template-columns: auto 74px auto; gap: 7px; align-items: center; } .gr-plane small { color: var(--muted); font-variant-numeric: tabular-nums; }
+#gr-planes input[type=number] { width: 100%; padding: 3px 6px; text-align: right; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; font: inherit; font-variant-numeric: tabular-nums; } .gr-plane i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin: 0 1px 0 4px; }
+#ed-tags { position: absolute; inset: 0; overflow: hidden; pointer-events: none; } .st-tag { position: absolute; left: 14px; top: -11px; padding: 1px 7px; white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; color: #fff; background: #161b23d9; border-radius: 5px; } .st-tag.air { color: #bcd6f7; }
+.ex-row { margin: 3px 0 !important; padding: 5px 9px; background: #ffffff08; border: 1px solid transparent; border-radius: 7px; } .ex-row[open] { border-color: var(--line); padding-bottom: 9px; } .ex-row summary { display: flex; gap: 9px; align-items: center; list-style: none; color: var(--fg); } .ex-row summary::after { content: "▸"; margin-left: auto; color: var(--muted); } .ex-row[open] summary::after { content: "▾"; } .ex-row summary::-webkit-details-marker { display: none; }
+.ex-row .ed-row, .ex-row .ed-row:has(> input[type=text]) { grid-template-columns: minmax(0, 1fr) 190px 26px; } .ex-row .ed-row > input[type=text] { grid-column: 2; }
+.ex-row summary b { display: block; font-weight: 500; } .ex-row summary small { color: var(--muted); font-variant-numeric: tabular-nums; } .ex-row.off summary span { opacity: .45; }
+.tn-map { overflow-x: auto; padding: 2px; } .tn-point.off { border-style: dotted; opacity: .55; } .tn-point.straight { box-shadow: 0 0 0 1.5px var(--panel), 0 0 0 2.5px #9fb4d0; }
 #gr-facts { display: flex; flex-wrap: wrap; gap: 4px 22px; } #gr-facts span { display: flex; gap: 6px; align-items: baseline; } #gr-facts small { color: var(--muted); } #gr-facts b { font-weight: 500; } #gr-facts .warn b { color: var(--warn); }
 #gr-legend, #gr-found-key { display: flex; flex-wrap: wrap; gap: 3px 14px; font-size: 12px; color: #c3cad6; font-variant-numeric: tabular-nums; } #gr-legend i, #gr-found-key i { display: inline-block; width: 16px; height: 3px; margin-right: 5px; vertical-align: middle; border-radius: 2px; }
 .gr-shell { display: grid; grid-template-columns: auto 74px auto minmax(0, 1fr) 22px; gap: 6px; align-items: center; margin: 4px 0; } .gr-shell span, .gr-shell small { color: var(--muted); } .gr-less { background: none; border: 0; padding: 0; color: var(--muted); cursor: pointer; }
@@ -374,3 +380,5 @@ td.num { text-align: right !important; font-variant-numeric: tabular-nums; }
 #gr-title { white-space: nowrap; }
 #ed-grid.sketch :is(#gr-planes, #gr-facts, #gr-legend, .chk) { display: none; }
 .gr-split > div { display: grid; grid-template-columns: 150px minmax(0, 1fr) 38px; gap: 8px; align-items: center; padding: 1px 0; font-size: 12.5px; } .gr-split span, .gr-split small { color: var(--muted); } .gr-split small { text-align: right; font-variant-numeric: tabular-nums; } .gr-split i { display: block; height: 7px; border-radius: 0 3px 3px 0; background: #338ced; }
+.traj .why { grid-column: 3 / -1; margin-top: -3px; color: #ff8a80; font-size: 12px; }
+#an-opacity { width: 100%; }

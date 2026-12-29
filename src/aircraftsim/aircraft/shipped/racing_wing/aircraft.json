@@ -1,0 +1,481 @@
+{
+ "format": 2,
+ "name": "racing_wing",
+ "title": "Racing wing",
+ "kind": "fixed_wing",
+ "description": "Foam racing wing of the Zagi kind: heavy for its size, strong motor, quick in roll. Thrown by hand, lands on its belly.",
+ "color": "#f08c2e",
+ "source": {
+  "files": [],
+  "unit": "mm",
+  "forward": "+x",
+  "up": "+z"
+ },
+ "bodies": [
+  {
+   "name": "Wing",
+   "role": "wing",
+   "mass": 0.52,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false
+  },
+  {
+   "name": "Winglet left",
+   "role": "fin",
+   "mass": 0.02,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false
+  },
+  {
+   "name": "Winglet right",
+   "role": "fin",
+   "mass": 0.02,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false
+  },
+  {
+   "name": "Pod",
+   "role": "fuselage",
+   "mass": 0.1,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false
+  },
+  {
+   "name": "Elevon left",
+   "role": "surface",
+   "mass": 0.022,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false
+  },
+  {
+   "name": "Elevon right",
+   "role": "surface",
+   "mass": 0.022,
+   "hollow": true,
+   "material": "",
+   "density": null,
+   "wall": 0.0,
+   "fill": 1.0,
+   "computed": false
+  }
+ ],
+ "parts": [
+  {
+   "id": "motor",
+   "kind": "motor",
+   "name": "T-Motor AT2814 KV1200",
+   "mass": 0.108,
+   "pos": [
+    -0.385,
+    0.0,
+    -0.004
+   ],
+   "size": [
+    0.0545,
+    0.0352,
+    0.0352
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {
+    "kv": 1200.0,
+    "R": 0.026,
+    "i0": 1.8,
+    "i_max": 55.0,
+    "diameter": 0.0352
+   },
+   "color": "",
+   "source": "store.tmotor.com data sheet",
+   "propeller": {
+    "name": "APC Thin Electric 8x6",
+    "diameter": 0.2032,
+    "pitch": 0.1524,
+    "mass": 0.0126,
+    "CT": [
+     0.11829,
+     0.002636,
+     -0.13979
+    ],
+    "CP": [
+     0.071933,
+     0.033348,
+     -0.0955
+    ],
+    "source": "J.B. Brandt, R.W. Deters, G.K. Ananda, O.D. Dantsker, and M.S. Selig, UIUC Propeller Database, Vols 1-4, University of Illinois at Urbana-Champaign, Department of Aerospace Engineering, retrieved from https://m-selig.ae.illinois.edu/props/propDB.html"
+   },
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": true
+  },
+  {
+   "id": "esc",
+   "kind": "esc",
+   "name": "Quad ESC 50 A (one motor)",
+   "mass": 0.006,
+   "pos": [
+    -0.27,
+    0.0,
+    0.0
+   ],
+   "size": [
+    0.033,
+    0.016,
+    0.006
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {
+    "i_max": 50.0,
+    "R": 0.004
+   },
+   "color": "",
+   "source": "typical value; resistance: estimate",
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false
+  },
+  {
+   "id": "battery",
+   "kind": "battery",
+   "name": "LiPo 4S 3300 mAh 40C",
+   "mass": 0.34,
+   "pos": [
+    -0.1809,
+    0.0,
+    0.0
+   ],
+   "size": [
+    0.135,
+    0.043,
+    0.029
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {
+    "cells": 4.0,
+    "capacity": 3.3,
+    "R": 0.0152,
+    "c_rating": 40.0,
+    "v_cut": 3.3
+   },
+   "color": "",
+   "source": "typical value; resistance: estimate",
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false
+  },
+  {
+   "id": "rx",
+   "kind": "receiver",
+   "name": "Receiver with antennas",
+   "mass": 0.01,
+   "pos": [
+    -0.24,
+    0.0,
+    0.0
+   ],
+   "size": [
+    0.04,
+    0.025,
+    0.012
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {},
+   "color": "",
+   "source": "typical value",
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false
+  },
+  {
+   "id": "s1",
+   "kind": "servo",
+   "name": "Hitec HS-65MG (6 V)",
+   "mass": 0.0119,
+   "pos": [
+    -0.3,
+    -0.22,
+    -0.005
+   ],
+   "size": [
+    0.023600000000000003,
+    0.0116,
+    0.024
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {
+    "speed": 545.5,
+    "lag": 0.03
+   },
+   "color": "",
+   "source": "Hitec data sheet",
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false
+  },
+  {
+   "id": "s2",
+   "kind": "servo",
+   "name": "Hitec HS-65MG (6 V)",
+   "mass": 0.0119,
+   "pos": [
+    -0.3,
+    0.22,
+    -0.005
+   ],
+   "size": [
+    0.023600000000000003,
+    0.0116,
+    0.024
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {
+    "speed": 545.5,
+    "lag": 0.03
+   },
+   "color": "",
+   "source": "Hitec data sheet",
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false
+  },
+  {
+   "id": "fpv",
+   "kind": "camera",
+   "name": "FPV camera 19 mm",
+   "mass": 0.008,
+   "pos": [
+    -0.02,
+    0.0,
+    -0.03
+   ],
+   "size": [
+    0.022,
+    0.019,
+    0.019
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {
+    "fov": 60.0
+   },
+   "color": "",
+   "source": "typical value",
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false
+  },
+  {
+   "id": "light_left",
+   "kind": "light",
+   "name": "Light, red",
+   "mass": 0.001,
+   "pos": [
+    -0.46327,
+    -0.6597,
+    0.0875
+   ],
+   "size": [
+    0.012,
+    0.006,
+    0.006
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {},
+   "color": "#ff3030",
+   "source": "typical value",
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false
+  },
+  {
+   "id": "light_right",
+   "kind": "light",
+   "name": "Light, green",
+   "mass": 0.001,
+   "pos": [
+    -0.46327,
+    0.6597,
+    0.0875
+   ],
+   "size": [
+    0.012,
+    0.006,
+    0.006
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {},
+   "color": "#30ff60",
+   "source": "typical value",
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false
+  },
+  {
+   "id": "rest",
+   "kind": "ballast",
+   "name": "Wiring, glue, fittings",
+   "mass": 0.3356,
+   "pos": [
+    -0.1809,
+    0.0,
+    0.0
+   ],
+   "size": [
+    0.05,
+    0.02,
+    0.02
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "data": {},
+   "color": "",
+   "source": "what is missing to the total weight",
+   "propeller": null,
+   "tilt": 0.0,
+   "toe": 0.0,
+   "reverse": false
+  }
+ ],
+ "surfaces": [
+  {
+   "id": "e1",
+   "name": "Elevon left",
+   "body": 4,
+   "wing": 0,
+   "hinge": [
+    [
+     -0.5307,
+     -0.63,
+     -0.01556
+    ],
+    [
+     -0.33909,
+     -0.12,
+     -0.0025
+    ]
+   ],
+   "gap": 1.0,
+   "up": 22.0,
+   "down": 22.0,
+   "speed": 545.0,
+   "lag": 0.025,
+   "roll": 1.0,
+   "pitch": 1.0,
+   "yaw": 0.0,
+   "flap": 0.0,
+   "invert": false
+  },
+  {
+   "id": "e2",
+   "name": "Elevon right",
+   "body": 5,
+   "wing": 0,
+   "hinge": [
+    [
+     -0.33909,
+     0.12,
+     -0.0025
+    ],
+    [
+     -0.5307,
+     0.63,
+     -0.01556
+    ]
+   ],
+   "gap": 1.0,
+   "up": 22.0,
+   "down": 22.0,
+   "speed": 545.0,
+   "lag": 0.025,
+   "roll": 1.0,
+   "pitch": 1.0,
+   "yaw": 0.0,
+   "flap": 0.0,
+   "invert": false
+  }
+ ],
+ "control": {
+  "roll": 13.0,
+  "pitch": 11.0,
+  "yaw": 0.0,
+  "flap": 25.0,
+  "bank_max": 50.0,
+  "pitch_max": 25.0,
+  "pitch_offset": 2.0,
+  "kp_roll": 0.5,
+  "kd_roll": 0.03,
+  "kp_pitch": 0.9,
+  "ki_pitch": 0.5,
+  "kd_pitch": 0.06,
+  "k_yaw_damp": 0.0
+ },
+ "controller": "quad_x250",
+ "cruise_speed": 21.0,
+ "aero": "estimate",
+ "grid": null,
+ "experiments": null
+}

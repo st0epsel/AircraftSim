@@ -17,32 +17,82 @@ A sweep over the angle of attack α and the sideslip β measures the aircraft **
 
 The correction factors are the CFD effect divided by the lattice effect at the same deflection, one for the force and one for the moment. They catch what the lattice can't see: thick boundary layers at the hinge and small Reynolds numbers.
 
-A surface with a body of its own is turned about its hinge line. A [drawn surface](aircraft-editor.md#4-control-surfaces) is bent out of the wing: the skin behind the hinge line turns, over a strip as long as the wing is thick there, and beside the ends it is stretched over a narrow step. The skin stays closed, so there is no gap at the hinge as on a real aircraft.
+**Every deflection is a solid of its own**, with a mesh of its own. A surface with its own body is turned about its hinge line. A [drawn surface](aircraft-editor.md#4-control-surfaces) is cut out of the wing with flat ends and a gap beside them, turned, and joined to the wing at the closed hinge. The air therefore meets real edges and steps at the ends, where vortices form. The gap is there at neutral, too.
 
-## 2. Default sweep
+## 2. Which points are computed
+
+A table of **experiments** says it (`experiments` in `aircraft.json`, step *Wind tunnel* in the editor). Each row has angles of attack, sideslips, speeds and a deflection per control surface, and every combination is one point. Rows can be switched off, and so can single points on the map. Lists can be written short: `0:2:12` means from 0 to 12 in steps of 2.
+
+Without own rows the **default set** counts, all at cruise speed:
 
 - α = −8, −4, 0, 2, 4, 6, 8, 10, 12, 14, 16 and 20° at β = 0. Symmetrical aircraft use half a model with a symmetry plane, which halves the time.
 - β = 5°, 10° and 20° at α = 0, 6 and 12°, full model. Negative β follows from symmetry.
 - One run per kind of surface, deflected by 10° at α = 4°. Left and right partners turn together, so an elevon pair is one run on the half model.
 - Quads: from the front, the side and the top, for the drag areas only. The propellers are left out.
 
-That makes 22 points for a flying wing. An aircraft that isn't symmetrical needs both signs of β and the full model throughout. The number of points and the expected time are shown before the start. The time is corrected with every finished point.
+That makes 22 points for a flying wing. An aircraft that isn't symmetrical needs both signs of β and the full model throughout. The number of points and the expected time are shown before the start, and corrected with every finished point.
+
+**Fewer points.** Where lift, drag and moment of a finished point lie on the straight line between its neighbours, the map marks it. On a finer mesh or at another speed it could be left out. The user decides.
 
 ## 3. Method
 
 - **Solver:** [OpenFOAM](https://openfoam.org) 14, steady incompressible Reynolds-averaged equations (`foamRun -solver incompressibleFluid`), turbulence model k-ω SST with wall functions.
 - **Mesh:** `snappyHexMesh` cuts the shape out of a box of cubes and refines it towards the surface (section 4).
-- **One mesh for all angles.** The flow direction is set at the outer boundary, so α and β don't need new meshes. Only deflected surfaces do. Each point starts from the flow of the one before.
+- **One mesh for all angles and speeds.** Direction and speed of the wind are set at the outer boundary, so α, β and the speed don't need new meshes. Only deflected surfaces do.
 - **Turbulence equations** (k and ω) use the simple, damping `upwind` scheme. The more accurate `limitedLinear` made them run away (section 7).
 - **Coupling of pressure and speed:** SIMPLEC with relaxation of the pressure (0.7), the speed (0.7) and the turbulence (0.5).
 - **Check at the end of each point:** near a wall ω can only be large. If it has fallen to almost nothing anywhere, the turbulence model has run away and the point is refused.
 - **Coefficients** come from the pressure and friction forces on the surface, averaged over the last iterations. A point is finished when it is calm, or when it flutters by less than 5 % around an average of lift, drag and moment that has stopped changing.
+- **Settled** means: the averages of the last two windows of 60 iterations agree, and there is little movement in the last one. At the earliest after 180 iterations from rest, or 120 from an earlier flow.
 - **Near the stall** the average itself keeps moving. Such points are averaged over the last 240 iterations and marked as uncertain, and the fit gives them less weight.
-- If the numbers grow without limit, the point is tried once more from rest with smaller steps. If that fails too, it is left out.
+- If the numbers grow without limit, the point is tried once more from rest with smaller steps. If that fails too, it is left out. The map says so for both.
+
+### Order of the points, and what each starts from
+
+A point that starts from a similar flow needs fewer iterations. But a stall depends on how it came about, so not every start is allowed ([experiments.py](../../src/aircraftsim/hangar/tunnel/experiments.py)).
+
+**Below about 10°** the air flows along the wing and has no memory. There the start is whatever is most similar:
+
+- **Another speed.** For each shape and angle, speeds rise. The next one starts from the last flow, scaled with the ratio *r* of the speeds: speed × *r*, pressure and k × *r*², ω and ν_t × *r*. That is exact if friction and separation don't depend on the speed. What does change, the solver corrects.
+- **Another angle**, from 4° upwards to 10° and then from 4° down to −8°.
+- **Another shape**, so another mesh. Each new cell takes the values of the four nearest old ones, the closer the more. This also gives something sensible where the old elevon stood. Fluxes between cells are not carried over but computed anew. A whole model can start from a half one, mirrored.
+
+**Beyond 10°** the way counts. A real aircraft gets there by raising the nose, so points do too: only from the angle just below, on the same mesh, at the same speed. The wind turns slowly, one degree in 15 iterations.
+
+**On the way down.** With this option the angles from 6° to the largest one are computed once more, falling. If lift differs between both ways, that is the hysteresis of the stall. The map shows both, flying uses the rising one. A steady solver has no real time, so this finds a sensible branch and not the exact course of a stall.
+
+The solver keeps a flow only as long as another point needs it. If the flow can't be used, the point starts from rest.
+
+### What it saves
+
+Measured on the 1.24 m test shell, coarse mesh, half model (415,000 cells), 11.3 m/s, four parts:
+
+| Point | Start | Iterations | Lift | Drag |
+|---|---|---|---|---|
+| 4°, 16 m/s | from rest | 226 | 0.6144 | 0.0410 |
+| | from 11.3 m/s, scaled | 152 | 0.6145 | 0.0410 |
+| Elevons −10°, 4° | from rest | 226 | 0.4774 | 0.0365 |
+| | from the neutral shape | 189 | 0.4777 | 0.0365 |
+
+So another speed costs a third less, another deflection a sixth. Carrying a flow to another mesh takes a second. An iteration takes about 0.4 s here, a point 1 to 3 minutes and a mesh about one.
+
+**The earliest end was too late.** From rest, a point used to run for at least 360 iterations. 180 are enough: both points above then stop at 226 with the same result. At 120, lift would be 0.5 % too low, because the averages agree by chance for a moment.
+
+**Tried, and what became of it:**
+
+| Idea | Measured at 4° | Used |
+|---|---|---|
+| Four parts instead of two | 0.38 instead of 0.48 s per iteration (three: 0.45) | yes, if there are four cores. The memory is the bottleneck: with `--cores 2` a run is only a quarter slower and leaves half the computer free |
+| Start from potential flow | 272 iterations instead of 226 | no |
+| Stronger relaxation (0.9, 0.9, 0.7) | 172 to 180 instead of 226, same lift, drag up to 0.5 % higher | no: at 10° it ends at another lift (0.753 instead of 0.793 after 330 iterations) |
+| Cells renumbered | 5 % faster per iteration | no, hardly more than the scatter |
+| Coarse mesh first, then the fine one | not run: by the numbers above, the coarse run costs as much as it saves for a single point | no |
+
+At 10° from rest neither relaxation settled within 330 iterations, and they were 5 % apart. That is the history of a stall at work, and the reason why these points start from the angle below.
 
 ## 4. The mesh and its settings
 
-A coarse **global mesh** fills a box of air. It is halved in **steps** until the surface, and further where the skin faces the wind or looks away from it. These settings are in the editor (*Aerodynamics → Mesh: look at it and change it*). Changed values become the aircraft's own mesh, `grid` in `aircraft.json`.
+A coarse **global mesh** fills a box of air. It is halved in **steps** until the surface, and further where the skin faces the wind or looks away from it. These settings are in the editor (*Wind tunnel → Settings of the mesh*). Changed values become the aircraft's own mesh, `grid` in `aircraft.json`.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -52,6 +102,8 @@ A coarse **global mesh** fills a box of air. It is halved in **steps** until the
 | Faces towards the wind | within 30°: 1/4 of the surface's cell, within 45°: 1/2 | Leading edges, noses |
 | Faces away from the wind | within 45°: 1/4 | Blunt and rounded trailing edges |
 | Trailing edges, thin places | 1/8 | Also sharp ones, see below |
+| Ends of control surfaces | 1/16 | The side faces of drawn surfaces and of their recess. A gap needs at least two or three cells across, or the mesher closes it in places. The page says how many there are |
+| Stall areas | off; if on: 1/2, from 30 % of the chord, up to 15 % of the chord above the skin | Where the flow may separate, see below |
 | Other sharp edges | 1/2 | Where two faces meet at less than 150° |
 | Shells | 12, 35, 100 % of the chord: 2, 4, 8 times | Up to this distance from the surface, cells are at most this big. SolidWorks Flow Simulation calls it equidistant refinement |
 | Cells before the next size | 3 | How gradually sizes change |
@@ -66,11 +118,22 @@ A coarse **global mesh** fills a box of air. It is halved in **steps** until the
 
 **Trailing edges** need a rule of their own. At a sharp one no face looks backwards. So the shape, as deflected, is also cut by planes across the span, 1/400 of the span apart. The rear end of each closed outline that is long and thin is a point of a trailing edge. Wing and tail give an outline each, in separate bodies as well as in one piece. In addition, every place counts where the opposite side of the body is closer than four of the small cells.
 
+**Stall areas** are the parts of wings, tails and fins where the flow can separate. They are found from the shape, before anything is computed:
+
+- The shape is cut by planes across the span, 1/150 of the span apart, as for the trailing edges. Outlines that follow each other with the same leading or trailing edge are one surface. So a wing with control surfaces cut out stays one surface, and wing and tail are told apart even when the model is one piece.
+- Slices of a long fuselage look like wing sections, too. They are left out because they make a surface that is much longer than wide.
+- The largest flat surface is the main wing. Its upper side counts, on request also the lower one. Of tails, V-tails, fins and winglets both sides count, since they push either way.
+- From *start* to the trailing edge, cells get finer up to *height* above the skin. Both are measured in chords of that surface, so a tail gets a thinner zone than the wing. The corner between wing and fuselage is within that distance and gets them as well.
+
+The detector says where separation is possible, not where it happens. That is for the flow to show.
+
 **More steps are cheaper.** With the same cells on the surface, the medium mesh spends about a third of its cells on the global mesh with 4 steps, and under a tenth with 5.
 
 **Half the air is enough** if shape, deflections and wind are the same on both sides. The middle is then a symmetry plane. Sideslip and unequal deflections compute everything.
 
-**Looking at it.** *Show what gets refined* marks the chosen faces and edges at once, without a mesh. *Build the mesh* stops before the flow. The mesh is then shown cut along three planes through the centre of gravity, which can be moved, and on the skin. The lines are the faces between the real cells, read from OpenFOAM's files. Below stand OpenFOAM's own verdict (`checkMesh`), the number of cells of each size and how much of the wall layers came out.
+**Looking at it.** *Show what gets refined* marks the chosen faces and edges at once, without a mesh. *Build the mesh* stops before the flow, for the neutral shape or any deflection of the experiments. The mesh is then shown on the skin and cut along three planes. Each plane has a handle to drag it with. On half models the other side is the mirror image. *Show all of the air* steps back until the whole box is in the picture, with its dimensions. The lines are the faces between the real cells, read from OpenFOAM's files. Below stand OpenFOAM's own verdict (`checkMesh`), the number of cells of each size and how much of the wall layers came out.
+
+**Meshes are kept** until the shape or a setting changes, about 150 MB each. *Start* needs the mesh of the first shape: nothing is computed on a mesh that couldn't be looked at. The meshes of further shapes are built when their turn comes, and shown.
 
 **Is it fine enough?** Compute the same point twice, the second time with a surface cell 1.5 times smaller. If lift and drag hardly change, the coarser mesh will do. Own meshes keep their results apart, so both stay on the map.
 
@@ -82,24 +145,28 @@ The [quick estimate](aircraft-editor.md#5-aerodynamics) already has the right sh
 - Over β, linearly between the computed angles, starting from zero at β = 0.
 - Beyond the last point the difference stays constant.
 
+**Several speeds.** The speed with the most points is the main one, and the steps above use only its points. For every other speed the difference to the main one becomes a smooth curve over α, for lift, drag and moment without sideslip. In flight this change is read from a table over α and speed, constant beyond the computed range. With a single speed there is no such table and the model is exactly the one without.
+
 This needs few points, and it keeps what the tunnel can't measure. Damping is multiplied by the ratio of the lift slopes, because it comes from the same lift.
 
 **Limits.** Wall functions assume a turbulent boundary layer from the leading edge. Small aircraft (Reynolds number about 200 000) have long laminar parts and separation bubbles. So drag tends to come out too high, and the stall angle is the least certain number. The propeller is not modelled.
 
 ## 6. Running it and looking at it
 
-**Pictures of the flow.** Every 40 iterations the solver also writes the pressure on the skin, pressure and speed on cuts along the flow (in the middle and at 30, 55 and 80 % of the half span) and streamlines from the leading edge. That costs no noticeable time. The editor shows the newest one while a point is computed, and keeps the last one of every point.
+**Pictures of the flow.** Every 40 iterations the solver also writes the pressure on the skin, pressure and speed on cuts along the flow (in the middle and at 30, 55 and 80 % of the half span) and streamlines. That costs no noticeable time. The editor shows the newest one while a point is computed, and keeps the last one of every point.
 
 - Pressure is shown as coefficient: 0 is undisturbed air, 1 a full stop, negative values are suction. Speed is relative to the wind.
 - The scales are the same for all points, so that angles can be compared.
 - The model is turned and the wind stays level, as in a real tunnel.
 - A picture of a point that flutters is one moment of it, not the average.
+- **Streamlines come in pairs.** At every station of the wing one starts just above the skin and one just below, a little behind the leading edge, and both are followed forwards and backwards. So one line is certain to pass above and one below, whatever the angle. Where they come together in front, the air divides. The upper ones are a little lighter, the lower ones darker.
+- *Show all of the air* works here as well. The mesh, and with it the box, is fixed to the aircraft. A new angle turns the wind, not the box.
 
 **Progress.** A map shows every point of the sweep with its state. Single tests have rows of their own. A computed or running point can be clicked to see its flow. For the running point, lift and drag are drawn over the iterations: they have to become level.
 
-**Single tests.** Any angle of attack, sideslip and deflection can be computed on its own, for looking at the flow. Such points are kept apart (`cfd/tests.json`) and don't enter the aerodynamic table.
+**Single tests.** Any angle of attack, sideslip, speed and deflection can be computed on its own, for looking at the flow. Such points are kept apart (`cfd/tests.json`) and don't enter the aerodynamic table.
 
-Each point is saved when it is done. A sweep can be stopped at any time and continues where it was, unless the shape, the control surfaces, the mesh size or the speed (by more than 15 %) has changed. As soon as five angles of attack are done, there is a table to fly with; every further point improves it. The sweep runs as a separate process with low priority, so the simulator can be used meanwhile.
+Each point is saved when it is done. A sweep can be stopped at any time and continues where it was, unless the shape, the control surfaces, the mesh size or the cruise speed (by more than 15 %) has changed. Changing the experiments keeps what is done. As soon as five angles of attack are done, there is a table to fly with; every further point improves it. The sweep runs as a separate process with low priority, so the simulator can be used meanwhile.
 
 It can also run on another machine: copy `hangar/<name>/`, run `aircraftsim tunnel <name>` there, and copy the folder back.
 
@@ -127,6 +194,39 @@ This shows that the solver now works on its own terms. It doesn't show yet that 
 
 The model treats the whole boundary layer as turbulent. At this size (Reynolds number around 160 000) part of it is laminar in reality, and laminar separation bubbles are possible. Drag and stall are therefore the least certain results, on any mesh.
 
+**Close to the stall, the coarse mesh loses lift.** The Mini Talon at 16 m/s, every point started from the same flow at 4°. *Separated* is the part of the wing's upper side with reversed flow next to the skin, at the last iteration:
+
+| Mesh | Cells, half model | Lift at 6° | Drag at 6° | Separated at 6° | Minutes at 6° | Lift at 8°, none settled |
+|---|---|---|---|---|---|---|
+| Coarse | 668,000 | 0.739 | 0.096 | 36 % | 5.5 | 0.722 ± 0.08 |
+| Coarse, thinner wall layers | 704,000 | – | – | – | – | 0.712 ± 0.08 |
+| Coarse, stall areas from 30 % of the chord | 933,000 | 0.794 | 0.090 | 27 % | 7.0 | 0.821 ± 0.09 |
+| Coarse, stall areas from the leading edge | 1,010,000 | 0.792 | 0.090 | 31 % | 7.6 | 0.866 ± 0.10 |
+| Medium | 1,051,000 | 0.798 | 0.091 | 21 % | 9.4 | 0.782 ± 0.09 |
+
+- **Just before the stall, refining the stall areas pays off.** At 6° it gives the medium mesh's lift and drag with 11 % fewer cells and in three quarters of the time. Starting at 30 % of the chord is enough. At 6° the lift still swings by 0.02 to 0.04 around these averages, so differences below that mean nothing.
+- **In the stall it doesn't.** At 8° no mesh settles, and the averages differ by no more than they swing. The flow has separated from the leading edge near the fuselage. This wing sits on the fuselage at about 3.4°, so it meets the air at more than 11° there.
+- **The wall cells are probably not the cause.** The coarse mesh has y⁺ ≈ 8 on average, between the ranges turbulence models are made for (below 1 and above 30). With thinner layers, half of the cells were below 4 instead of 10, and the result stayed the same. Only a fifth got below 1, so this isn't the last word.
+- **The detector's areas fit.** At 6°, 85 to 93 % of the separated skin on wing and tail lay inside them, at 8° about 80 %. The rest was in front of 30 % of the chord, for the most part.
+
+This is one aircraft on meshes of similar size. It shows that they agree with each other, not that they are right.
+
+**X-UAV Mini Talon, coarse mesh (668,000 cells), 16 m/s, against the quick estimate:**
+
+| | Tunnel | Estimate |
+|---|---|---|
+| Lift at 0° | 0.392 | 0.456 |
+| Lift at 4° | 0.691 | 0.780 |
+| Drag at 4° | 0.065 | 0.056 |
+| Lift at 8° | 0.722 ± 0.08, did not settle | 1.021 |
+| Highest lift computed | 0.91 at 12°, did not settle | 1.14 at 10° |
+| Pitching moment from ruddervators −10° | +0.058 | +0.062 |
+| Lift from ailerons +10° (both down) | +0.113 | +0.126 |
+| Side force at 10° sideslip | −0.087 | −0.037 |
+| Yawing moment at 10° sideslip | 0.0096 | 0.0032 |
+
+Up to 4° all points settle and the two agree to about 15 % in lift, and the control surfaces to about 10 %. From 8° on the flow has separated at the wing root beside the fuselage and no longer settles. In sideslip the estimate gives less than half the side force; it is too low for the Ultra Stick as well ([comparison](aircraft-editor.md#8-shipped-aircraft)). There is no measurement of this aircraft to tell which of the two is closer.
+
 The built-in `flying_wing` keeps flying with the SolidWorks numbers ([aerodynamics](aerodynamics.md#3-drag-and-skin-friction)).
 
 ## 8. Adding another solver
@@ -137,10 +237,12 @@ The built-in `flying_wing` keeps flying with the SolidWorks numbers ([aerodynami
 
 | Concept | Code today | Target / open |
 |---|---|---|
-| Sweep, stop and resume, fit into the table | done | — |
+| Own experiments, stop and resume, fit into the table | done | — |
+| Several speeds, starts from other flows, both ways through the stall | done | unsteady computation of a stall |
 | OpenFOAM solver | done | wind-tunnel or flight data of a real aircraft to compare with |
 | Full table per surface | done (option) | — |
-| Drawn surfaces in the flow | done, without the gap at the hinge | — |
+| Drawn surfaces in the flow | done: cut as solids, gap at the ends, closed hinge | a slot along the hinge |
+| Finer cells where the flow may separate | done (option) | following the separation that was computed |
 | Pictures of the flow, live and per point; single tests | done | — |
 | Propeller in the flow | not modelled | possible later as an actuator disc |
 | Own solver | interface only | planned |

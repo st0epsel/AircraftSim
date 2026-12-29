@@ -55,12 +55,18 @@ async function drain() {
   if (queue.length) setTimeout(drain, 0);
 }
 
+function loadingNote() {
+  const n = el("span", "loading-note");
+  n.append(el("span", "spinner"), el("b", "", "Loading…"));
+  return n;
+}
+
 export class Menu {
   // actions: aircraft(name), world(name), spawn(name), fly(), settings(), controls(), ghosts(), analyze(), edit(name), controllers()
   constructor(actions) {
     this.actions = actions;
     this.hello = null;
-    this.loading = false;
+    this.loading = null; // name of the aircraft being loaded
     this.own = []; // aircraft of the hangar, finished or not
     document.querySelectorAll("#new-aircraft [data-kind]").forEach((b) => b.addEventListener("click", () => this._create(b.dataset.kind)));
     $("card-aircraft").addEventListener("click", () => this.show("aircraft"));
@@ -92,13 +98,23 @@ export class Menu {
     return [...new Set(names)].join(", ");
   }
 
-  // While an aircraft is being loaded: the note covers its picture, which is already the new one.
+  // While an aircraft is being loaded: the note covers its picture, on the card (which already
+  // shows the new one) and on its tile. Only flying has to wait for it.
   setLoading(vehicle) {
-    this.loading = !!vehicle;
+    this.loading = vehicle ? vehicle.name : null;
     $("menu-loading").classList.toggle("hidden", !vehicle);
-    $("card-aircraft").classList.toggle("loading", !!vehicle);
     $("card-fly").disabled = !!vehicle;
     if (vehicle) this._aircraftCard(vehicle);
+    else if (this.hello) { const v = this.hello.vehicles.find((x) => x.name === this.hello.current); if (v) this._aircraftCard(v); }
+    this._marks();
+  }
+  // The tiles of the aircraft page: which one flies, which one is on its way.
+  _marks() {
+    for (const tile of document.querySelectorAll("#menu-aircraft [data-aircraft]")) {
+      const name = tile.dataset.aircraft, pic = tile.querySelector(".picture"), note = pic.querySelector(".loading-note");
+      tile.classList.toggle("active", name === (this.loading || (this.hello || {}).current));
+      if (name !== this.loading) { if (note) note.remove(); } else if (!note) pic.append(loadingNote());
+    }
   }
   _aircraftCard(v) {
     $("aircraft-name").textContent = v.title;
@@ -113,8 +129,8 @@ export class Menu {
     this.hello = hello;
     this.spawn = spawn;
     const v = hello.vehicles.find((x) => x.name === hello.current), w = hello.world;
-    if (!v || !w) return;
-    this._aircraftCard(v);
+    if (!w) return;
+    if (!this.loading && v) this._aircraftCard(v);
     $("map-name").textContent = w.title;
     $("map-facts").replaceChildren(el("span", "wide", w.description));
     picture($("map-img"), () => worldPicture(w));
@@ -125,7 +141,7 @@ export class Menu {
 
   setSpawn(spawn) {
     this.spawn = spawn;
-    $("fly-name").textContent = spawn === "gate" ? "Start gate" : `Start: ${spawnName(spawn)}`;
+    $("fly-name").textContent = !spawn ? "–" : spawn === "gate" ? "Start gate" : `Start: ${spawnName(spawn)}`;
     const w = this.hello.world, course = !!w.course, lines = [];
     if (course && !w.suits.includes(this.hello.current)) lines.push(["wide warn", `This course was made for: ${this._suits(w)}.`]);
     lines.push(["wide", course ? `Race with ${w.gates.length - 1} gates. Ghost: ${this.ghost || "none"}.` : "Free flight, no race."]);
@@ -151,13 +167,14 @@ export class Menu {
     add.append(el("span", "plus", "+"), el("span", "card-name", "New aircraft"), el("p", "", "Import your own model, or start from a quad."));
     add.addEventListener("click", () => { $("new-name").value = ""; $("new-message").textContent = ""; $("new-aircraft").showModal(); });
     $("own-grid").replaceChildren(...this.own.map((a) => {
-      const v = h.vehicles.find((x) => x.name === a.name), box = el("div", `option own${a.name === h.current ? " active" : ""}`), main = el("button", "option-main");
+      const v = h.vehicles.find((x) => x.name === a.name), box = el("div", "option own"), main = el("button", "option-main");
+      box.dataset.aircraft = a.name;
       const pic = el("span", "picture"), img = el("img"), f = el("span", "facts");
       img.alt = ""; pic.append(img);
       if (a.visual) picture(img, () => aircraftPicture(a.visual));
       main.append(pic, el("span", "card-name", a.title), el("p", a.ready ? "" : "warn", a.ready ? a.description || "Your own aircraft." : `Not finished: ${a.problems[0] || ""}`), f);
       if (v) fillFacts(f, facts(v));
-      main.addEventListener("click", () => { if (!v || this.loading) return this._edit(a); this.show("start"); if (a.name !== h.current) this.actions.aircraft(a.name); });
+      main.addEventListener("click", () => { if (!v) return this._edit(a); this._choose(a.name); });
       const button = (text, go, cls = "") => { const b = el("button", `ed-button ${cls}`, text); b.addEventListener("click", () => go(b)); return b; };
       const row = el("div", "btnrow");
       row.append(button("Edit", () => this._edit(a)), button("Controls", () => this._edit(a, "controls")), button("Copy", () => this._change(async () => {
@@ -170,8 +187,13 @@ export class Menu {
       box.append(main, row);
       return box;
     }), add);
+    this._marks();
   }
-  _edit(a, step) { if (a.damaged) this.message(a.problems[0]); else if (!this.loading) this.actions.edit(a.name, step); }
+  _choose(name) {
+    this.show("start");
+    if (name !== (this.loading || this.hello.current)) this.actions.aircraft(name);
+  }
+  _edit(a, step) { if (a.damaged) this.message(a.problems[0]); else this.actions.edit(a.name, step); }
   async _change(fn) {
     this.message("");
     try { await fn(); } catch (e) { this.message(e.message); }
@@ -190,12 +212,21 @@ export class Menu {
   _aircraftPage() {
     const h = this.hello;
     this._ownAircraft();
-    $("aircraft-grid").replaceChildren(...h.vehicles.filter((v) => !v.own).map((v) =>
-      this._option(v.name === h.current, () => aircraftPicture(v.visual), v.title, v.description || "", facts(v), () => {
-        if (this.loading) return;
-        this.show("start");
-        if (v.name !== h.current) this.actions.aircraft(v.name);
-      })));
+    $("aircraft-grid").replaceChildren(...h.vehicles.filter((v) => !v.own).map((v) => {
+      const b = this._option(false, () => aircraftPicture(v.visual), v.title, v.description || "", facts(v), () => this._choose(v.name));
+      if (!v.copy) { b.dataset.aircraft = v.name; return b; }
+      // In the editor's format: a copy becomes your own aircraft.
+      const box = el("div", "option own"), row = el("div", "btnrow"), copy = el("button", "ed-button", "Copy to My Aircraft");
+      b.className = "option-main"; box.dataset.aircraft = v.name;
+      copy.addEventListener("click", () => this._change(async () => {
+        const to = (await api(`/hangar/${v.name}/duplicate`, { method: "POST", json: {} })).name;
+        this.actions.copied(v.name, to);
+        this.message("Copied. It is under My Aircraft now, where you can change it.");
+      }));
+      row.append(copy); box.append(b, row);
+      return box;
+    }));
+    this._marks();
   }
 
   _mapPage() {

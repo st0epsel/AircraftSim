@@ -32,11 +32,16 @@ export class TrajStore {
       if (!l.visible) continue;
       const visual = ((l.data.meta || {}).info || {}).visual || {};
       l.data.episodes.forEach((ep, i) => {
-        out.push({ name: `${name}#${i}`, color: PALETTE[(l.color0 + i) % PALETTE.length], visual, ...ep });
+        // end: number of points up to the crash. Older logs go on after it.
+        const end = ep.crash ? ep.t.filter((t) => t <= ep.crash.t + 1e-3).length : ep.t.length;
+        out.push({ name: `${name}#${i}`, color: PALETTE[(l.color0 + i) % PALETTE.length], visual, ...ep, end });
       });
     }
     return out;
   }
+
+  // What happened, in a few words.
+  static reason(crash) { return crash.msg.replace(/^CRASH:\s*/, "").replace(/\s*\(limit.*$/, ""); }
 
   timeSpan(eps = this.episodes()) {
     let t0 = Infinity, t1 = -Infinity;

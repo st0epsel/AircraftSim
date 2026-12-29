@@ -16,6 +16,7 @@ import shutil
 import signal
 import subprocess
 import time
+from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path
 
@@ -23,12 +24,16 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from ..spec import Grid
-from .base import NU, RHO, Flow, Progress, Result, Shape, SolverError
+from . import states
+from .base import NU, RHO, Flow, Progress, Result, Shape, SolverError, Start
+from .experiments import STALL
 from .grid import GB_PER_MILLION, MESHES, TURN, Body, digest, domain, preset, refined
 from .picture import Picture, patch, read_vtk, streamlines
 
 FIRST, NEXT, LEAST = 700, 500, 120  # iterations: at most for the first and later points, at least
 WINDOW = 60  # iterations that are averaged
+TURN_SLOWLY = 15  # iterations per degree near the stall
+STEEP = 30.0  # [deg] beyond, a flow is separated anyway, whichever way it got there
 LOOK = 40  # iterations from one picture of the flow to the next
 CUTS = (0.0, 0.3, 0.55, 0.8)  # of the half span, where the flow is cut
 
@@ -164,7 +169,8 @@ def thin_edges(tri: np.ndarray, near: float) -> np.ndarray:
 
 def write_case(shape: Shape, folder: Path, grid: Grid, n_proc: int) -> dict:
     """Everything the mesher and the solver read. Returns the sizes chosen."""
-    tri, body = shape.triangles * TURN, Body(shape.triangles, shape.chord)
+    body = Body(shape.triangles, shape.chord, shape.ends, shape.gap)
+    tri = shape.triangles * TURN
     lo, hi = tri.reshape(-1, 3).min(0), tri.reshape(-1, 3).max(0)
     level, cube, cell = grid.steps, grid.base / 1000, grid.surface / 1000
     a, count = domain(grid, body, shape.half)
@@ -196,6 +202,8 @@ hierarchical {{ n ({n_proc} 1 1); order xyz; }}
     wanted = [(f"{n}{k}", found[f"{n}{k}"] * TURN, z.finer)
               for n, zone in (("front", grid.front), ("rear", grid.rear))
               for k, z in enumerate(sorted(zone, key=lambda z: z.angle))]  # fmt: skip
+    if grid.ends and len(shape.ends):
+        wanted.append(("ends", shape.ends * TURN, grid.ends))
     if grid.trailing:
         lines = body.lines[1]
         lines = lines[lines[:, 1, 1] > right - cell] * TURN
@@ -213,6 +221,12 @@ hierarchical {{ n ({n_proc} 1 1); order xyz; }}
             steps = " ".join(f"({0.9 * cell / 2 ** (k - 1):.5g} {level + k})"
                              for k in range(halved, 0, -1))  # fmt: skip
             fine.append(f"{name} {{ mode distance; levels ({steps}); }}")
+    for k, area in enumerate(body.stall(grid.stall) if grid.stall else ()):
+        lines = area.seg[area.seg[:, :, 1].max(1) > right - cell] * TURN
+        write_stl(folder / f"constant/geometry/stall{k}.stl", _strips(lines, 0.01 * cell))
+        names.append(f'stall{k} {{ type triSurface; file "stall{k}.stl"; }}')
+        fine.append(f"stall{k} {{ mode distance; "
+                    f"levels (({area.height:.5g} {level + grid.stall.finer})); }}")  # fmt: skip
     names, fine = "\n    ".join(names), "\n        ".join(fine)
     shells = sorted((x for x in grid.shells if x.coarser < level), key=lambda x: x.distance)
     near = [f"({x.distance / 1000:.6g} {level - x.coarser})" for x in shells]
@@ -290,15 +304,16 @@ def _turbulence(speed: float) -> tuple[float, float]:
     return k, k / (2 * NU)
 
 
-def _fields(folder: Path, u: np.ndarray):
-    """Uniform start values. ``far`` lets air in with the wanted flow and out as it comes (which
-    of both follows from the flow itself, so it can't start from rest)."""
+def _fields(folder: Path, u: np.ndarray, values: dict[str, np.ndarray] | None = None):
+    """The start: uniform, or with values for every cell. ``far`` lets air in with the wanted flow
+    and out as it comes (which of both follows from the flow itself, so it can't start from
+    rest). ``folder``: where the fields go."""
     k, omega = _turbulence(np.linalg.norm(u))
     where = {
-        "U": ("volVectorField", "[velocity]", _vec(u), "noSlip;", """uniformInletOutlet;
-            uniformInletValue { type table; file "$FOAM_CASE/constant/flow"; format foam;
-                outOfBounds clamp; }
-            value $internalField;"""),
+        "U": ("volVectorField", "[velocity]", _vec(u), "noSlip;", f"""uniformInletOutlet;
+            uniformInletValue {{ type table; file "$FOAM_CASE/constant/flow"; format foam;
+                outOfBounds clamp; }}
+            value uniform {_vec(u)};"""),
         "p": ("volScalarField", "[kinematicPressure]", "0", "zeroGradient;",
               "freestreamPressure; freestreamValue uniform 0;"),
         "k": ("volScalarField", "[turbulentKineticEnergy]", f"{k:.6g}",
@@ -311,50 +326,82 @@ def _fields(folder: Path, u: np.ndarray):
                 "nutUSpaldingWallFunction; value uniform 0;", "calculated; value uniform 0;"),
     }  # fmt: skip
     for name, (kind, dim, start, wall, far) in where.items():
-        _file(folder, f"0/{name}", f"""
+        inside = states.written(values[name]) if values else f"uniform {start}".encode()
+        text = f"""
 dimensions {dim};
-internalField uniform {start};
+internalField @;
 boundaryField
 {{
     #includeEtc "caseDicts/setConstraintTypes"
     "body.*" {{ type {wall} }}
     "(far|middle)" {{ type {far} }}
 }}
-""", kind)  # fmt: skip
+"""  # fmt: skip
+        head = 'format binary; arch "LSB;label=32;scalar=64";' if values else "format ascii;"
+        head = f"FoamFile {{ {head} class {kind}; object {name}; }}\n"
+        folder.mkdir(parents=True, exist_ok=True)
+        before, after = (head + text).encode().split(b"@")
+        (folder / name).write_bytes(before + inside + after)
+
+
+def _seeds(shape: Shape, u: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Where streamlines start, in case axes, and their side: 1 above the wing, -1 below, 0 where
+    there is no wing. They start close to the skin just behind the leading edge and are followed
+    both ways. So at every station one line passes above and one below, whatever the angle; the
+    air divides somewhere between them."""
+    tri = shape.triangles * TURN
+    lo, hi = tri.reshape(-1, 3).min(0), tri.reshape(-1, 3).max(0)
+    c, points, sides = shape.chord, [], []
+    for e in shape.edges:
+        line = np.asarray(e) * TURN
+        if np.ptp(line[:, 1]) < np.ptp(line[:, 2]):
+            continue  # fins: the wing's are enough
+        first = max(line[:, 1].min(), 0.0) if shape.half else line[:, 1].min()
+        y = np.linspace(first, line[:, 1].max(), 26 if shape.half else 44)[1:-1]
+        order = np.argsort(line[:, 1])
+        p = np.stack([np.interp(y, line[order, 1], v) for v in line[order].T], axis=1)
+        p[:, 0] += 0.06 * c
+        for q in p:
+            z = _heights(tri, q[0], q[1])
+            z = z[np.abs(z - q[2]) < 0.15 * c]  # not of what lies above or below
+            low, high = (z.min(), z.max()) if len(z) else (q[2], q[2])
+            points += [[q[0], q[1], high + 0.012 * c], [q[0], q[1], low - 0.012 * c]]
+            sides += [1, -1]
+    if points:
+        return np.array(points), np.array(sides)
+    # No wing: a grid in front.
+    ahead = u / np.linalg.norm(u)
+    size, mid = float((hi - lo).max()), (lo + hi) / 2
+    side = np.cross(ahead, [0, 0, 1.0] if abs(ahead[2]) < 0.9 else [0, 1.0, 0])
+    side /= np.linalg.norm(side)
+    g = np.linspace(-0.5, 0.5, 9) * size
+    a, b = (v.ravel()[:, None] for v in np.meshgrid(g, g))
+    out = mid - 0.9 * size * ahead + a * side + b * np.cross(ahead, side)
+    if shape.half:
+        out = out[out[:, 1] > 1e-3 * hi[1]]
+    return out, np.zeros(len(out), int)
+
+
+def _heights(tri: np.ndarray, x: float, y: float) -> np.ndarray:
+    """z of the skin above and below a point."""
+    a, b, c = (tri[:, k, :2] - [x, y] for k in range(3))
+    cross = lambda p, q: p[:, 0] * q[:, 1] - p[:, 1] * q[:, 0]
+    w = np.stack([cross(b, c), cross(c, a), cross(a, b)], axis=1)
+    area = w.sum(1)
+    hit = (np.abs(area) > 1e-14) & (np.all(w >= 0, axis=1) | np.all(w <= 0, axis=1))
+    return np.einsum("ij,ij->i", w[hit], tri[hit][:, :, 2]) / area[hit]
 
 
 def _look(shape: Shape, u: np.ndarray) -> str:
     """Functions that record the flow while it is computed. That costs next to nothing."""
     tri = shape.triangles * TURN
     lo, hi = tri.reshape(-1, 3).min(0), tri.reshape(-1, 3).max(0)
-    half, c = max(-lo[1], hi[1]), shape.chord
+    half = max(-lo[1], hi[1])
     at = [k * half for k in CUTS]
     at = [max(at[0], 1e-3 * half), *at[1:]] if shape.half else sorted({*at, *(-y for y in at)})
     cut = "type cuttingPlane; planeType pointAndNormal; normal (0 1 0); interpolate true;"
     cuts = "\n".join(f"        cut{i} {{ {cut} point (0 {y:.6g} 0); }}" for i, y in enumerate(at))
-    # Streamlines start close above and below the leading edges, or on a grid in front.
-    ahead = u / np.linalg.norm(u)
-    if len(shape.edges):
-        above = np.array([0, 0, 1.0])
-        seeds = []
-        for e in shape.edges:
-            line = np.asarray(e) * TURN
-            if np.ptp(line[:, 1]) < np.ptp(line[:, 2]):
-                continue  # fins: the wing's are enough
-            y = np.linspace(line[:, 1].min(), line[:, 1].max(), 26 if shape.half else 44)[1:-1]
-            order = np.argsort(line[:, 1])
-            p = np.stack([np.interp(y, line[order, 1], v) for v in line[order].T], axis=1)
-            seeds += [p - 0.05 * c * ahead + k * c * above for k in (-0.03, 0.03)]
-        seeds = np.concatenate(seeds)
-    else:
-        size, mid = float((hi - lo).max()), (lo + hi) / 2
-        side = np.cross(ahead, [0, 0, 1.0] if abs(ahead[2]) < 0.9 else [0, 1.0, 0])
-        side /= np.linalg.norm(side)
-        g = np.linspace(-0.5, 0.5, 9) * size
-        a, b = (v.ravel()[:, None] for v in np.meshgrid(g, g))
-        seeds = mid - 0.9 * size * ahead + a * side + b * np.cross(ahead, side)
-    if shape.half:
-        seeds = seeds[seeds[:, 1] > 1e-3 * half]
+    seeds = _seeds(shape, u)[0]
     when = f"executeControl timeStep; executeInterval {LOOK}; writeControl timeStep; "
     when += f"writeInterval {LOOK};"
     return f"""
@@ -388,8 +435,10 @@ def _picture(folder: Path, time: int, shape: Shape, flow: Flow) -> Picture | Non
         skin = patch(read_vtk(here / "skin.vtk"), TURN, flow.speed)
         cuts = [patch(read_vtk(f), TURN, flow.speed, box) for f in sorted(here.glob("cut*.vtk"))]
         lines = []
+        points, sides = _seeds(shape, _wind(flow))
         for f in tracks.glob("*.vtk"):
-            lines += streamlines(read_vtk(f), TURN, flow.speed, box, 2e-3 * c)
+            seeds = points * TURN, sides
+            lines += streamlines(read_vtk(f), TURN, flow.speed, box, 2e-3 * c, seeds)
     except (OSError, ValueError, KeyError, IndexError):
         return None  # a missing picture is no reason to lose the point
     finally:
@@ -475,18 +524,23 @@ class OpenFoam:
                     continue
 
     # ------------------------------------------------------------------------------ mesh
-    def prepare(self, shape: Shape, folder: Path, progress: Progress) -> dict:
-        ready, made_for = folder / "mesh.txt", folder / "shape.txt"
-        # The mesh of another shape or size is of no use, nor one in another number of parts.
+    def _grid(self, shape: Shape) -> Grid:
+        if isinstance(self.mesh, Grid):
+            return self.mesh
+        return preset(self.mesh, Body(shape.triangles, shape.chord, shape.ends, shape.gap))
+
+    def _key(self, shape: Shape, grid: Grid) -> str:
+        """The mesh of another shape or size is of no use, nor one in another number of parts."""
         mark = hashlib.sha1(shape.triangles.astype(np.float32).tobytes())
         mark.update(b"faces by angle")  # goes with the way write_case refines
-        grid = self.mesh
-        if not isinstance(grid, Grid):
-            grid = preset(grid, Body(shape.triangles, shape.chord))
         only_mesh = grid.model_copy(update={"iterations": 700})  # doesn't change the mesh
-        key = f"{mark.hexdigest()} {digest(only_mesh)} {shape.half} {self.n_proc}"
-        if ready.is_file() and made_for.is_file() and made_for.read_text() == key:
+        return f"{mark.hexdigest()} {digest(only_mesh)} {shape.half} {self.n_proc}"
+
+    def prepare(self, shape: Shape, folder: Path, progress: Progress) -> dict:
+        ready, made_for, grid = folder / "mesh.txt", folder / "shape.txt", self._grid(shape)
+        if self.ready(shape, folder):
             return _facts(ready.read_text())
+        key = self._key(shape, grid)
         shutil.rmtree(folder, ignore_errors=True)
         folder.mkdir(parents=True)
         progress(0.0, "mesh: preparing")
@@ -522,14 +576,22 @@ class OpenFoam:
         ready.write_text(" ".join(f"{k}={v:g}" for k, v in out.items()))
         return out
 
+    def ready(self, shape: Shape, folder: Path) -> bool:
+        made_for = folder / "shape.txt"
+        return (folder / "mesh.txt").is_file() and made_for.is_file() and (
+            made_for.read_text() == self._key(shape, self._grid(shape))
+        )  # fmt: skip
+
     # ------------------------------------------------------------------------------ flow
-    def run(self, shape: Shape, folder: Path, flow: Flow, progress: Progress) -> Result:
+    def run(self, shape: Shape, folder: Path, flow: Flow, progress: Progress,
+            start: Start | None = None) -> Result:  # fmt: skip
         t0 = time.monotonic()
         try:
-            return self._run(shape, folder, flow, progress, t0, RELAX)
-        except SolverError:  # it blew up: again from rest, with smaller steps
-            self._forget(folder)
-            return self._run(shape, folder, flow, progress, t0, CAREFUL)
+            return self._run(shape, folder, flow, progress, t0, RELAX, start)
+        except SolverError as e:  # it blew up: again from rest, with smaller steps
+            r = self._run(shape, folder, flow, progress, t0, CAREFUL, None)
+            r.notes["again"] = str(e)[:300]
+            return r
 
     def _parts(self, folder: Path) -> list[Path]:
         return sorted(folder.glob("processor[0-9]*")) if self.n_proc > 1 else [folder]
@@ -538,26 +600,64 @@ class OpenFoam:
         times = [int(p.name) for p in self._parts(folder)[0].iterdir() if p.name.isdigit()]
         return max(times, default=0)
 
-    def _forget(self, folder: Path, keep: int | None = None):
-        """Delete the stored flow fields, except the one the next point starts from."""
+    def keep(self, folder: Path, name: str | None, only: set[str]):
+        last = str(self._latest(folder))
         for part in self._parts(folder):
-            for p in part.iterdir():
-                if p.name.isdigit() and p.name != str(keep):
+            box = part / "kept"
+            for p in box.iterdir() if box.is_dir() else ():
+                if p.name not in only or p.name == name:
                     shutil.rmtree(p)
+            if name and last != "0" and (part / last / "U").is_file():
+                box.mkdir(exist_ok=True)
+                (part / last).rename(box / name)
 
-    def _run(self, shape, folder, flow, progress, t0, relax) -> Result:
-        u = -flow.speed * flow.motion * TURN
-        (folder / "constant/flow").write_text(f"((0 {_vec(u)}) (1e9 {_vec(u)}))\n")
+    def kept(self, folder: Path) -> set[str]:
+        boxes = [p / "kept" for p in self._parts(folder)] if folder.is_dir() else []
+        names = [{p.name for p in b.iterdir()} if b.is_dir() else set() for b in boxes]
+        return set.intersection(*names) if names else set()
+
+    def _begin(self, folder: Path, flow: Flow, start: Start | None) -> float:
+        """Write the fields the solver starts with. Returns the seconds this took."""
+        t0, parts = time.monotonic(), self._parts(folder)
+        for part in parts:
+            for p in part.iterdir():
+                if p.name.isdigit():
+                    shutil.rmtree(p)
+        u = _wind(flow)
+        if start is None:
+            for part in parts:
+                _fields(part / "0", _approach(flow))
+            return time.monotonic() - t0
+        ratio, there = flow.speed / start.flow.speed, self._parts(start.folder)
+        if start.folder == folder:
+            for part in parts:
+                old = part / "kept" / start.name
+                n = len(states.centres(part / "constant/polyMesh"))
+                values = {k: states.read(old / k, n) * ratio ** states.POWER[k]
+                          for k in states.FIELDS}  # fmt: skip
+                _fields(part / "0", u, values)
+                if (old / "phi").is_file():
+                    states.scale(old / "phi", part / "0/phi", ratio)
+        else:
+            mesh = "constant/polyMesh"
+            source = [(p / mesh, p / "kept" / start.name) for p in there]
+            new = states.carry(source, start.half, [p / mesh for p in parts])
+            for part, values in zip(parts, new, strict=True):
+                _fields(part / "0", u, {k: v * ratio ** states.POWER[k] for k, v in values.items()})
+        return time.monotonic() - t0
+
+    def _run(self, shape, folder, flow, progress, t0, relax, begin: Start | None) -> Result:
+        u = _wind(flow)
+        try:
+            took = self._begin(folder, flow, begin)
+        except (OSError, ValueError, IndexError):  # the earlier flow can't be read
+            begin, took = None, self._begin(folder, flow, None)
+        turning, table = _turning(flow, begin)
+        (folder / "constant/flow").write_text(table)
         (folder / "stop").unlink(missing_ok=True)
-        start = self._latest(folder)
-        self._forget(folder, keep=start or None)
-        if start == 0:
-            _fields(folder, u)
-            if self.n_proc > 1:
-                for part in self._parts(folder):
-                    shutil.copytree(folder / "0", part / "0")
+        start = 0
         first = self.mesh.iterations if isinstance(self.mesh, Grid) else FIRST
-        most = first if start == 0 or relax != RELAX else min(NEXT, first)
+        most = (first if begin is None else min(NEXT, first)) + turning
         residuals = Residuals(folder / "log.run")
         _control(folder, start, most, shape, relax, _look(shape, u))
         shutil.rmtree(folder / "postProcessing", ignore_errors=True)
@@ -586,7 +686,7 @@ class OpenFoam:
                     residuals=residuals.read(),
                 )
                 calm = _settled(h, shape, flow)
-                if len(h) >= (3 * LEAST if start == 0 else LEAST) and (
+                if len(h) >= turning + (LEAST if begin else 3 * LEAST // 2) and (
                     calm or _steady_on_average(h, shape, flow)
                 ):
                     done = True
@@ -600,7 +700,7 @@ class OpenFoam:
         mean = h[-n:, 1:].mean(0)
         q = 0.5 * RHO * flow.speed**2 * shape.area
         lift = h[-n:, 1:4] @ np.array([0, 0, 1.0]) / q
-        notes = {"yplus": _yplus(folder)}
+        notes = {"yplus": _yplus(folder), "begin": round(took, 1)}
         return Result(mean[:3], mean[3:], done, float(np.ptp(lift) / 2), len(h),
                       time.monotonic() - t0, picture, notes)  # fmt: skip
 
@@ -612,8 +712,34 @@ class OpenFoam:
         if any(len(x) and not (np.all(np.isfinite(x)) and x.min() > least) for x in omega):
             raise SolverError("the turbulence model ran away")
 
-    def clean(self, folder: Path):
-        shutil.rmtree(folder, ignore_errors=True)
+
+def _wind(flow: Flow) -> np.ndarray:
+    return -flow.speed * flow.motion * TURN
+
+
+def _approach(flow: Flow) -> np.ndarray:
+    """The wind at the start from rest: never beyond the stall, where the way counts."""
+    if abs(flow.alpha) > STEEP:
+        return _wind(flow)
+    gentle = float(np.clip(flow.alpha, 2 - STALL, STALL - 2))
+    return _wind(replace(flow, alpha=gentle))
+
+
+def _turning(flow: Flow, begin: Start | None) -> tuple[int, str]:
+    """Iterations in which the wind turns to its new direction, and the table of the wind for the
+    solver. Near the stall it turns slowly, so that the flow can follow."""
+    u, before = _wind(flow), _approach(flow)
+    gap, wait = abs(flow.alpha) - (STALL - 2), LEAST
+    if begin is not None:
+        gap, wait = abs(flow.alpha - begin.flow.alpha), 0
+        before = _wind(replace(begin.flow, speed=flow.speed))
+    most = max(abs(flow.alpha), abs(begin.flow.alpha if begin else 0))
+    if not STALL < most <= STEEP or gap <= 0:
+        return 0, f"((0 {_vec(u)}) (1e9 {_vec(u)}))\n"
+    n = int(np.ceil(gap * TURN_SLOWLY))
+    rows = [(0, before), (wait, before), (wait + n, u), (10**9, u)]
+    rows = rows if wait else rows[1:]
+    return wait + n, "(" + " ".join(f"({t} {_vec(v)})" for t, v in rows) + ")\n"
 
 
 class Residuals:

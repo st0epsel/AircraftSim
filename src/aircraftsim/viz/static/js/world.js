@@ -9,11 +9,12 @@ const GATE_DONE = "#35ff86"; // filling once it counts
 const COURSE = "#a44dff"; // line through the gates
 const STRIPES = { start: ["#1d63d8", "#f4f4f4"], gate: ["#d42020", "#f4f4f4"], finish: ["#14161a", "#f4f4f4"] };
 const COLORS = { wall: "#d9d2c3", roof: "#8c4a3a", pole: "#e4e7ea", bridge: "#7d8a99", arch: "#b9a98c",
-  beam: "#b8683a", pillar: "#d6b23a" };
+  beam: "#b8683a", pillar: "#d6b23a", hull: "#7c2f2a", deckhouse: "#eceff2", cable: "#23272e", cabin: "#d8342c", lake: "#3f86a8" };
 const GROUND = { // base colour, speckle as [min, range] per channel, colour of the 50 m grid
   grass: ["#5f7d4a", [[40, 40], [70, 40], [30, 20]], "rgba(255,255,255,0.18)"],
   sand: ["#b98d5c", [[130, 50], [90, 40], [50, 30]], "rgba(80,45,15,0.16)"],
   concrete: ["#7c8086", [[90, 50], [95, 50], [100, 50]], "rgba(255,255,255,0.22)"],
+  water: ["#2d6f93", [[50, 40], [115, 45], [150, 45]], "rgba(255,255,255,0.07)"],
 };
 
 // ---------------------------------------------------------------- textures
@@ -79,8 +80,29 @@ const SURFACES = {
     for (let j = 0; j < 3; j++) g.fillRect(0, j * 85 + 76, 256, 9);
     g.fillRect(0, 0, 6, 256);
   }],
+  cliff: [18, (g) => strata(g, 9, () => 34, () => 24, "rgba(60,48,30,0.25)")],
+  stack: [18, (g) => strata(g, 9, () => 34, () => 24, "rgba(60,48,30,0.25)")],
+  mountain: [30, (g) => strata(g, 12, () => 205, () => 7, "rgba(35,40,50,0.22)", 52)],
+  viaduct: [6, (g) => { // cut stones
+    g.fillStyle = "#a39d8f"; g.fillRect(0, 0, 256, 256);
+    for (let y = 0; y < 8; y++) for (let x = -1; x < 4; x++) { g.fillStyle = ["#b0aa9b", "#9a9485", "#a8a294"][(3 * y + 5 * x + 15) % 3]; g.fillRect(x * 64 + (y % 2) * 32 + 1, y * 32 + 1, 62, 30); }
+  }],
+  dam: [12, (g) => { g.fillStyle = "#b9bcbd"; g.fillRect(0, 0, 256, 256); g.fillStyle = "rgba(60,66,70,0.35)"; for (let k = 0; k < 4; k++) { g.fillRect(k * 64, 0, 2, 256); g.fillRect(0, k * 64, 256, 2); } g.fillStyle = "rgba(70,84,80,0.18)"; for (let k = 0; k < 9; k++) g.fillRect(k * 31 + 8, 40 + (k * 53) % 90, 9, 170); }],
+  lighthouse: [17, (g) => { g.fillStyle = "#f4f4f2"; g.fillRect(0, 0, 256, 256); g.fillStyle = "#cf2f27"; g.fillRect(0, 0, 256, 128); }],
   pylon: [24, (g) => { g.fillStyle = "#e3342b"; g.fillRect(0, 0, 256, 128); g.fillStyle = "#f6f6f6"; g.fillRect(0, 128, 256, 128); }],
 };
+// Layers of rock: seed, hue, saturation, colour of the cracks, lightness.
+function strata(g, start, hue, sat, crack, light = 56) {
+  let seed = start;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let y = 0; y < 256;) {
+    const h = 10 + rnd() * 30;
+    g.fillStyle = `hsl(${hue() + rnd() * 8},${sat() + rnd() * 6}%,${light + rnd() * 12}%)`; g.fillRect(0, y, 256, h);
+    g.fillStyle = crack; g.fillRect(0, y, 256, 1.5);
+    y += h;
+  }
+  for (let i = 0; i < 200; i++) { g.fillStyle = rnd() < 0.55 ? crack : "rgba(255,250,235,0.14)"; g.fillRect(rnd() * 256, rnd() * 256, 2 + rnd() * 5, 4 + rnd() * 16); }
+}
 function windows(g, wall, n, w, h, panes) {
   g.fillStyle = wall; g.fillRect(0, 0, 256, 256);
   const c = 256 / n;
@@ -110,10 +132,11 @@ function buildSky(scene) {
   addLights(scene);
 }
 
-function buildGround(world) {
+// size, [north, east]: only a piece of ground around a point, for the review.
+function buildGround(world, size = 20000, middle = [0, 0]) {
   const grp = new THREE.Group();
   const tex = groundTexture(GROUND[world.ground] || GROUND.grass);
-  tex.repeat.set(20000 / 50, 20000 / 50);
+  tex.repeat.set(size / 50, size / 50);
   // Ground and runway are flat layers drawn first without depth writes, so they never
   // z-fight each other (or hide the aircraft) however coarse the depth buffer is.
   const flat = (geo, mat, order, n, e) => {
@@ -123,7 +146,12 @@ function buildGround(world) {
     m.position.copy(nedToThree([n, e, order < -2 ? 0 : -0.01 * (order + 3)]));
     grp.add(m);
   };
-  flat(new THREE.PlaneGeometry(20000, 20000), new THREE.MeshLambertMaterial({ map: tex, depthWrite: false }), -3, 0, 0);
+  flat(new THREE.PlaneGeometry(size, size), new THREE.MeshLambertMaterial({ map: tex, depthWrite: false }), -3, ...middle);
+  for (const p of world.patches || []) {
+    const g = new THREE.ShapeGeometry(new THREE.Shape(p.outline.map(([n, e]) => new THREE.Vector2(e, n)))), uv = g.attributes.uv, map = groundTexture(GROUND[p.ground] || GROUND.grass);
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / 50, uv.getY(i) / 50);
+    flat(g, new THREE.MeshLambertMaterial({ map, depthWrite: false }), -2, 0, 0);
+  }
   if (world.runway === false) return grp;
   const len = 800, wid = 30;
   flat(new THREE.PlaneGeometry(wid, len), new THREE.MeshLambertMaterial({ color: "#4a4d52", depthWrite: false }), -2, len / 2 - 60, 0);
@@ -172,7 +200,7 @@ function surface(cache, o, i) {
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
   map.anisotropy = 8;
   const color = TINTS[i % TINTS.length];
-  const plain = { rock: "#a87350", tower: "#6b7683", house: "#8a5a48", shelf: "#59616a", pylon: "#e3342b" }[o.kind];
+  const plain = { rock: "#a87350", tower: "#6b7683", house: "#8a5a48", shelf: "#59616a", pylon: "#e3342b", cliff: "#6d8a4d", stack: "#7f9560", mountain: "#8d9893", viaduct: "#7c776c", dam: "#9da1a3", lighthouse: "#2b2f36" }[o.kind];
   return (cache[key] = { tile, side: new THREE.MeshLambertMaterial({ map, color }), top: new THREE.MeshLambertMaterial({ color: plain }) });
 }
 
@@ -184,7 +212,20 @@ function tileUV(geo, tile, sizes) {
   });
 }
 
+// A pine fills the cylinder that is tested, apart from its pointed top.
+function pine(o, i, cache) {
+  const green = (cache[`pine ${i % 3}`] ||= new THREE.MeshLambertMaterial({ color: ["#2f5d34", "#28523a", "#3a6a38"][i % 3], flatShading: true }));
+  const bark = (cache.bark ||= new THREE.MeshLambertMaterial({ color: "#5b4433" }));
+  const grp = new THREE.Group(), add = (geo, mat, y) => { const m = new THREE.Mesh(geo, mat); m.position.y = y; grp.add(m); };
+  add(new THREE.CylinderGeometry(0.2 * o.r, 0.25 * o.r, 0.25 * o.height, 6), bark, 0.125 * o.height);
+  for (const [from, share] of [[0.12, 0.45], [0.38, 0.38], [0.64, 0.36]]) add(new THREE.CylinderGeometry(0.12 * o.r, o.r * (1.05 - 0.35 * from), share * o.height, 9), green, (from + share / 2) * o.height);
+  grp.position.copy(nedToThree(o.base));
+  grp.rotation.y = i;
+  return grp;
+}
+
 function buildObstacle(o, i, cache) {
+  if (o.kind === "pine") return pine(o, i, cache);
   const { side: mat, top, tile } = surface(cache, o, i);
   if (o.type === "cylinder") {
     const grp = new THREE.Group();
@@ -281,24 +322,35 @@ function buildGate(gd, stripes) {
   return grp;
 }
 
+// Side length and middle [north, east] of a square that holds everything on the map.
+function extent(w) {
+  const pts = [...(w.line || []), ...(w.gates || []).map((g) => g.center), ...(w.obstacles || []).map((o) => o.center || o.base)];
+  if (w.runway !== false) pts.push([-60, 0], [740, 0]);
+  if (!pts.length) return [1000, [0, 0]];
+  const [n0, n1, e0, e1] = [0, 1].flatMap((k) => [Math.min(...pts.map((p) => p[k])), Math.max(...pts.map((p) => p[k]))]);
+  return [Math.max(n1 - n0, e1 - e0) + 160, [(n0 + n1) / 2, (e0 + e1) / 2]];
+}
+
 // ------------------------------------------------------------------- world
+// The review shows it as a model: without sky and trees, on a piece of ground, see-through.
 export class WorldModel {
-  constructor(scene) {
+  constructor(scene, { model = false } = {}) {
+    this.model = model;
     this.scene = scene;
     this.group = null;
     this.gates = [];
     this.flags = [];
     this.t = 0;
     this.race = null; // frame.race: which gates count, which one is next
-    buildSky(scene);
+    if (!model) buildSky(scene);
   }
 
   set(world) {
     this.dispose();
     const w = world || {};
     this.group = new THREE.Group();
-    this.group.add(buildGround(w));
-    if (w.trees !== false) this.group.add(buildTrees(w.clear || [-150, 900, -80, 80]));
+    this.group.add(this.model ? buildGround(w, ...extent(w)) : buildGround(w));
+    if (w.trees !== false && !this.model) this.group.add(buildTrees(w.clear || [-150, 900, -80, 80]));
     const materials = {};
     (w.obstacles || []).forEach((o, i) => this.group.add(buildObstacle(o, i, materials)));
     this.flags = (w.flags || []).map(buildFlag);
@@ -309,6 +361,20 @@ export class WorldModel {
     this.race = null;
     this.group.add(...this.flags, ...this.gates);
     this.scene.add(this.group);
+    if (this.opacity !== undefined) this.setOpacity(this.opacity);
+  }
+
+  setOpacity(share) {
+    this.opacity = share;
+    if (!this.group) return;
+    this.group.visible = share > 0;
+    this.group.traverse((o) => {
+      for (const m of [o.material || []].flat()) {
+        const own = (m.userData.own ||= { opacity: m.opacity, transparent: m.transparent });
+        m.opacity = own.opacity * share;
+        if (m.transparent !== (own.transparent || share < 1)) { m.transparent = own.transparent || share < 1; m.needsUpdate = true; }
+      }
+    });
   }
 
   dispose() {

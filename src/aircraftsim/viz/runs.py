@@ -106,9 +106,10 @@ class RunStore:
             if e["kind"] == "npz":
                 meta, end = _batch_meta(path, mtime), {}
             else:
-                meta, end = _log_meta(path), _log_end(path, mtime)
+                meta, end = _log_meta(path), dict(_log_end(path, mtime))
                 if not end:  # nothing was flown
                     continue
+                end["duration"] -= meta.get("t0", 0.0)
             out.append({**e, **_labels(meta), **end})
         flown = {(e["world"], e["vehicle"], e["time"]) for e in out if e.get("time")}
         for p in self.dir.glob("*.json") if self.dir.exists() else ():
@@ -243,7 +244,8 @@ def _log_end(path: Path, _mtime: int) -> dict:
         if f.get("crash") and result != "finished":
             result = "crashed"
         time = run["time"] if run and run["ok"] else None
-        return {"duration": f["t"], "result": result, "time": time}
+        crash = str((f.get("crash") or {}).get("msg", "")).removeprefix("CRASH: ")
+        return {"duration": f["t"], "result": result, "time": time, "crash": crash}
     return {}
 
 

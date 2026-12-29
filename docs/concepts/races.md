@@ -58,6 +58,8 @@ The **personal best** is the fastest stored run with the same world, the same ai
 
 Runs are stored even with flight recording switched off.
 
+**Flight logs on a course** (`logs/*.jsonl`, for the Analyze page) begin when the aircraft passes the start gate, or at once if it stands in it, and their time starts there. They end with a [crash](ground-contact-and-crashes.md#2-the-crash-flag) or the next reset. After the finish they go on. Without a course the whole flight is recorded, up to a crash.
+
 ## 5. Ghosts
 
 A ghost is a second, half-transparent aircraft that repeats a recorded flight. It has no hitbox and is never part of the simulation; only the viewer knows it.

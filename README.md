@@ -14,14 +14,17 @@ What the models compute and why (dynamics, aerodynamics and ground effect, turbu
 | `quad_x250` | 250-class quad-X, rotor drag, motor lag, rotor inertia | Onboard Acro (rates) and Angle (self-level) controller in JAX, selected by the mode switch; air or ground spawn |
 | `quad_x250_acro`, `quad_x250_angle` | The same quad, locked to Acro or Angle | The transmitter's mode switch is ignored |
 | `flying_wing` | 1.24 m, 0.85 kg flying wing (SD7037, 24° sweep, 6° dihedral); two reflex-rigged elevons, winglets, rear-mounted pusher, belly skids | Lift, drag and moment fitted to the design's CFD, damping and lateral derivatives from AeroSandbox (VLM + NeuralFoil, `tools/gen_flying_wing_aero.py`); air, hand-launch or ground spawn |
+| `ultra_stick` | Ultra Stick 25e, sport aerobatic aeroplane, 1.27 m, 1.96 kg | Aerodynamics, weight and propeller published by the University of Minnesota ([sources](src/aircraftsim/aircraft/shipped/ultra_stick/SOURCES.md)); stall shape, battery and electrical data are our own |
+| `racing_wing` | Zagi-like racing wing, 1.30 m, 1.55 kg, elevons, pusher | Computed with the quick estimate of the aircraft editor ([sources](src/aircraftsim/aircraft/shipped/racing_wing/SOURCES.md)) |
+| `pylon_racer` | Quickie-500-size racer, 1.30 m, 1.75 kg, electric | Dimensions from the class rules, aerodynamics from the quick estimate ([sources](src/aircraftsim/aircraft/shipped/pylon_racer/SOURCES.md)) |
 | `c172p` | Cessna 172P imported from JSBSim's XML (aero tables, mass, gear, prop) | Validated against JSBSim: aero forces within 1e-4 q̄S, trim within 0.03°, short-period / roll responses within a few % |
 | `jsbsim_c172p` | JSBSim itself (reference, not differentiable) | Side-by-side comparison in the viewer |
 
-**Your own aircraft** come from the built-in editor: import a CAD model as STL, enter weights, add motors, propellers, battery and control surfaces, and fly it ([section below](#your-own-aircraft)). Quads get a flight controller you can design yourself.
+**Your own aircraft** come from the built-in editor: import a CAD model as STL, enter weights, add motors, propellers, battery and control surfaces, and fly it ([section below](#your-own-aircraft)). Quads get a flight controller you can design yourself. *Copy to My Aircraft* below some built-in aircraft makes a copy you can take apart and change.
 
 All vehicles report touchdowns and show a **CRASH** banner on a hard landing, a structure strike or when they touch an obstacle. It is display only for now: the simulation carries on (see [ground contact and crashes](docs/concepts/ground-contact-and-crashes.md)). Fixed-wing ground effect is modelled for all three aircraft.
 
-There are six **worlds** ([worlds and obstacles](docs/concepts/worlds.md)): a flat field with a small building and a flagpole for scale, the same field with a loop of gates, a canyon, a city, a warehouse for small quads and a wide air race for the Cessna. All but the first have a **race course** ([races, ghosts and lines](docs/concepts/races.md)): start in the start gate, follow the violet line through all gates in order without touching anything, and finish against the clock. Your best runs are saved, and you can race them as a half-transparent **ghost**. A **shadow dot** below the aircraft helps judge height on approach.
+There are eight **worlds** ([worlds and obstacles](docs/concepts/worlds.md)): a flat field with a small building and a flagpole for scale, the same field with a loop of gates, a canyon, a rocky coast, an alpine valley, a city, a warehouse for small quads and a wide air race for the Cessna. All but the first have a **race course** ([races, ghosts and lines](docs/concepts/races.md)): start in the start gate, follow the violet line through all gates in order without touching anything, and finish against the clock. Your best runs are saved, and you can race them as a half-transparent **ghost**. A **shadow dot** below the aircraft helps judge height on approach.
 
 Planned next: an RC trainer with AeroSandbox-generated tables, and the training groundwork (sensors and delays, domain-randomization distributions, TBPTT rollouts, Gymnasium adapter).
 
@@ -42,7 +45,7 @@ uv sync --extra tools      # + AeroSandbox and matplotlib: aero generation, docu
 uv run aircraftsim fly                         # Aerosonde, in the air
 uv run aircraftsim fly --vehicle quad_x250 --spawn ground
 uv run aircraftsim fly --vehicle flying_wing --spawn launch   # hand launch at 11 m/s
-uv run aircraftsim fly --world canyon --vehicle flying_wing   # race: flat, gates, canyon, city, hall, airrace
+uv run aircraftsim fly --world canyon --vehicle flying_wing   # race: flat, gates, canyon, coast, alpine, city, hall, airrace
 uv run aircraftsim list                        # all vehicles
 uv run aircraftsim tunnel my_wing              # wind tunnel for an aircraft of your own
 ```
@@ -55,9 +58,9 @@ The **start screen** has four cards: *Aircraft* and *Map* to choose what and whe
 
 **Ghost and lines** (start screen) chooses the ghost to race and the trajectories to draw as lines; **Include ghost** in the top bar switches the ghost on and off. In a race, R (or the transmitter's reset switch) puts you back in the start gate.
 
-**Analyze** shows recorded flights of one map in the 3D cube and the top view, side by side or one at a time. Choose the map and one or more aircraft at the top of the panel; the list below is grouped by aircraft and shows when, how long and how each flight ended. The slider moves all of them through time.
+**Analyze** shows recorded flights of one map in the 3D cube and the top view, side by side or one at a time. Choose the map and one or more aircraft at the top of the panel; the list below is grouped by aircraft and shows when, how long and how each flight ended, with the reason of a crash. A red cross marks where it happened. The map stands half transparent in the 3D cube; a slider makes it more or less opaque. **Select finished** picks the races flown from start to finish. The slider moves all of them through time.
 
-The sim freezes ("HOLD") until a browser is connected and sending controls. If controls stop for more than 0.25 s, the failsafe engages: neutral sticks, stabilized/angle mode, throttle cut. After 1 s without controls the sim freezes again. Every flight is recorded to `logs/` and appears on the Analyze page.
+The sim freezes ("HOLD") until a browser is connected and sending controls. If controls stop for more than 0.25 s, the failsafe engages: neutral sticks, stabilized/angle mode, throttle cut. After 1 s without controls the sim freezes again. Every flight is recorded to `logs/` up to its end or a crash and appears on the Analyze page. On a course the recording starts at the start gate.
 
 **Headless server:** run `aircraftsim fly` on the server and tunnel the port with `ssh -L 8000:localhost:8000 <server>`. Alternatively, write logs there and view them later with `uv run aircraftsim view logs/`.
 
@@ -69,9 +72,10 @@ The sim freezes ("HOLD") until a browser is connected and sending controls. If c
 2. **Bodies and weights.** Name each body and say what it is. Give its weight, its material, or both: without a weight, the material and the shape decide. Centre of gravity and inertia follow.
 3. **Electronics.** Battery, ESC, motors with propellers, servos, receiver, lights, FPV camera and following camera. Drag them into place; **Rotate** above the picture turns them. A small picture shows what the chosen camera sees, and the views *Cockpit* and *Follow* use them in flight. Propellers have measured data: four are included, others are downloaded one by one from the [UIUC database](https://m-selig.ae.illinois.edu/props/propDB.html) when you choose them.
 4. **Control surfaces.** Hinge line, travel, and what they do. For a model in one piece, draw them on the wing.
-5. **Aerodynamics.** The quick estimate takes seconds. The wind tunnel takes hours and runs beside everything else.
-6. **Controls.** Which channel of the transmitter moves what on this aircraft, with a live picture. The button *Controls* on the aircraft page leads straight here.
-7. **Check and fly.** What is missing, and a last try of the sticks.
+5. **Aerodynamics.** The quick estimate takes seconds.
+6. **Wind tunnel** (optional). Build the mesh and look at it, choose the points in a table (angles, sideslip, deflections, speeds), then start. It takes hours and runs beside everything else.
+7. **Controls.** Which channel of the transmitter moves what on this aircraft, with a live picture. The button *Controls* on the aircraft page leads straight here.
+8. **Check and fly.** What is missing, and a last try of the sticks.
 
 **Quad flight controllers** (button on the aircraft page) shows the step responses, margins and motor output of a controller on any quad, and suggests values that fit its motors. During a flight, **Tune** opens the same values beside the picture.
 
@@ -89,7 +93,7 @@ sudo add-apt-repository http://dl.openfoam.org/ubuntu
 sudo apt update && sudo apt -y install openfoam14
 ```
 
-Nothing has to be added to `~/.bashrc`; AircraftSim finds it in `/opt`. Start it in the editor under *Aerodynamics*, or with `aircraftsim tunnel <name>`, for example on a bigger machine: copy `hangar/<name>/` there and back. A sweep can be stopped at any time and continues where it was.
+Nothing has to be added to `~/.bashrc`; AircraftSim finds it in `/opt`. Start it in the editor under *Wind tunnel*, or with `aircraftsim tunnel <name>`, for example on a bigger machine: copy `hangar/<name>/` there and back. A sweep can be stopped at any time and continues where it was.
 
 The map of points shows what is done and what is running. Click a point to see its flow: pressure on the skin, speed on cuts, streamlines. The arrows step through the angles. While a point is computed, the picture follows it live. **Test of your own** computes the flow at any angle of attack, sideslip and deflection; by command: `aircraftsim tunnel <name> --alpha 6 --beta 5 --deflect s1=10 s2=-10`. **Mesh: look at it and change it** sets a memory limit, the global mesh, the steps down to the surface, and finer cells for faces towards and away from the wind. *Show what gets refined* marks the chosen faces, *Build the mesh* shows the real cells, cut along movable planes through the centre of gravity. **Look inside** shows OpenFOAM's own settings files and logs. What it computes and how far to trust it: [docs/concepts/wind-tunnel.md](docs/concepts/wind-tunnel.md).
 
@@ -132,7 +136,7 @@ Every model parameter (mass, inertia, aero tables, motor constants, controller g
 ## Tests
 
 ```bash
-uv run pytest              # ~20 min on a laptop CPU with two cores (290 tests)
+uv run pytest              # 20 to 30 min on a laptop CPU (325 tests)
 ```
 
 The suite enforces the core's design rules on every model:
@@ -153,7 +157,8 @@ src/aircraftsim/
                 actuators, batteries and motors, trim; models/ fixed_wing, multirotor, assembled,
                 jsbsim_aero
   aircraft/     sample vehicles (+ data/c172p.json from JSBSim; data/flying_wing.json from the
-                CFD fit and AeroSandbox, the CFD runs in data/flying_wing_cfd.json)
+                CFD fit and AeroSandbox, the CFD runs in data/flying_wing_cfd.json); shipped/ has
+                aircraft in the editor's format, each with a SOURCES.md
   importers/    JSBSim XML -> JSON spec
   sources/      live sources for the viewer (JAX FDM, JSBSim)
   hangar/       your own aircraft: STL import, weights, parts catalogue, aerodynamic estimate,
@@ -163,7 +168,8 @@ src/aircraftsim/
   sim/          worlds, obstacles, gates, races, crash / touchdown detection (game layer)
 docs/           software outline; concepts/ (model concepts, normative)
 media/          documentation figures (generated by tools/make_figures.py)
-tools/          jsbsim_import.py, gen_flying_wing_aero.py, make_flying_wing_stl.py, make_figures.py
+tools/          jsbsim_import.py, gen_flying_wing_aero.py, make_flying_wing_stl.py, make_small_planes.py,
+                make_mini_talon.py, make_figures.py
 hangar/         your own aircraft (made by the editor, not in git)
 tests/
 research/       research summary

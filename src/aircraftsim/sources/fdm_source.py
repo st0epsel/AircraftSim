@@ -140,12 +140,16 @@ class FDMSource:
         rb = eqx.tree_at(lambda r: (r.vel, r.omega), s.rb, (jnp.zeros(3), jnp.zeros(3)))
         return eqx.tree_at(lambda s_: (s_.rb, s_.t), s, (rb, jnp.zeros(())))
 
+    def warmup_steps(self):
+        """Everything that is compiled or computed once, in parts between which the loading can be
+        given up: every spawn state (trim, ground settling), so resets are instant, and a step."""
+        for spawn in (*self.entry.spawns, self.entry.spawns[0]):
+            yield lambda spawn=spawn: self.reset(spawn)
+        yield lambda: self.step(ControlFrame(), 1.0 / self.frame_hz)
+
     def warmup(self):
-        # Compute every spawn state up front (trim, ground settling) so resets are instant.
-        for spawn in self.entry.spawns:
-            self.reset(spawn)
-        self.reset(self.entry.spawns[0])
-        self.step(ControlFrame(), 1.0 / self.frame_hz)
+        for step in self.warmup_steps():
+            step()
 
     def _gate_state(self, start):
         """Trimmed flight (or hover) placed at a position and turned to a heading."""

@@ -9,11 +9,13 @@ import math
 import numpy as np
 import pytest
 
-from aircraftsim.aircraft import REGISTRY
+from aircraftsim.aircraft import REGISTRY, lookup
 from aircraftsim.app.live import LiveSession
+from aircraftsim.hangar.spec import shipped_names
 from aircraftsim.sim.crash import CrashDetector
 from aircraftsim.sim.gates import Gate, GateDetector
 from aircraftsim.sim.obstacles import Box, Cylinder, ObstacleDetector
+from aircraftsim.sim.race import course_line, curvature
 from aircraftsim.sim.worlds import POLE, WORLDS
 from aircraftsim.viz.protocol import ControlFrame, VehicleInfo
 
@@ -131,7 +133,8 @@ def test_crash_detector_latches_a_strike():
 
 # ------------------------------------------------------------------ worlds
 def test_worlds_are_well_formed():
-    assert set(WORLDS) == {"flat", "gates", "canyon", "city", "hall", "airrace"}
+    names = {"flat", "gates", "canyon", "coast", "alpine", "city", "hall", "airrace"}
+    assert set(WORLDS) == names
     flat, gates = WORLDS["flat"], WORLDS["gates"]
     assert not flat.gates and flat.course is None and flat.start is None
     assert flat.obstacles == gates.obstacles and flat.flags == gates.flags
@@ -140,10 +143,44 @@ def test_worlds_are_well_formed():
         json.dumps(w.as_dict())
         assert len(w.shapes()) == len(w.obstacles) + 4 * len(w.gates)
         assert w is flat or w.course and w.suits
-        assert set(w.suits) <= {*REGISTRY, "jsbsim_c172p"}
+        assert set(w.suits) <= {*REGISTRY, *shipped_names(), "jsbsim_c172p"}
         for o in w.obstacles:  # everything stands on or above the ground
             half = 0.5 * (o.size[2] if isinstance(o, Box) else o.height)
             assert o.middle[2] + half <= 1e-9
+
+
+@pytest.mark.parametrize("name", ["canyon", "coast", "alpine"])
+def test_as_hard_as_the_canyon(name):
+    """The limits of the canyon hold for the maps made after it: bends, climbs, size of the gates,
+    and room beside the line. Single obstacles may stand closer, as the canyon's needles do."""
+    w = WORLDS[name]
+    line = course_line(w.gates, step=1.0)
+    d = np.diff(line, axis=0)
+    climb = np.degrees(np.arctan2(d[:, 2], np.hypot(d[:, 0], d[:, 1])))
+    assert 1 / np.abs(curvature(line))[3:-3].max() > 109
+    assert np.abs(climb).max() < 9 and 1000 < np.linalg.norm(d, axis=1).sum() < 1400
+    assert all((g.width, g.height) == (9.0, 6.0) for g in w.gates)
+    assert line[:, 2].max() < -8.5  # never lower than that
+
+    def close(room):
+        """Names of what comes nearer than ``room`` to the line, at its height."""
+        a = np.arange(0, 2 * np.pi, np.pi / 12)
+        ring = room * np.stack([np.cos(a), np.sin(a), 0 * a], 1)
+        out = {}
+        for p in line[::2]:
+            for o in w.obstacles:
+                if (
+                    np.linalg.norm(np.subtract(o.middle[:2], p[:2])) < 90
+                    and np.isfinite(o.hits(np.repeat(p[None], len(ring), 0), p + ring)).any()
+                ):
+                    out.setdefault(o.name, set()).add(o)
+        return out
+
+    assert not close(5.5)
+    walls = {"rock wall", "cliff", "mountain", "pine", "ship", "lighthouse"}
+    near = close(18.0)
+    assert not walls & set(near), near.keys()
+    assert sum(map(len, near.values())) <= 8
 
 
 def test_building_openings_are_passable():
@@ -167,9 +204,9 @@ def test_building_openings_are_passable():
 def test_spawns_are_clear_of_obstacles(world):
     """Every aircraft made for the world can start anywhere on the first 40 m of its take-off
     run or climb out."""
-    if world in ("canyon", "city", "hall"):
+    if world in ("canyon", "coast", "alpine", "city", "hall"):
         pytest.skip("starts in the start gate; the other spawns are for free exploring")
-    for e in REGISTRY.values():
+    for e in (*REGISTRY.values(), *map(lookup, shipped_names())):
         span = e.visual.get("span", 0.5)
         half = 0.5 * span * np.array([[0, -1, 0], [0, 1, 0]])
         heights = {"air": e.spawn_altitude, "launch": e.launch_height}

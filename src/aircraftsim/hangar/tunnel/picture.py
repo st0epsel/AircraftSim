@@ -33,7 +33,8 @@ class Picture:
     half: bool  # the other half is the mirror image
     skin: Patch
     cuts: list[Patch] = field(default_factory=list)
-    lines: list[tuple[np.ndarray, np.ndarray]] = field(default_factory=list)  # points, speed
+    # points, speed, and the side of the wing: 1 above, -1 below, 0 neither
+    lines: list[tuple[np.ndarray, np.ndarray, int]] = field(default_factory=list)
 
     def pack(self, **info) -> bytes:
         head: dict = {"iteration": self.iteration, "half": self.half, **info, "arrays": {}}
@@ -58,9 +59,10 @@ class Picture:
             patch(f"cut{i}", c)
         head["cuts"] = [float(np.median(c.pos[:, 1])) for c in self.cuts]
         if self.lines:
-            put("lines.pos", np.concatenate([p for p, _ in self.lines]), "<f4")
-            put("lines.speed", np.concatenate([1000 * s for _, s in self.lines]), "<i2")
-            put("lines.start", np.cumsum([0, *(len(p) for p, _ in self.lines)]), "<u4")
+            put("lines.pos", np.concatenate([p for p, *_ in self.lines]), "<f4")
+            put("lines.speed", np.concatenate([1000 * s for _, s, _ in self.lines]), "<i2")
+            put("lines.start", np.cumsum([0, *(len(p) for p, *_ in self.lines)]), "<u4")
+            put("lines.side", np.array([side for *_, side in self.lines]), "<i2")
         text = json.dumps(head).encode()
         text += b" " * (-len(text) % 4)
         return gzip.compress(np.uint32(len(text)).tobytes() + text + b"".join(data), 5)
@@ -128,14 +130,18 @@ def _flat(start: np.ndarray, count: np.ndarray) -> np.ndarray:
     return np.arange(ends[-1]) + np.repeat(start - np.r_[0, ends[:-1]], count)
 
 
-def streamlines(d: dict, turn: np.ndarray, wind: float, box, fine: float) -> list:
-    """Streamlines inside of ``box`` with as few points as their shape needs (error ``fine``)."""
+def streamlines(d: dict, turn: np.ndarray, wind: float, box, fine: float, seeds=None) -> list:
+    """Streamlines inside of ``box`` with as few points as their shape needs (error ``fine``).
+    ``seeds``: the points they started from, and the side of each."""
     out = []
     start, count = _lists(d["LINES"])
     pos, speed = d["POINTS"] * turn, np.linalg.norm(d["U"], axis=1) / wind
     for s, n in zip(start, count, strict=True):
         ids = d["LINES"][s : s + n]
-        p = pos[ids]
+        p, side = pos[ids], 0
+        if seeds is not None and len(p):  # every line contains its seed
+            off = np.linalg.norm(p[:, None] - seeds[0][None], axis=2).min(0)
+            side = int(seeds[1][off.argmin()])
         inside = np.flatnonzero(np.all((p >= box[0]) & (p <= box[1]), axis=1))
         if len(inside) < 8:
             continue
@@ -143,7 +149,7 @@ def streamlines(d: dict, turn: np.ndarray, wind: float, box, fine: float) -> lis
         ids = ids[max(runs, key=len)]
         keep = _simplify(pos[ids], fine)
         if len(keep) > 2:
-            out.append((pos[ids[keep]], speed[ids[keep]]))
+            out.append((pos[ids[keep]], speed[ids[keep]], side))
     return out
 
 

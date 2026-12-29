@@ -40,8 +40,8 @@ export function unpack(buf) {
 function parse(buf) {
   const { head, get } = unpack(buf);
   const patch = (k) => ({ pos: get(`${k}.pos`), tri: get(`${k}.tri`), cp: get(`${k}.cp`), speed: get(`${k}.speed`) });
-  const lines = [], start = get("lines.start");
-  for (let i = 0; start && i < start.length - 1; i++) lines.push({ pos: get("lines.pos").subarray(3 * start[i], 3 * start[i + 1]), speed: get("lines.speed").subarray(start[i], start[i + 1]) });
+  const lines = [], start = get("lines.start"), side = get("lines.side");
+  for (let i = 0; start && i < start.length - 1; i++) lines.push({ pos: get("lines.pos").subarray(3 * start[i], 3 * start[i + 1]), speed: get("lines.speed").subarray(start[i], start[i + 1]), side: side ? side[i] : 0 });
   return { head, skin: patch("skin"), cuts: head.cuts.map((y, i) => ({ y, ...patch(`cut${i}`) })), lines };
 }
 
@@ -78,7 +78,9 @@ export class FlowModel {
   _lines(lines, half) {
     const radius = 0.0011 * this.span, pos = [], col = [], idx = [], c = new THREE.Color(), sides = 5;
     this.tracks = [];
-    for (const { pos: p, speed } of lines) {
+    // Pairs from one place at the leading edge: a little lighter above the wing, darker below.
+    const above = new THREE.Color("#ffffff"), below = new THREE.Color("#101828");
+    for (const { pos: p, speed, side: which } of lines) {
       const n = speed.length, at = (i) => new THREE.Vector3(p[3 * i], p[3 * i + 1], p[3 * i + 2]), first = pos.length / 3, time = [0];
       let side = new THREE.Vector3(0, 0, 1);
       for (let i = 0; i < n; i++) {
@@ -88,6 +90,7 @@ export class FlowModel {
         const v = new THREE.Vector3().crossVectors(t, u);
         side = v;
         shade(SCALES.speed.at(speed[i] / 1000), c);
+        if (which) c.lerp(which > 0 ? above : below, which > 0 ? 0.3 : 0.32);
         for (let k = 0; k < sides; k++) {
           const a = (2 * Math.PI * k) / sides, q = here.clone().addScaledVector(u, radius * Math.cos(a)).addScaledVector(v, radius * Math.sin(a));
           pos.push(q.x, q.y, q.z); col.push(c.r, c.g, c.b);

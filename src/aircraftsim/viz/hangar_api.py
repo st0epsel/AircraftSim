@@ -11,6 +11,7 @@ PUT    /api/hangar/{name}/files/{file}     one STL file as raw body
 POST   /api/hangar/{name}/suggest          unit and directions for {files}
 POST   /api/hangar/{name}/import           build the mesh from {files, unit, forward, up}
 GET    /api/hangar/{name}/mesh             triangles for drawing
+GET    /api/hangar/{name}/cut              the wings without their drawn control surfaces, and these
 POST   /api/hangar/{name}/surface          suggest a control surface {body} or {wing, side}
 GET/POST/DELETE /api/hangar/{name}/job     progress of, start, stop a computation
 GET    /api/hangar/{name}/tunnel           points of a wind-tunnel sweep {mesh, full}: plan, results
@@ -48,7 +49,7 @@ from ..aircraft import REGISTRY, lookup
 from ..hangar import build, controllers, importer, jobs, parts, tuning
 from ..hangar import spec as store
 from ..hangar.mass import body_properties
-from ..hangar.stl import render_buffers
+from ..hangar.stl import Mesh, render_buffers
 from ..hangar.tunnel import openfoam, sweep
 
 log = logging.getLogger("aircraftsim.hangar")
@@ -106,6 +107,27 @@ def _mesh_file(name: str, version: str) -> bytes:
     return struct.pack("<I", len(info)) + info + render_buffers(mesh)
 
 
+@lru_cache(maxsize=8)
+def _cut_file(name: str, version: str) -> bytes:
+    """The same format as ``_mesh_file``: every wing with a recess is named "body <i>", every
+    surface taken out of it by its id."""
+    spec, mesh = store.load(name), store.load_mesh(name)
+    tri: dict[str, np.ndarray] = {}
+    for i, cut in sweep.cuts(spec, mesh).items():
+        rest, flaps = cut.shown()
+        tri |= {f"body {i}": rest, **flaps}
+    verts, faces, start = [np.zeros((0, 3))], [np.zeros((0, 3), int)], [0]
+    for t in tri.values():
+        v, f = np.unique(np.round(t.reshape(-1, 3), 7), axis=0, return_inverse=True)
+        faces.append(f.reshape(-1, 3) + sum(map(len, verts)))
+        verts.append(v)
+        start.append(start[-1] + len(t))
+    out = Mesh(np.concatenate(verts), np.concatenate(faces), np.array(start), list(tri))
+    info = json.dumps({"start": start, "names": out.names}).encode()
+    info += b" " * (-len(info) % 4)
+    return struct.pack("<I", len(info)) + info + render_buffers(out)
+
+
 def _curves(name: str, cg) -> dict:
     out = {}
     for source in ("estimate", "tunnel"):
@@ -119,13 +141,30 @@ def _curves(name: str, cg) -> dict:
                             "c": aero["reference"]["c"]}  # fmt: skip
             if "points" in aero:  # the computed points, their moments about the CG as well
                 p = aero["points"]
+                out[source]["speed"] = aero.get("speed")
+                if more := aero.get("by_speed"):  # the curve of every other speed
+                    out[source]["speeds"] = _speed_curves(aero, more, np.asarray(cg))
                 k = np.array([x["k"] for x in p])[:, None]
                 bare = {"reference": aero["reference"], "beta_deg": [0.0], "static": k,
                         "alpha_deg": [x["alpha"] for x in p]}  # fmt: skip
                 at = build.longitudinal(bare, np.asarray(cg))
                 out[source]["points"] = {n: at[n].tolist() for n in ("alpha", "CL", "CD", "Cm")}
                 out[source]["points"]["settled"] = [x["settled"] for x in p]
+                out[source]["points"]["speed"] = [x.get("speed") for x in p]
                 out[source]["factors"] = aero["factors"]
+    return out
+
+
+def _speed_curves(aero: dict, more: dict, cg) -> list[dict]:
+    j = int(np.argmin(np.abs(aero["beta_deg"])))
+    straight = np.array(aero["static"])[:, j]
+    out = []
+    for v, change in zip(more["speeds"], more["change"], strict=True):
+        k = (straight + np.array(change))[:, None]
+        bare = {"reference": aero["reference"], "beta_deg": [0.0], "static": k,
+                "alpha_deg": aero["alpha_deg"]}  # fmt: skip
+        lon = build.longitudinal(bare, cg)
+        out.append({"speed": v, **{n: lon[n].tolist() for n in ("alpha", "CL", "CD", "Cm")}})
     return out
 
 
@@ -153,9 +192,17 @@ def state(name: str, spec=None) -> dict:
         measured = store.load_aero(name, "tunnel") or {}
         drag = {"estimate": build.drag_areas(spec, mesh, None).tolist(),
                 "tunnel": measured.get("drag_area")}  # fmt: skip
+    cut, uncut = build.cut_version(spec, mesh), ""
+    if cut:
+        try:
+            sweep.cuts(spec, mesh)
+        except ValueError as e:
+            cut, uncut = "", str(e)
+            report["warnings"] = [*report["warnings"], uncut]
     return {
         "name": name,
         "drag": drag,
+        "cut": cut,
         "spec": spec.model_dump(),
         "mesh": version,
         "bodies": _bodies(name, version) if version else [],
@@ -208,6 +255,9 @@ def create_router(session=None) -> APIRouter:
             raise HTTPException(403, "view only: start 'aircraftsim fly' to change aircraft")
         if request.headers.get("x-aircraftsim") is None:
             raise HTTPException(403, "missing header X-AircraftSim")
+        name = request.path_params.get("name", "")
+        if store.shipped(name) and not request.url.path.endswith("/duplicate"):
+            raise HTTPException(403, "comes with the program: make a copy to change it")
 
     def idle(name: str):
         if running.busy(name):
@@ -301,6 +351,16 @@ def create_router(session=None) -> APIRouter:
         return Response(data, media_type="application/octet-stream",
                         headers={"Cache-Control": "no-cache"})  # fmt: skip
 
+    @api.get("/hangar/{name}/cut")
+    @guarded
+    def cut(name: str):
+        spec, mesh = store.load(name), store.load_mesh(name)
+        data = _cut_file(name, build.cut_version(spec, mesh)) if mesh else None
+        if data is None:
+            raise KeyError(name)
+        return Response(data, media_type="application/octet-stream",
+                        headers={"Cache-Control": "no-cache"})  # fmt: skip
+
     @api.post("/hangar/{name}/surface")
     @guarded
     def surface(name: str, data: Json):
@@ -343,10 +403,13 @@ def create_router(session=None) -> APIRouter:
 
     @api.get("/hangar/{name}/sketch")
     @guarded
-    def sketch(name: str, mesh: str = "medium"):
-        """What these mesh settings refine, before there is a mesh."""
+    def sketch(name: str, mesh: str = "medium", turn: str = ""):
+        """What these mesh settings refine, before there is a mesh. ``turn``: deflections, like
+        "s1=10,s2=10"."""
+        found = re.findall(r"([a-z0-9_]+)=(-?\d+(?:\.\d+)?)", turn[:500])
+        deflect = {i: max(-60.0, min(60.0, float(d))) for i, d in found}
         headers = {"Content-Encoding": "gzip", "Cache-Control": "no-cache"}
-        data = sweep.sketch(name, mesh)
+        data = sweep.sketch(name, mesh, deflect)
         return Response(data, media_type="application/octet-stream", headers=headers)
 
     @api.get("/hangar/{name}/plane/{picture}/{axis}")
@@ -544,6 +607,10 @@ def _job_args(data: dict) -> list[str]:
         turn = {str(i): float(d) for i, d in dict(test.get("deflect") or {}).items()}
         if any(not re.fullmatch(r"[a-z0-9_]+", i) for i in turn):
             raise ValueError("unknown control surface")
+        if test.get("speed"):
+            out.append(f"--speed={float(test['speed']):g}")
+        if test.get("whole"):
+            out.append("--whole")
         out += ["--deflect", *(f"{i}={d:g}" for i, d in turn.items())]
     if isinstance(data.get("cores"), int) and 1 <= data["cores"] <= 256:
         out += ["--cores", str(data["cores"])]

@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import json
 import re
+import threading
+import time
 
 import numpy as np
 import pytest
@@ -21,6 +23,7 @@ from aircraftsim.frames import (
 )
 from aircraftsim.viz.protocol import ControlFrame, VehicleInfo
 from aircraftsim.viz.recorder import Recorder, list_logs, load_log, write_batch
+from aircraftsim.viz.runs import RunStore
 from aircraftsim.viz.server import create_app
 
 
@@ -228,6 +231,95 @@ def test_session_reset_pause_and_recording(tmp_path):
     # Turning recording off closes the log; near-empty logs are discarded.
     s.handle({"type": "record", "value": False})
     assert s.recorder is None
+    s.close()
+
+
+# --------------------------------------------------------- loading an aircraft
+class SlowSource(FakeSource):
+    """Compiles in two steps, each as long as the test wants."""
+
+    gates: dict = {}
+
+    def __init__(self, name, *_):
+        super().__init__()
+        self.info = FakeSource.info.model_copy(update={"name": name})
+        self.name, self.steps = name, 0
+        if name == "broken":
+            raise ValueError("no wing")
+
+    def reset(self, spawn="air", start=None):
+        return super().reset(spawn)
+
+    def warmup_steps(self):
+        gate = self.gates.setdefault(self.name, threading.Event())
+        for _ in range(2):
+            yield lambda: gate.wait(5)
+            self.steps += 1
+
+
+def _until(true, seconds=5.0):
+    end = time.monotonic() + seconds
+    while not true():
+        assert time.monotonic() < end, "took too long"
+        time.sleep(0.005)
+
+
+def test_loading_blocks_nothing_and_the_last_choice_wins(tmp_path):
+    SlowSource.gates = {"first": threading.Event()}
+    SlowSource.gates["first"].set()
+    s = LiveSession("first", "air", log_dir=tmp_path, source_factory=SlowSource, clock=Clock())
+    assert s.hello()["info"] is None and s.tick() == []  # the page is there before any aircraft
+    s.handle({"type": "reset"})
+    s.choose("first")
+    _until(lambda: s.last_frame)
+    s.tick()
+
+    s.handle({"type": "vehicle", "name": "slow", "spawn": "air"})
+    assert s.loading == "slow" and s.vehicle_name == "first"
+    assert s.tick()[0] == {"type": "loading", "name": "slow"}
+    s.handle({"type": "controls", "sticks": [0, 0, 0, 1.0]})
+    assert _frames(s.tick())[0]["t"] > 0  # the one before still flies
+    s.handle({"type": "world", "name": "gates"})  # and the map can be changed
+    hello = next(m for m in s.tick() if m["type"] == "hello")
+    assert hello["world"]["name"] == "gates" and hello["loading"] == "slow"
+    assert hello["current"] == "first"
+
+    s.handle({"type": "vehicle", "name": "quick"})
+    SlowSource.gates.setdefault("quick", threading.Event()).set()
+    _until(lambda: s.vehicle_name == "quick")
+    assert s.loading is None
+    SlowSource.gates["slow"].set()  # too late: given up before its second step
+    _until(lambda: not any(t.name == "load slow" for t in threading.enumerate()))
+    assert s.vehicle_name == "quick" and "slow" not in s._sources
+
+    s.handle({"type": "vehicle", "name": "broken"})
+    msgs = []
+    _until(lambda: msgs.extend(s.tick()) or any(m.get("failed") for m in msgs))
+    hello = next(m for m in msgs if m.get("failed"))
+    assert (hello["failed"], hello["reason"], hello["current"]) == ("broken", "no wing", "quick")
+    s.close()
+
+
+def test_a_log_ends_with_the_crash(tmp_path):
+    clock = Clock()
+    s = _session(tmp_path, clock)
+    s.handle({"type": "controls", "sticks": [0, 0, 0, 1.0]})
+    for _ in range(10):
+        s.tick()
+    log = s.recorder.path
+    s.detector.crash = {"t": 0.22, "msg": "CRASH: nose hit a tree"}
+    f = _frames(s.tick())[0]
+    assert s.recorder is None and _frames(s.tick())[0]["t"] > f["t"]  # the simulation carries on
+    s.handle({"type": "record", "value": False})
+    s.handle({"type": "record", "value": True})
+    assert s.recorder is None  # nothing new before the next reset
+    ep = load_log(log)["episodes"][0]
+    assert ep["t"][-1] == pytest.approx(f["t"], abs=1e-3) == ep["crash"]["t"]
+    assert ep["crash"]["msg"] == "CRASH: nose hit a tree" and ep["crash"]["pos"] == f["pos"]
+    (entry,) = RunStore(tmp_path).recordings()
+    assert (entry["result"], entry["crash"]) == ("crashed", "nose hit a tree")
+    s.handle({"type": "reset"})
+    assert s.recorder is not None
     s.close()
 
 

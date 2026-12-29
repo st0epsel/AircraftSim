@@ -98,7 +98,7 @@ def load_log(path: str | Path, max_points: int = 3000) -> dict:
     path = Path(path)
     if path.suffix == ".jsonl":
         meta = {}
-        t, pos, quat, extra = [], [], [], {"airspeed": [], "altitude": []}
+        t, pos, quat, extra, crash = [], [], [], {"airspeed": [], "altitude": []}, None
         with path.open() as fh:
             for i, line in enumerate(fh):
                 line = line.strip()
@@ -111,18 +111,23 @@ def load_log(path: str | Path, max_points: int = 3000) -> dict:
                 if i == 0 and "meta" in rec:
                     meta = rec["meta"]
                     continue
+                if crash is None and rec.get("crash"):
+                    crash = {"t": rec["t"], "pos": rec["pos"], "msg": rec["crash"].get("msg", "")}
                 t.append(rec["t"])
                 pos.append(rec["pos"])
                 quat.append(rec.get("quat", [1, 0, 0, 0]))
                 extra["airspeed"].append(rec.get("airspeed", 0.0))
                 extra["altitude"].append(rec.get("altitude", 0.0))
         idx = _decimate_idx(len(t), max_points)
+        t0 = meta.get("t0", 0.0)  # a race log starts at the start gate
         ep = {
-            "t": [t[i] for i in idx],
+            "t": [round(t[i] - t0, 4) for i in idx],
             "pos": [pos[i] for i in idx],
             "quat": [quat[i] for i in idx],
             "airspeed": [extra["airspeed"][i] for i in idx],
         }
+        if crash:
+            ep["crash"] = crash | {"t": round(crash["t"] - t0, 4)}
         return {"name": path.name, "meta": meta, "episodes": [ep]}
     if path.suffix == ".npz":
         z = np.load(path, allow_pickle=False)

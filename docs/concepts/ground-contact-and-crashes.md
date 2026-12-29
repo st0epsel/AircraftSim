@@ -56,6 +56,8 @@ friction       F_x = −μ_x N · v_x / √(v_x² + ε²)               (rolling
 
 The crash flag is **display only**. The simulation keeps running. A crash appears as a red **CRASH** banner with its reason (e.g. *"hard landing: left main wheel 3.4 m/s sink"*) and a *CRASH* status pill, latched until reset (R). There is also an *on ground* pill. Touchdowns appear as small toasts with their sink rate. Consequences in the game (damage, end of episode) are deliberately not decided yet.
 
+Only the **recording** ends with the crash: what the simulation does afterwards means nothing. The last frame of the log holds the time, the place and the reason. The Analyze page marks the place with a red cross and names the reason. Logs from before this rule go on after the crash; there the rest of the track is drawn faintly.
+
 How it is computed, without touching the physics:
 1. The core only *reports* per-point penetration and vertical speed (`contact_depth`, `contact_vn`). They are diagnostics and are never fed back. A test checks that the dynamics are bit-identical whether or not anyone watches.
 2. A physics frame has several substeps, e.g. 4 at 240 Hz for a 60 Hz frame. `substeps(..., peaks=contact_peaks)` keeps the **maximum over the substeps**, so a 2 ms touchdown spike is never missed.

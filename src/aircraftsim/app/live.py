@@ -31,6 +31,10 @@ HOLD_TIMEOUT = 1.0  # s without a control frame -> freeze the sim (no controller
 RUN_PERIOD = 1 / 30  # s between the stored points of a race run
 
 
+class Superseded(Exception):
+    """Another aircraft was chosen while this one was being loaded."""
+
+
 class LiveSession:
     def __init__(
         self,
@@ -68,6 +72,8 @@ class LiveSession:
         self._pending: deque[dict] = deque()  # thread-safe: handle() may run in a worker
         self.vehicle_name = vehicle
         self.spawn = spawn
+        self.loading: str | None = None  # the aircraft being loaded, while another one may fly
+        self._choice = 0  # counts the choices of an aircraft: only the newest one counts
         self._lock = threading.Lock()
 
     # ---------------------------------------------------------------- sources
@@ -99,6 +105,7 @@ class LiveSession:
             "description": e.description,
             "stats": entry_stats(e),
             "own": bool(e.extra.get("own")),
+            "copy": bool(e.extra.get("shipped")),  # in the editor's format: can be copied
         }
 
     def available(self) -> list[dict]:
@@ -117,13 +124,18 @@ class LiveSession:
             out.append({**self._describe(entry), "description": text})
         return out
 
-    def get_source(self, name: str):
+    def get_source(self, name: str, wanted: Callable[[], bool] = lambda: True):
+        """The compiled aircraft. Gives up between two steps with ``Superseded`` when it is no
+        longer ``wanted``."""
         cached = self._sources.get(name)
         entry = getattr(cached, "entry", None)
         if cached is None or (entry and entry.extra.get("own") and lookup(name) is not entry):
-            src = self._factory(name, self.frame_hz)
             t0 = time.perf_counter()
-            src.warmup()
+            src = self._factory(name, self.frame_hz)
+            for step in getattr(src, "warmup_steps", lambda: (src.warmup,))():
+                if not wanted():
+                    raise Superseded(name)
+                step()
             log.info("compiled %s in %.1fs", name, time.perf_counter() - t0)
             self._sources[name] = src
         self._apply_battery(self._sources[name])
@@ -150,15 +162,61 @@ class LiveSession:
         for src in list(self._sources.values()):
             self._apply_controller(src)
 
+    def choose(self, name: str, spawn: str | None = None):
+        """Load an aircraft in the background and change over to it when it is ready. A newer
+        choice replaces this one. Until then everything else works, with the aircraft before."""
+        ticket = self._want(name)
+        work = lambda: self._load(name, spawn, ticket)
+        threading.Thread(target=work, name=f"load {name}", daemon=True).start()
+
+    def _want(self, name: str) -> tuple[int, str | None]:
+        self._choice += 1
+        self.loading = name
+        self._pending.append({"type": "loading", "name": name})
+        return self._choice, self.spawn
+
+    def _load(self, name: str, spawn: str | None, ticket: tuple[int, str | None]):
+        number, before = ticket
+        wanted = lambda: number == self._choice
+        failed = {}
+        try:
+            src = self.get_source(name, wanted)
+            if self.spawn != before:  # another map or start was chosen meanwhile
+                spawn = None
+            if not self._change_over(name, src, spawn, wanted):
+                return
+        except Superseded:
+            return
+        except Exception as e:  # noqa: BLE001 - e.g. an own aircraft that can't fly (yet)
+            known = isinstance(e, KeyError | ValueError | OSError)
+            log.warning("%s can't be loaded: %s", name, e, exc_info=not known)
+            if not wanted():
+                return
+            failed = {"failed": name, "reason": str(e)}
+            self.loading = None
+        self._pending.append(self.hello() | failed)
+
     def select(self, name: str, spawn: str | None = None):
-        src = self.get_source(name)  # may compile for seconds: outside the lock
+        """Load an aircraft and wait for it."""
+        ticket = self._want(name)
+        try:
+            self._change_over(name, self.get_source(name), spawn, lambda: True)
+        finally:
+            if ticket[0] == self._choice:
+                self.loading = None
+
+    def _change_over(self, name: str, src, spawn: str | None, wanted) -> bool:
         with self._lock:
+            if not wanted():
+                return False
+            self.loading = None
             did_not_fit = self.source is not None and "gate" not in self.spawns()
             self.source = src
             self.vehicle_name = name
             if did_not_fit and self.world.course:
                 spawn = self.spawns()[0]  # back to the start gate, if this one fits
             self._reset_locked(spawn or self.spawn)
+        return True
 
     def spawns(self) -> list[str]:
         """Where the current aircraft can start: in the start gate, if the world has a course
@@ -172,6 +230,8 @@ class LiveSession:
 
     def reset(self, spawn: str | None = None):
         with self._lock:
+            if self.source is None:  # still loading the first aircraft
+                return None
             return self._reset_locked(spawn)
 
     def _reset_locked(self, spawn: str | None = None):
@@ -206,29 +266,35 @@ class LiveSession:
         self._event(f"reset {self.vehicle_name} ({self.spawn})")
         return frame
 
-    def _new_recorder(self):
-        if self.recorder is not None:
-            self.recorder.close()
-            if self.recorder.n_frames < 3:
-                self.recorder.path.unlink(missing_ok=True)
-            else:
-                self._event(f"saved {self.recorder.path.name}", log_name=self.recorder.path.name)
-            self.recorder = None
-        if self.recording:
+    def _new_recorder(self, t0: float = 0.0):
+        """Close the log and start the next one, if there is something to record: not after a
+        crash, and on a course not before the start gate. ``t0``: when it starts."""
+        self._end_recorder()
+        on_course = self.race is None or self.race.t0 is not None
+        if self.recording and self.detector.crash is None and on_course:
             meta = {
                 "vehicle": self.vehicle_name,
                 "spawn": self.spawn,
                 "info": self.source.info.model_dump(),
                 "world": self.world.as_dict(),
+                "t0": round(t0, 4),
             }
             self.recorder = Recorder(self.log_dir, meta)
 
+    def _end_recorder(self, announce: bool = True):
+        rec, self.recorder = self.recorder, None
+        if rec is None:
+            return
+        rec.close()
+        if rec.n_frames < 3:
+            rec.path.unlink(missing_ok=True)
+        elif announce:
+            self._event(f"saved {rec.path.name}", log_name=rec.path.name)
+
     def close(self):
-        rec, self.recording = self.recorder, False
-        if rec is not None:
-            rec.close()
-            if rec.n_frames < 3:
-                rec.path.unlink(missing_ok=True)
+        self._choice += 1  # whatever is being loaded comes too late
+        self.recording = False
+        self._end_recorder(announce=False)
 
     def _event(self, msg: str, **kw):
         self._pending.append({"type": "event", "msg": msg, **kw})
@@ -259,6 +325,8 @@ class LiveSession:
             "recording": self.recording,
             "endless": self.endless,
             "frame_hz": self.frame_hz,
+            "live": True,
+            "loading": self.loading,
         }
 
     def handle(self, msg: dict):
@@ -269,13 +337,7 @@ class LiveSession:
         elif typ == "reset":
             self.reset(msg.get("spawn"))
         elif typ == "vehicle":
-            failed = {}
-            try:
-                self.select(msg["name"], msg.get("spawn"))
-            except (KeyError, ValueError, OSError) as e:  # an own aircraft that can't fly (yet)
-                log.warning("%s can't be loaded: %s", msg["name"], e)
-                failed = {"failed": msg["name"], "reason": str(e)}
-            self._pending.append(self.hello() | failed)
+            self.choose(msg["name"], msg.get("spawn"))
         elif typ == "world":
             self.set_world(msg["name"])
             self._pending.append(self.hello())
@@ -292,7 +354,8 @@ class LiveSession:
         elif typ == "record":
             with self._lock:
                 self.recording = bool(msg.get("value", not self.recording))
-                self._new_recorder()
+                if self.source is not None:
+                    self._new_recorder(self.last_frame["t"])
 
     # ------------------------------------------------------------------- loop
     def effective_control(self) -> ControlFrame:
@@ -315,7 +378,7 @@ class LiveSession:
         msgs = []
         while self._pending:
             msgs.append(self._pending.popleft())
-        if self.source is None:
+        if self.last_frame is None:  # the first aircraft is still being loaded
             return msgs
         control = self.effective_control()
         if not (self.paused or self.hold):
@@ -338,7 +401,10 @@ class LiveSession:
                         self._event(ev["msg"], **{k: ev[k] for k in ("kind", "gate", "direction")})
                 self.last_frame = frame
                 if self.recorder is not None:
-                    self.recorder.add(frame)
+                    crashed = self.detector.crash is not None
+                    self.recorder.add(frame, force=crashed)
+                    if crashed:  # the flight is over, although the simulation carries on
+                        self._end_recorder()
         frame = dict(self.last_frame)
         frame["type"] = "frame"
         frame["failsafe"] = self.failsafe
@@ -350,11 +416,13 @@ class LiveSession:
     def _race_step(self, frame: dict, passages: list[dict]):
         """Advance the race by one frame; store the run when it finishes successfully."""
         race = self.race
-        was_running = race.running
+        was_running, started = race.running, race.t0 is not None
         if self.detector.crash is not None:
             race.strike(self.detector.crash["msg"])
         for ev in race.update(passages):
             self._event(**ev)
+        if not started and race.t0 is not None:  # through the start gate: worth recording
+            self._new_recorder(race.t0)
         if race.running or was_running:
             self._sample_run(frame, last=race.result is not None)
         frame["race"] = race.state(frame["t"])

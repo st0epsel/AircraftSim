@@ -45,7 +45,7 @@
         <button class="big-card" id="card-aircraft">
           <span class="card-title">Aircraft</span>
           <span class="picture"><img id="aircraft-img" alt="">
-            <span id="menu-loading" class="hidden" role="status"><span class="spinner"></span><b>Loading aircraft…</b><small>The first time takes a few seconds.</small></span></span>
+            <span id="menu-loading" class="loading-note hidden" role="status"><span class="spinner"></span><b>Loading aircraft…</b><small>The first time takes a few seconds.</small></span></span>
           <span class="card-name" id="aircraft-name">–</span>
           <span class="facts" id="aircraft-facts"></span>
           <span class="card-action">Change aircraft</span>
@@ -166,6 +166,7 @@
     </aside>
     <div id="ed-stage">
       <canvas id="ed-canvas"></canvas>
+      <div id="ed-tags"></div>
       <div id="ed-tools">
         <div id="ed-views" class="segments"><button data-view="3d">3D</button><button data-view="front">Front</button><button data-view="side">Side</button><button data-view="top">Top</button></div>
         <div id="ed-tool" class="segments hidden"><button data-tool="translate" class="active" title="Drag the arrows (R changes between both)">Move</button><button data-tool="rotate" title="Drag the rings (R changes between both)">Rotate</button></div>
@@ -182,6 +183,7 @@
           <label class="chk"><input type="checkbox" id="fl-lines" checked> Streamlines</label>
           <label class="chk"><input type="checkbox" id="fl-skin" checked> Pressure on the skin</label>
           <button class="ed-button" id="fl-mesh" title="The mesh this was computed on">Show its mesh</button>
+          <button class="ed-button" id="fl-air" title="The aircraft stands still in this box and the wind comes through its sides">Show all of the air</button>
         </div>
         <div id="fl-legend"></div>
       </div>
@@ -189,7 +191,8 @@
         <div class="fl-head"><b id="gr-title"></b><span id="gr-values"></span><button id="gr-close" title="Back to the model">✕</button></div>
         <div id="gr-planes"></div>
         <div class="fl-tools"><label class="chk" id="gr-cells"><input type="checkbox" id="gr-skin" checked> Cells on the skin</label>
-          <label class="chk"><input type="checkbox" id="gr-found"> What was refined</label><span id="gr-found-key"></span></div>
+          <label class="chk"><input type="checkbox" id="gr-found"> What was refined</label>
+          <button class="ed-button" id="gr-air" title="The aircraft stands still in this box and the wind comes through its sides">Show all of the air</button><span id="gr-found-key"></span></div>
         <div id="gr-facts"></div>
         <div id="gr-legend"></div>
       </div>
@@ -228,6 +231,7 @@
     <aside id="an-panel">
       <div class="menu-head"><button class="menu-button" id="an-back">← Back</button><h2>Analyze</h2></div>
       <div id="an-views" class="segments"><button data-view="both">Both</button><button data-view="cube">3D Cube</button><button data-view="top">Top View</button></div>
+      <label class="field" title="How opaque the map is in the 3D view"><span>3D map</span><input type="range" id="an-opacity" min="0" max="100" value="50"></label>
       <label class="field"><span>Map</span><select id="an-map"></select></label>
       <div class="field"><span>Aircraft</span>
         <details id="an-aircraft">
@@ -239,7 +243,7 @@
         </details>
       </div>
       <h3>Trajectories <small id="an-status"></small></h3>
-      <div class="btnrow"><button id="an-all">Select all</button><button id="an-none">Unselect all</button></div>
+      <div class="btnrow"><button id="an-all">Select all</button><button id="an-none">Unselect all</button><button id="an-finished" title="Only races flown from the start to the finish">Select finished</button></div>
       <div id="an-list"></div>
       <div class="scrub">
         <input type="range" id="scrub" min="0" max="1000" value="1000" title="Time since the start of each flight">

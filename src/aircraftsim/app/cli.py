@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import logging
 import os
+from pathlib import Path
 
 from ..sim.worlds import DEFAULT_WORLD, WORLDS
+
+CACHE = 500e6  # bytes of compiled code to keep on disk
 
 
 def _serve(app, host: str, port: int):
@@ -14,6 +18,20 @@ def _serve(app, host: str, port: int):
 
     print(f"\n  AircraftSim viewer: http://localhost:{port}   (Windows browser works for WSL)\n")
     uvicorn.run(app, host=host, port=port, log_level="warning")
+
+
+def _keep_compiled():
+    """Keep what JAX compiles on disk: an aircraft that was flown before is ready much sooner."""
+    import jax
+
+    root = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "aircraftsim/jax"
+    with contextlib.suppress(AttributeError, OSError):  # an option this version doesn't know
+        jax.config.update("jax_persistent_cache_min_compile_time_secs", 0.1)
+        jax.config.update("jax_compilation_cache_dir", str(root))
+        # (JAX's own limit needs another package.) The oldest go first.
+        files = sorted((p.stat().st_mtime, p.stat().st_size, p) for p in root.glob("jit_*"))
+        while files and sum(size for _, size, _ in files) > CACHE:
+            files.pop(0)[2].unlink()
 
 
 def _tunnel(args) -> int:
@@ -46,7 +64,7 @@ def _tunnel(args) -> int:
         print("One test. The editor shows it under “Aerodynamics”.", flush=True)
         return sweep.work(args, say)
     left = p["runs"] - p["done"]
-    time_left = f", roughly {sweep.clock(p['minutes'])} on two cores" if left else ""
+    time_left = f", roughly {sweep.clock(p['minutes'])} on four cores" if left else ""
     print(f"{p['runs']} points, {p['done']} already done{time_left}. Ctrl+C stops, and the next")
     print("start continues there. Results: hangar/<name>/aero_tunnel.json", flush=True)
     if args.plan:
@@ -129,8 +147,8 @@ def main(argv=None):
         record=not args.no_record,
         world=args.world,
     )
-    print(f"compiling {args.vehicle} ...")
-    session.select(args.vehicle, args.spawn)
+    _keep_compiled()
+    session.choose(args.vehicle, args.spawn)  # the page is there at once, the aircraft follows
     _serve(create_app(session, args.log_dir), args.host, args.port)
 
 

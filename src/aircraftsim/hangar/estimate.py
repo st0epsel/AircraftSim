@@ -366,14 +366,18 @@ def cruise_speed(mass: float, area: float) -> float:
     return float(np.sqrt(2 * mass * G0 / (RHO * area * 0.4)))
 
 
-def fingerprint(spec: Spec, mesh: Mesh) -> str:
-    """Changes when the shape or a control surface changes, not with weights or electronics."""
+def fingerprint(spec: Spec, mesh: Mesh, solids: bool = False) -> str:
+    """Changes when the shape or a control surface changes, not with weights or electronics.
+    ``solids``: also with the way drawn surfaces are cut out, which only the wind tunnel sees. The
+    part before the dot stays the same then."""
     import hashlib
 
     h = hashlib.sha1(mesh.verts.astype(np.float32).tobytes())
     h.update(json.dumps([b.role for b in spec.bodies]).encode())
     h.update(json.dumps([(s.id, s.body, s.wing, s.hinge) for s in spec.surfaces]).encode())
-    return h.hexdigest()[:16]
+    drawn = [(s.id, s.gap) for s in spec.surfaces if s.body is None]
+    more = hashlib.sha1(json.dumps(drawn).encode()).hexdigest()[:6]
+    return h.hexdigest()[:16] + (f".{more}" if solids and drawn else "")
 
 
 def estimate(spec: Spec, mesh: Mesh, speed: float, progress=lambda share, text: None) -> dict:

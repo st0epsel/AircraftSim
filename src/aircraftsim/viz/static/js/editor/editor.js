@@ -1,7 +1,7 @@
 // Aircraft editor: holds the document (hangar/<name>/aircraft.json), saves every change by itself,
 // undoes, and connects the steps (panels.js) with the 3D view (view.js).
 import { api } from "../api.js";
-import { loadMesh } from "../meshes.js";
+import { loadCut, loadMesh } from "../meshes.js";
 import { Form, h } from "./forms.js";
 import { KINDS, STEPS } from "./panels.js";
 import { motorShare } from "./sticks.js";
@@ -13,6 +13,7 @@ import { EditorView } from "./view.js";
 const $ = (id) => document.getElementById(id);
 const copy = (x) => JSON.parse(JSON.stringify(x));
 const REST = { roll: 0, pitch: 0, yaw: 0, throttle: 0, flaps: 0, arm: 1, mode: 0 };
+const WIND = ["tunnel", "drag"]; // the steps with the wind tunnel
 const TRYING = ["surfaces", "controls", "check"]; // the steps where the aircraft follows the sticks
 // What a new part starts as, if there is none of its kind yet: right for a 1 to 1.5 m aeroplane.
 const FIRST = { battery: "3S 1300", esc: "30A", motor: "AT2308 KV1450" };
@@ -26,15 +27,15 @@ export class Editor {
     this.doc = null;
     this.catalogue = null;
     this.controllers = [["quad_x250", "Acro and Angle, switchable"], ["quad_x250_acro", "Acro only"], ["quad_x250_angle", "Angle only"]];
-    this.tunnel = { mesh: "medium", full: false };
-    this.wish = { alpha: 4, beta: 0, deflect: {} }; // a test of one's own
+    this.tunnel = { mesh: "medium" };
+    this.wish = { alpha: 4, beta: 0, speed: null, deflect: {} }; // a test of one's own
     this.flow = null; // the picture on the stage: {point, head}
     this.follow = false; // show the point being computed
     this.flowPanel = new FlowPanel(this);
     this.gridPanel = new GridPanel(this);
     this.meshChosen = false; // by the user; else the one that has results
     // A sweep may also run outside, from the command line: look for new points now and then.
-    setInterval(() => { if (this.doc && ["aero", "drag"].includes(this.step) && !(this.job && this.job.running) && !document.hidden) this.askTunnel(false); }, 20000);
+    setInterval(() => { if (this.doc && WIND.includes(this.step) && !(this.job && this.job.running) && !document.hidden) this.askTunnel(false); }, 20000);
     this.sweep = null;
     this.mouse = {}; // sticks held with the mouse: function -> {value, down, at}
     this.given = this.live = { ...REST }; // commands from transmitter and keys; with the mouse
@@ -67,6 +68,7 @@ export class Editor {
     this.view ||= new EditorView($("ed-canvas"), {
       pick: (sel) => this._picked(sel), hover: (sel) => this._hover(sel), move: (sel, pos) => this._moved(sel, pos), turn: (sel, to) => this._turned(sel, to),
       done: () => { this.view.setDoc(this.doc); this.render(); },
+      pull: (axis, v, done) => this.gridPanel.pull(axis, v, done),
     });
     const [state] = await Promise.all([api(`/hangar/${name}`), this.catalogue || this.loadCatalogue(), this.loadControllers()]);
     this.name = name;
@@ -76,14 +78,14 @@ export class Editor {
     this.view.editable = !this.readonly;
     this.past = []; this.future = [];
     this.mouse = {}; this.angles = {}; this.speeds = {};
-    this.wish = { alpha: 4, beta: 0, deflect: {} }; this.wishOpen = false; this.follow = false;
-    this.tunnel = { mesh: "medium", full: false }; this.meshChosen = false;
+    this.wish = { alpha: 4, beta: 0, speed: null, deflect: {} }; this.wishOpen = false; this.follow = false;
+    this.tunnel = { mesh: "medium" }; this.meshChosen = false;
     forgetFlows(); this.showFlow(null); this.gridPanel.show(null); this.gridOpen = false;
-    this.sel = null; this.changed = false; this.lastKey = null; this.sweep = null;
+    this.sel = null; this.changed = false; this.lastKey = null; this.sweep = null; this.shape = null; this.openRow = null;
     this.job = state.job;
     if (this.job && this.job.running) this._poll();
     await this._mesh();
-    const first = this.steps().find((s) => !s.done(this));
+    const first = this.steps().find((s) => !s.optional && !s.done(this));
     this.go(step || (first || STEPS[STEPS.length - 1]).id);
     this.view.look("3d");
     this._status(this.readonly ? "View only: start “aircraftsim fly” to change aircraft." : "");
@@ -134,6 +136,16 @@ export class Editor {
     this.view.hosts = this.state.hosts || {};
     this.view.setDoc(this.doc);
     this._marks();
+    await this._cut();
+  }
+  // The drawn control surfaces, cut out anew whenever the server has a new hinge line.
+  async _cut() {
+    const { name } = this, version = this.state.cut || "";
+    if (this.view.cutVersion === `${name} ${version}` && this.view.cut.size) return;
+    try {
+      const cut = await loadCut(name, version);
+      if (this.name === name && this.doc && (this.state.cut || "") === version) this.view.setCut(cut, `${name} ${version}`);
+    } catch (e) { this._status(e.message, true); }
   }
 
   // ------------------------------------------------------------------------------ changes
@@ -193,6 +205,7 @@ export class Editor {
     state.spec.bodies.forEach((b, i) => { const mine = this.doc.bodies[i]; if (b.computed && mine && mine.computed) mine.mass = b.mass; });
     this.view.hosts = state.hosts || {};
     this._marks();
+    this._cut();
     this._look = JSON.stringify([state.report.ready, state.report.problems]);
     if (this.form) this.form.refresh();
     this._steps();
@@ -211,7 +224,7 @@ export class Editor {
     this.step = id;
     const s = STEPS.find((x) => x.id === id), kinds = { body: ["body"], part: ["part"], surface: ["surface"] }[s.focus];
     if (this.sel && !kinds.includes(this.sel.type)) this.sel = null;
-    if (!["aero", "drag"].includes(id)) { this.showFlow(null); this.showGrid(null); }
+    if (!WIND.includes(id)) { this.showFlow(null); this.showGrid(null); }
     if (id === "bodies" && this.doc.bodies.length === 1) this.sel = { type: "body", id: 0 };
     this.view.selectEnd(undefined);
     $("ed-tool").classList.toggle("hidden", id !== "parts");
@@ -434,7 +447,8 @@ export class Editor {
   showGrid(point) {
     this.showMesh = false;
     if (point) this.showFlow(null);
-    return point === "sketch" ? this.gridPanel.sketch() : this.gridPanel.show(point);
+    const shapes = (this.sweep && this.sweep.shapes) || [], x = shapes.find((s) => s.shape === this.shape) || shapes.find((s) => s.left) || shapes[0];
+    return point === "sketch" ? this.gridPanel.sketch(x ? x.deflect : []) : this.gridPanel.show(point);
   }
   showFlow(point, playing = false) {
     if (point && this.gridPanel.point) this.gridPanel.show(null);
@@ -444,13 +458,15 @@ export class Editor {
   // While computing: the newest picture, unless the user looks at something else.
   _live() {
     const now = this.job && this.job.running && this.job.now;
-    if (!now || !this.follow || !["aero", "drag"].includes(this.step)) return;
+    if (!now || !this.follow || !WIND.includes(this.step)) return;
+    // A new shape: first its mesh, until there is something to see of the flow.
+    if (now.grid && now.grid !== this.seenGrid && !now.picture) { this.seenGrid = now.grid; if (this.flow) this.flowPanel.show(null); this.gridPanel.show(now.grid); return; }
     const key = `${now.id} ${now.picture}`;
-    if (now.picture && key !== this.seenLive) { this.seenLive = key; this.flowPanel.show("live"); }
+    if (now.picture && key !== this.seenLive) { this.seenLive = key; if (this.gridPanel.point) this.gridPanel.show(null); this.flowPanel.show("live"); }
   }
   async startJob(options) {
     await this.flush();
-    if (options.kind === "tunnel") { forgetFlows(); this.showFlow(null); this.gridPanel.show(null); this.follow = !options.only_mesh; this.seenLive = null; }
+    if (options.kind === "tunnel") { forgetFlows(); this.showFlow(null); this.gridPanel.show(null); this.follow = !options.only_mesh; this.seenLive = this.seenGrid = null; }
     try { this.job = await api(`/hangar/${this.name}/job`, { method: "POST", json: options }); this._poll(); } catch (e) { this.job = { kind: options.kind, error: e.message, progress: 0 }; }
     this.form.refresh();
   }
@@ -461,7 +477,7 @@ export class Editor {
     await this.flush();
     this.asking = true;
     const n = (this.asked = (this.asked || 0) + 1); // a late answer must not replace a newer one
-    const ask = (mesh) => api(`/hangar/${name}/tunnel?mesh=${mesh}&full=${this.tunnel.full}`);
+    const ask = (mesh) => api(`/hangar/${name}/tunnel?mesh=${mesh}`);
     try {
       let sweep = await ask(this.tunnel.mesh);
       if (others && !this.meshChosen && !sweep.done) {

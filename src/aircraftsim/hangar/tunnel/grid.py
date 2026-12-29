@@ -10,14 +10,15 @@ import gzip
 import hashlib
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
 
 import numpy as np
 
-from ..spec import Facing, Grid, Shell
-from ..surfaces import edge_lines
+from ..spec import Facing, Grid, Shell, Stall
+from ..surfaces import edge_lines, lifting_rows
+from .base import nothing
 
 TURN = np.array([-1.0, 1.0, -1.0])  # editor axes <-> case axes
 MESHES = {"coarse": 12, "medium": 16, "fine": 24}  # global cells per span
@@ -25,7 +26,7 @@ SHELLS = ((0.12, 1), (0.35, 2), (1.0, 3))  # distance in chords, doublings
 GB_PER_MILLION = 2.2  # memory for a million cells, measured
 RESERVE = 0.87  # of a memory limit: the forecast can be some 10 % too low
 #: Goes up when the solver's settings change so much that older results are no longer comparable.
-METHOD = 2
+METHOD = 3
 AXES = "xyz"
 
 
@@ -35,6 +36,8 @@ class Body:
 
     tri: np.ndarray
     chord: float
+    ends: np.ndarray = field(default_factory=nothing)  # side faces of drawn control surfaces
+    gap: float = 0.0  # [mm] the narrowest gap beside them
 
     @cached_property
     def size(self) -> np.ndarray:
@@ -63,8 +66,43 @@ class Body:
         """Leading and trailing edges."""
         return edge_lines(self.tri, EDGE_STEP * self.span)
 
+    @cached_property
+    def rows(self) -> list:
+        """Every lifting surface: wings, tails, fins."""
+        return lifting_rows(self.tri, ROW_STEP * self.span)
+
+    def stall(self, zone: Stall) -> list[StallArea]:
+        """Where the flow may separate: the rear part of the main wing's upper side, and of both
+        sides of everything else, for a tail pushes down as well as up. Surfaces of about the same
+        chord are one area, the main wing first."""
+        out = []
+        for r in sorted(self.rows, key=lambda r: (not r.main, -r.chord)):
+            hit = r.at > zone.start
+            if r.main and not zone.below:
+                hit &= r.up > 0
+            seg = r.seg[hit]
+            if not len(seg):
+                continue
+            skin = float(np.linalg.norm(seg[:, 1] - seg[:, 0], axis=1).sum()) * ROW_STEP * self.span
+            last = out[-1] if out else None
+            if last and last.main == r.main and r.chord > 0.75 * last.chord:
+                last.seg, last.skin = np.concatenate([last.seg, seg]), last.skin + skin
+            else:
+                out.append(StallArea(r.main, r.chord, zone.height * r.chord, seg, skin))
+        return out
+
+
+@dataclass
+class StallArea:
+    main: bool
+    chord: float
+    height: float  # [m] that gets the finer cells
+    seg: np.ndarray  # (n, 2, 3) lines along the chord, close together
+    skin: float  # [m²]
+
 
 EDGE_STEP = 1 / 400  # of the span: distance of the planes that look for edges
+ROW_STEP = 1 / 150  # the same for the areas of a stall
 
 
 def preset(size: str, body: Body) -> Grid:
@@ -89,7 +127,10 @@ def resolve(grid: Grid, body: Body) -> Grid:
 
 def digest(grid: Grid) -> str:
     """The memory limit itself doesn't matter, only the cells it led to."""
-    text = json.dumps([METHOD, grid.model_dump(exclude={"memory"})], sort_keys=True)
+    d = grid.model_dump(exclude={"memory"})
+    if d["stall"] is None:  # as before there was such a setting: earlier results stay valid
+        del d["stall"]
+    text = json.dumps([METHOD, d], sort_keys=True)
     return hashlib.sha1(text.encode()).hexdigest()[:8]
 
 
@@ -124,6 +165,10 @@ def zones(grid: Grid, body: Body) -> list[dict]:
     for x in sorted(grid.shells, key=lambda x: -x.distance):
         out.append(("Shell", min(grid.base, s * 2**x.coarser), f"up to {x.distance:g} mm"))
     out.append(("Surface", s, f"{grid.steps} steps below the global mesh"))
+    if len(body.ends):
+        size = s / 2**grid.ends
+        across = f"{body.gap / size:.1f} cells across the gap of {body.gap:g} mm"
+        out.append(("Ends of surfaces", size, across if body.gap else "side faces, no gap"))
     if grid.sharp:
         out.append(("Sharp edges", s / 2**grid.sharp, "along the edge"))
     for name, rear in (("Front", False), ("Rear", True)):
@@ -133,6 +178,9 @@ def zones(grid: Grid, body: Body) -> list[dict]:
             to = "with" if rear else "against"
             where = f"faces {to} the wind within {z.angle:g}°: {100 * part:.1f} % of the skin"
             out.append((name, s / 2**z.finer, where))
+    for z in body.stall(grid.stall) if grid.stall else ():
+        name = "Stall, main wing" if z.main else "Stall, tail and fins"
+        out.append((name, s / 2**grid.stall.finer, f"up to {1000 * z.height:.0f} mm off the skin"))
     if grid.trailing:
         out.append(("Trailing edges", s / 2**grid.trailing, "and thin places"))
     return [{"name": n, "size": round(v, 3), "where": w, "share": round(1000 * body.span / v)}
@@ -161,11 +209,19 @@ def guess(grid: Grid, body: Body) -> dict:
             q = s / 2**z.finer
             fine += float(z.finer > 0) * skin[body.facing(z, rear)].sum() / q**2 * thick * 1.3
     out["faces"] = float(fine)
+    if grid.stall:
+        q = s / 2**grid.stall.finer
+        rows = lambda z: z.height / q + 0.64 * grid.layers
+        out["stall"] = STALL_CELLS * sum(z.skin * rows(z) for z in body.stall(grid.stall)) / q**2
     length = np.linalg.norm(body.lines[1][:, 1] - body.lines[1][:, 0], axis=1).sum()
+    if grid.ends and len(body.ends):
+        q = s / 2**grid.ends
+        out["faces"] += float(Body(body.ends, 0).normals[1].sum() / q**2 * thick * 1.3)
     out["edges"] = float(EDGE_CELLS * length / (s / 2**grid.trailing) if grid.trailing else 0)
     return out | {"whole": sum(out.values())}
 
 
+STALL_CELLS = 1.5  # with the steps to the cells around; measured 1.45 and 1.6
 EDGE_CELLS = 255  # around a trailing edge, seen from its end; measured
 
 
@@ -353,6 +409,10 @@ def refined(grid: Grid, body: Body) -> dict[str, np.ndarray]:
             hit = body.facing(z, rear) & ~taken
             taken |= hit
             out[f"{name}{k}"] = body.tri[hit].astype(np.float32)
+    if grid.ends and len(body.ends):
+        out["ends"] = body.ends.astype(np.float32)
+    if grid.stall and (areas := body.stall(grid.stall)):
+        out["stall"] = np.concatenate([z.seg for z in areas]).astype(np.float32)
     if grid.trailing:
         out["trail"] = body.lines[1].astype(np.float32)
     return out

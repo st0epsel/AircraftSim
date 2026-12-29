@@ -29,6 +29,14 @@ class Flag:
 
 
 @dataclass(frozen=True)
+class Patch:
+    """A piece of flat ground of another kind (appearance only)."""
+
+    ground: str  # as ``World.ground``
+    outline: tuple[tuple[float, float], ...]  # north, east [m]
+
+
+@dataclass(frozen=True)
 class World:
     name: str
     title: str
@@ -37,7 +45,8 @@ class World:
     gates: tuple[Gate, ...] = ()  # a course: start gate, gates in order, finish gate
     flags: tuple[Flag, ...] = ()
     suits: tuple[str, ...] = ()  # aircraft the course is made for (registry names)
-    ground: str = "grass"  # appearance: "grass" | "sand" | "concrete"
+    ground: str = "grass"  # appearance: "grass" | "sand" | "concrete" | "water"
+    patches: tuple[Patch, ...] = ()  # a beach, a river
     runway: bool = True  # appearance: 800 x 30 m runway from the origin to the north
     trees: bool = True
     pilot_pos: tuple[float, float, float] = (60.0, -40.0, -1.7)  # the RC pilot's eyes
@@ -80,6 +89,7 @@ class World:
             "line": line,
             "suits": self.suits,
             "ground": self.ground,
+            "patches": [asdict(p) for p in self.patches],
             "runway": self.runway,
             "trees": self.trees,
             "pilot_pos": self.pilot_pos,
@@ -167,28 +177,34 @@ CANYON = make_course(
 )  # fmt: skip
 
 
-def _canyon_walls(gates, half=19.0, thick=16.0, step=17.0):
-    """Rock walls on both sides of the course line, extended straight at both ends."""
+def _extended(gates, before=60, after=90):
+    """The course line, extended straight at both ends."""
     line = course_line(gates, step=1.0)
-    head = line[0] + np.outer(np.arange(-60, 0), line[1] - line[0])
-    tail = line[-1] + np.outer(np.arange(1, 90), line[-1] - line[-2])
-    line = np.concatenate([head, line, tail])
+    head = line[0] + np.outer(np.arange(-before, 0), line[1] - line[0])
+    tail = line[-1] + np.outer(np.arange(1, after), line[-1] - line[-2])
+    return np.concatenate([head, line, tail])
+
+
+def _walls(gates, half=19.0, thick=16.0, step=17.0, heights=(34.0, 58.0), sides=(-1, 1),
+           seed=3, name="rock wall", kind="rock"):  # fmt: skip
+    """Rock walls beside the course line."""
+    line = _extended(gates)
     s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(line[:, :2], axis=0), axis=1))])
     k = curvature(line)
     d = np.gradient(line[:, :2], axis=0)
-    rng, boxes = np.random.default_rng(3), []
+    rng, boxes = np.random.default_rng(seed), []
     for si in np.arange(0.0, s[-1], step):
         i = int(np.searchsorted(s, si))
         yaw = math.atan2(d[i, 1], d[i, 0])
-        for side in (-1, 1):
+        for side in sides:
             off = half + thick / 2 + rng.uniform(0.0, 3.0)
             # The outside of a bend is longer than the line, the inside shorter.
             length = step * max(0.35, 1 - side * k[i] * (off + thick / 2)) + 5.0
-            h = rng.uniform(34.0, 58.0)
+            h = rng.uniform(*heights)
             n = line[i, 0] - side * off * math.sin(yaw)
             e = line[i, 1] + side * off * math.cos(yaw)
             size = (float(length), thick, float(h))
-            boxes.append(Box("rock wall", (float(n), float(e), -h / 2), size, yaw, kind="rock"))
+            boxes.append(Box(name, (float(n), float(e), -h / 2), size, yaw, kind=kind))
     return tuple(boxes)
 
 
@@ -212,6 +228,122 @@ def _needle(a, b, f, right, height):
     """A rock needle standing beside the line."""
     n, e, _ = _across(a, b, f, right)
     return Cylinder("rock needle", (n, e, 0.0), r=2.6, height=height, kind="rock")
+
+
+def _beside(line, right) -> list[tuple[float, float]]:
+    """Points of a line moved to the right, by one distance or by one each."""
+    d = np.gradient(line[:, :2], axis=0)
+    d /= np.linalg.norm(d, axis=1, keepdims=True)
+    p = line[:, :2] + np.stack([-d[:, 1], d[:, 0]], 1) * np.reshape(right, (-1, 1))
+    return [(float(n), float(e)) for n, e in p.round(1)]
+
+
+# ------------------------------------------------------------------------ coast
+COAST = make_course(
+    [(0, 0, 16, 0), (150, -40, 10, 325), (255, -165, 20, 315), (410, -240, 12, 5),
+     (550, -170, 24, 45), (650, -50, 12, 50), (770, 30, 22, 20), (915, 20, 12, 340),
+     (1050, -20, 18, 0)],
+    9.0,
+    6.0,
+)  # fmt: skip
+
+
+def _coast():
+    """Cliffs on the right, the open sea with its rocks on the left."""
+    g = COAST
+    stack = lambda i, f, right, r, height: Cylinder(
+        "sea stack", (*_across(g[i], g[i + 1], f, right)[:2], 0.0), r, height, kind="stack"
+    )
+    out = [*_walls(g, half=20.0, thick=26.0, step=19.0, heights=(24.0, 44.0), sides=(1,), seed=8,
+                   name="cliff", kind="cliff")]  # fmt: skip
+    out += [
+        stack(0, 0.6, -10.0, 3.0, 27.0), stack(1, 0.45, -22.0, 7.0, 34.0),
+        stack(2, 0.5, 9.5, 2.8, 33.0), stack(2, 0.7, -26.0, 9.0, 40.0),
+        stack(4, 0.35, -9.5, 3.0, 36.0), stack(5, 0.3, -30.0, 8.0, 30.0),
+        stack(6, 0.55, -9.0, 2.6, 34.0), stack(7, 0.4, -24.0, 6.0, 26.0),
+    ]  # fmt: skip
+    # A natural arch: one leg stands in the sea, the other one belongs to the cliff.
+    n, e, yaw = _across(g[3], g[4], 0.5)
+    ln, le, _ = _across(g[3], g[4], 0.5, -25.0)
+    out.append(Box("natural arch", (ln, le, -20.0), (15.0, 12.0, 40.0), yaw, kind="cliff"))
+    out.append(Box("natural arch", (n, e, -35.0), (13.0, 62.0, 10.0), yaw, kind="cliff"))
+    # The lighthouse on its rock, and a ship at anchor.
+    n, e, yaw = _across(g[1], g[2], 0.9, -23.0)
+    out.append(Box("lighthouse rock", (n, e, -3.0), (16.0, 14.0, 6.0), yaw, kind="cliff"))
+    out.append(Cylinder("lighthouse", (n, e, 0.0), r=2.6, height=34.0, kind="lighthouse"))
+    n, e, yaw = _across(g[5], g[6], 0.75, -34.0)
+    at = lambda ahead: (n + ahead * math.cos(yaw), e + ahead * math.sin(yaw))
+    out.append(Box("ship", (n, e, -3.5), (62.0, 11.0, 7.0), yaw, kind="hull"))
+    out.append(Box("ship", (*at(-20.0), -11.5), (12.0, 10.0, 9.0), yaw, kind="deckhouse"))
+    out += [Cylinder("mast", (*at(x), 0.0), r=0.3, height=24.0, kind="pole") for x in (6.0, 22.0)]
+    return tuple(out)
+
+
+def _shore():
+    """The land: from the foot of the cliffs to far inland, with a beach at the start."""
+    line = _extended(COAST, 400, 1500)[::6]
+    near = np.full(len(line), 16.0)
+    near[line[:, 0] < 60] = -45.0  # the beach, where the pilot stands
+    edge = _beside(line, near)
+    return Patch("sand", (*edge, (edge[-1][0], 4000.0), (edge[0][0], 4000.0)))
+
+
+# ---------------------------------------------------------------------- alpine
+ALPINE = make_course(
+    [(0, 0, 14, 0), (140, 40, 9, 40), (230, 150, 16, 52), (365, 240, 10, 10), (505, 205, 15, 335),
+     (640, 135, 10, 345), (775, 160, 20, 35), (870, 260, 33, 45), (1000, 330, 22, 10)],
+    9.0,
+    6.0,
+)  # fmt: skip
+
+
+def _alpine():
+    """A river valley between mountains, with a viaduct, a cable car and a dam."""
+    g, rng = ALPINE, np.random.default_rng(21)
+    out = [*_walls(g, half=32.0, thick=30.0, step=22.0, heights=(48.0, 92.0), seed=5,
+                   name="mountain", kind="mountain")]  # fmt: skip
+    line = course_line(g, step=1.0)
+    for i in range(0, len(line) - 260, 7):  # the forest on both banks, up to the dam
+        for side in (-1, 1):
+            if rng.random() < 0.75:
+                n, e = _beside(line[i : i + 2], side * rng.uniform(21.0, 30.0))[0]
+                h = float(round(rng.uniform(10.0, 19.0), 1))
+                out.append(Cylinder("pine", (n, e, 0.0), r=1.7, height=h, kind="pine"))
+    single = lambda i, f, right: Cylinder(
+        "tall pine", (*_across(g[i], g[i + 1], f, right)[:2], 0.0), 1.9, 27.0, kind="pine"
+    )
+    out += [single(0, 0.55, 9.5), single(1, 0.5, -9.5), single(4, 0.5, 9.5), single(5, 0.45, -10.0)]
+    # The viaduct: its deck runs from slope to slope.
+    n, e, yaw = _across(g[2], g[3], 0.55)
+    out.append(Box("viaduct", (n, e, -31.5), (7.0, 76.0, 5.0), yaw, kind="viaduct"))
+    for right in (-22.0, 22.0):
+        pn, pe, _ = _across(g[2], g[3], 0.55, right)
+        out.append(Box("viaduct pier", (pn, pe, -14.5), (5.0, 5.0, 29.0), yaw, kind="viaduct"))
+    # The cable car: a cable across the valley, and its cabin.
+    n, e, yaw = _across(g[4], g[5], 0.4)
+    out.append(Box("cable", (n, e, -36.0), (0.15, 78.0, 0.15), yaw, kind="cable"))
+    n, e, _ = _across(g[4], g[5], 0.4, -7.0)
+    out.append(Box("cable car", (n, e, -32.0), (3.0, 5.0, 3.2), yaw, kind="cabin"))
+    out.append(Box("cable car", (n, e, -34.8), (0.2, 0.3, 2.4), yaw, kind="cable"))
+    # The dam, and the lake behind it.
+    n, e, yaw = _across(g[6], g[7], 0.72)
+    out.append(Box("dam", (n, e, -9.0), (6.0, 78.0, 18.0), yaw, kind="dam"))
+    end = _extended(g, 0, 90)
+    first = int(np.argmin(np.hypot(end[:, 0] - n, end[:, 1] - e)))
+    for i in range(first + 14, len(end) - 1, 22):
+        d = end[i + 1] - end[i]
+        out.append(Box("lake", (float(end[i, 0]), float(end[i, 1]), -7.0), (30.0, 70.0, 14.0),
+                       math.atan2(d[1], d[0]), kind="lake"))  # fmt: skip
+    return tuple(out)
+
+
+def _river():
+    """It winds along the valley floor below the course."""
+    line = _extended(ALPINE, 300, 1)[:-240:5]
+    way = np.arange(len(line)) * 5.0
+    middle = 7.0 * np.sin(way / 45.0) + 4.0 * np.sin(way / 19.0)
+    left, right = (_beside(line, middle + side) for side in (-7.0, 7.0))
+    return Patch("water", (*left, *right[::-1]))
 
 
 # ------------------------------------------------------------------------- city
@@ -294,7 +426,7 @@ def _pylons():
     return tuple(out)
 
 
-SMALL_WINGS = ("flying_wing", "aerosonde")
+SMALL_WINGS = ("aerosonde", "flying_wing", "ultra_stick", "racing_wing", "pylon_racer")
 QUADS = ("quad_x250", "quad_x250_acro", "quad_x250_angle")
 
 WORLDS: dict[str, World] = {
@@ -321,7 +453,7 @@ WORLDS: dict[str, World] = {
             "A winding gorge with rock bridges to duck under and needles to dodge.",
             gates=CANYON,
             obstacles=(
-                *_canyon_walls(CANYON),
+                *_walls(CANYON),
                 _arch(CANYON[1], CANYON[2], 0.5, 27.0),
                 _arch(CANYON[4], CANYON[5], 0.55, 32.0),
                 _arch(CANYON[6], CANYON[7], 0.5, 26.0, width=14.0),
@@ -336,6 +468,35 @@ WORLDS: dict[str, World] = {
             trees=False,
             pilot_pos=(40.0, -10.0, -1.7),
             view=((95.0, 6.0, -26.0), (180.0, 72.0, -13.0)),
+        ),
+        World(
+            "coast",
+            "Coast",
+            "Along the cliffs and between sea stacks, through a natural arch, past a lighthouse "
+            "and a ship at anchor.",
+            gates=COAST,
+            obstacles=_coast(),
+            suits=(*SMALL_WINGS, *QUADS),
+            ground="water",
+            patches=(_shore(),),
+            runway=False,
+            trees=False,
+            pilot_pos=(20.0, -14.0, -1.7),
+            view=((395.0, -262.0, -34.0), (520.0, -196.0, -20.0)),
+        ),
+        World(
+            "alpine",
+            "Alpine valley",
+            "Up a river valley: through the pines, under a viaduct and a cable car, then over the "
+            "dam to the lake.",
+            gates=ALPINE,
+            obstacles=_alpine(),
+            suits=(*SMALL_WINGS, *QUADS),
+            patches=(_river(),),
+            runway=False,
+            trees=False,
+            pilot_pos=(20.0, -12.0, -1.7),
+            view=((240.0, 158.0, -30.0), (350.0, 238.0, -16.0)),
         ),
         World(
             "city",

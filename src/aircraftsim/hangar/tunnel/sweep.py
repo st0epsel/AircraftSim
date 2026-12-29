@@ -24,44 +24,20 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import build, estimate
+from .. import build, estimate, solids
 from .. import spec as store
 from ..jobs import polite
 from ..spec import Grid, Spec, Surface
 from ..stl import Mesh
-from ..surfaces import bend, hinge_axis, host, rotate, silhouettes
+from ..surfaces import host, rotate, silhouettes
+from . import experiments, options
 from . import grid as grids
-from . import options
-from .base import Flow, Shape, Solver, SolverError, coefficients, lift_and_drag
+from .base import Flow, Shape, Solver, SolverError, Start, coefficients, lift_and_drag, nothing
+from .experiments import Task, may_start, plan, shape_name
 from .fit import fit
 from .picture import slug
 
-# In the order they are computed: each starts from the one before, and the stall comes last.
-ALPHA = (4, 2, 0, -4, -8, 6, 8, 10, 12, 14, 16, 20)
-SIDE_ALPHA, SIDE_BETA = (0, 6, 12), (5, 10, 20)
-DEFLECT, DEFLECT_ALPHA = 10.0, 4  # one run per kind of surface
-TABLE_DELTA, TABLE_ALPHA = (10, 20, -10, -20), (0, 8, 14)  # the full table
 QUAD_SPEED = 15.0
-
-
-@dataclass(frozen=True)
-class Task:
-    shape: str  # "half", "full", "half s1+10 s2+10", ...
-    alpha: float
-    beta: float = 0.0
-    deflect: tuple = ()  # ((surface id, degrees), ...)
-
-    @property
-    def id(self) -> str:
-        return f"{self.shape} a{self.alpha:g} b{self.beta:g}"
-
-    def says(self, names: dict[str, str]) -> str:
-        out = f"{self.alpha:g}° angle of attack"
-        if self.beta:
-            out += f", {self.beta:g}° sideslip"
-        if self.deflect:
-            out += ", " + " and ".join(f"{names[i]} at {d:g}°" for i, d in self.deflect)
-        return out
 
 
 # ------------------------------------------------------------------------------ geometry
@@ -71,88 +47,55 @@ def outward(tri: np.ndarray) -> np.ndarray:
     return tri if volume >= 0 else tri[:, ::-1]
 
 
+def cuts(spec: Spec, mesh: Mesh) -> dict[int, solids.Cut]:
+    """The bodies that control surfaces are drawn on, with these cut out. Kept while nothing
+    changes, for the page asks often."""
+    drawn: dict[int, list[Surface]] = {}
+    for s in spec.surfaces:
+        if s.body is None and (i := host(spec, mesh, s)) is not None:
+            drawn.setdefault(i, []).append(s)
+    if not drawn:
+        return {}
+    key = estimate.fingerprint(spec, mesh, solids=True)
+    if key not in _cuts:
+        while len(_cuts) > 3:
+            _cuts.pop(next(iter(_cuts)))
+        _cuts[key] = {
+            i: solids.cut(mesh.triangles(i), list_, spec.bodies[i].name)
+            for i, list_ in drawn.items()
+        }
+    return _cuts[key]
+
+
+_cuts: dict[str, dict[int, solids.Cut]] = {}
+
+
 def triangles(spec: Spec, mesh: Mesh, deflect=()) -> np.ndarray:
     """All bodies with some control surfaces deflected."""
     deg, parts = dict(deflect), []
-    move = [s for s in spec.surfaces if deg.get(s.id)]
-    own = {s.body: s for s in move if s.body is not None}
-    drawn = [(host(spec, mesh, s), s) for s in move if s.body is None]
-    for i, b in enumerate(spec.bodies):
-        if b.role == "pin":
-            continue
-        tri = outward(mesh.triangles(i))
-        if i in own:
-            tri = rotate(tri, own[i].hinge, np.radians(deg[own[i].id]))
-        for _, s in (d for d in drawn if d[0] == i):
-            try:
-                tri = bend(tri, s.hinge, deg[s.id])
-            except ValueError as e:
-                raise SolverError(f"{s.name}: {e}") from None
-        parts.append(tri)
+    own = {s.body: s for s in spec.surfaces if s.body is not None and deg.get(s.id)}
+    try:
+        cut = cuts(spec, mesh)
+        for i, b in enumerate(spec.bodies):
+            if b.role == "pin":
+                continue
+            tri = cut[i].turned(deg) if i in cut else outward(mesh.triangles(i))
+            if i in own:
+                tri = rotate(tri, own[i].hinge, np.radians(deg[own[i].id]))
+            parts.append(tri)
+    except solids.SolidError as e:
+        raise SolverError(str(e)) from None
     return np.concatenate(parts)
 
 
-def kinds(spec: Spec, even: bool) -> list[list[Surface]]:
-    """Control surfaces, left and right partner together."""
-    left, out = list(spec.surfaces), []
-    while left:
-        s = left.pop(0)
-        group = [s]
-        if even:
-            mine = np.array(s.hinge) * np.array([1, -1, 1])
-            for o in left:
-                other = np.array(o.hinge)
-                if min(np.abs(mine - other).max(), np.abs(mine[::-1] - other).max()) < 0.01:
-                    group.append(o)
-                    left.remove(o)
-                    break
-        out.append(group)
-    return out
-
-
-def upright(s: Surface) -> bool:
-    return abs(hinge_axis(np.array(s.hinge[0]), np.array(s.hinge[1]))[1]) < 0.3
-
-
-def right_one(group: list[Surface]) -> Surface:
-    return max(group, key=lambda s: s.hinge[0][1] + s.hinge[1][1])
-
-
-def _shape(spec: Spec, even: bool, deflect=(), beta: float = 0.0) -> str:
-    """Name of the shape with these deflections. Half of it is enough if everything is the same
-    on both sides; that holds for flaps in pairs, but not for rudders."""
-    deg = {i: d for i, d in deflect if d}
-    if even and not beta:
-        same = all(
-            len(g) == 2 and not upright(g[0]) and deg.get(g[0].id) == deg.get(g[1].id)
-            for g in kinds(spec, True) if any(s.id in deg for s in g)
-        )  # fmt: skip
-    else:
-        same = False
-    return " ".join(["half" if same else "full", *(f"{i}{d:+g}" for i, d in deg.items())])
-
-
-def plan(spec: Spec, even: bool, full: bool) -> list[Task]:
-    if spec.kind == "multirotor":
-        return [Task("quad", 0), Task("quad", 0, 90), Task("quad", 90)]
-    main = "half" if even else "full"
-    out = [Task(main, a) for a in ALPHA]
-    if not full:
-        for g in kinds(spec, even):
-            turn = tuple((s.id, DEFLECT) for s in g)
-            out.append(Task(_shape(spec, even, turn), DEFLECT_ALPHA, 0, turn))
-    side = SIDE_BETA if even else tuple(k * b for b in SIDE_BETA for k in (1, -1))
-    out += [Task("full", a, b) for a in SIDE_ALPHA for b in side]
-    if full:
-        if even:
-            out += [Task("full", a) for a in TABLE_ALPHA]
-        for g in kinds(spec, even):
-            s = right_one(g)
-            out += [
-                Task(f"full {s.id}{d:+g}", a, 0, ((s.id, float(d)),))
-                for d in TABLE_DELTA for a in TABLE_ALPHA
-            ]  # fmt: skip
-    return out
+def side_faces(spec: Spec, tri: np.ndarray) -> tuple[np.ndarray, float]:
+    """Those triangles that are the ends of drawn surfaces and of their recesses, and the
+    narrowest gap [mm]."""
+    drawn = [s for s in spec.surfaces if s.body is None]
+    if not drawn:
+        return nothing(), 0.0
+    faces = np.concatenate([solids.ends(tri, s.hinge, s.gap) for s in drawn])
+    return faces, min(s.gap for s in drawn)
 
 
 # --------------------------------------------------------------------------------- state
@@ -185,10 +128,10 @@ def _path(name: str):
 
 
 def cost(shape: str, cells: float) -> tuple[float, float]:
-    """Rough minutes for a mesh and for a point, on two cores. Measured values replace them.
-    ``cells``: of the whole aircraft."""
+    """Rough minutes for a mesh and for a point, on four cores (on two about a quarter
+    more). Measured values replace them. ``cells``: of the whole aircraft."""
     size = cells / 1e6 / (2.0 if shape.startswith("half") else 1.0)
-    return 6.0 * size, 11.0 * size
+    return 2.5 * size, 5.0 * size
 
 
 def remaining(tasks: list[Task], state: State, mesh: float) -> float:
@@ -220,26 +163,34 @@ def preview(name: str, full: bool, mesh: str) -> dict:
     spec, body = store.load(name), store.load_mesh(name)
     if body is None:
         raise SolverError("import a model first")
-    tasks = plan(spec, _even(spec, body), full)
+    settings, even = _settings(spec, body, mesh, "openfoam"), _even(spec, body)
+    cruise = settings["speed"]
+    everything = plan(spec, even, full, cruise, everything=True)
+    tasks = plan(spec, even, full, cruise)
     grid, shape = _grid(spec, body, mesh), _body(spec, body)
     split = grids.guess(grid, shape)
     cells = split["whole"]
-    state = _matching(name, _settings(spec, body, mesh, "openfoam"))
+    state = _matching(name, settings)
     old = [t for t in tasks if "k" in state.points.get(t.id, {})]
     failed = [t for t in tasks if "error" in state.points.get(t.id, {})]
     errors = {t.id: state.points[t.id] for t in failed}
     state.drop_failed()
-    main = "half" if _even(spec, body) else "full"
+    main = "half" if even else "full"
+    wanted = {t.id for t in tasks}
     pictures = {p.stem for p in (store.folder(name) / "cfd/flow").glob("*.bin")}
     return {
         "runs": len(tasks), "done": len(old), "failed": len(failed),
         "minutes": remaining(tasks, state, cells),
         "unsettled": sum(not state.points[t.id].get("settled", True) for t in old),
-        "speed": state.settings["speed"],
+        "speed": cruise,
         # a single test: with a mesh of its own, and from still air instead of the point before
         "one": [m + 1.8 * p for m, p in (cost(w, cells) for w in (main, "full"))],
         "points": [_describe(t, state.points.get(t.id) or errors.get(t.id), pictures)
-                   for t in tasks],
+                   | {"off": t.id not in wanted, "start": t.start} for t in everything],
+        "experiments": None if spec.kind == "multirotor"
+        else experiments.rows_of(spec, even, full).model_dump(),
+        "shapes": _shapes(name, spec, body, tasks, state, mesh, settings, pictures),
+        "straight": _straight(state),
         "tests": tests(name, spec, body, pictures),
         "grid": {
             "settings": grid.model_dump(), "zones": grids.zones(grid, shape), "split": split,
@@ -255,6 +206,7 @@ def preview(name: str, full: bool, mesh: str) -> dict:
 def _describe(t: Task, p: dict | None, pictures: set) -> dict:
     """One point for the page: where it is, how it went, and the name of its picture."""
     out = {"id": t.id, "alpha": t.alpha, "beta": t.beta, "deflect": list(map(list, t.deflect)),
+           "speed": t.speed, "down": t.down, "shape": t.shape,
            "state": "waiting", "flow": slug(t.id) if slug(t.id) in pictures else None}  # fmt: skip
     if p and "error" in p:
         out |= {"state": "failed", "error": p["error"]}
@@ -263,13 +215,52 @@ def _describe(t: Task, p: dict | None, pictures: set) -> dict:
         out |= {"state": state, "CL": p["k"][2], "CD": p["k"][0], "Cm": p["k"][4],
                 "minutes": p.get("minutes"), "spread": p.get("spread", 0),
                 "cells": p.get("cells"), "yplus": p.get("yplus"), "iterations": p.get("iterations"),
+                "again": p.get("again"),
                 "drawn": p.get("drawn") if p.get("drawn") in pictures else None}  # fmt: skip
+    return out
+
+
+def _shapes(name, spec, mesh, tasks, state, size, settings, pictures) -> list[dict]:
+    """The shapes still to be computed or done, in this order: does each have its mesh?"""
+    out = []
+    for shape in dict.fromkeys(t.shape for t in tasks):
+        t = next(t for t in tasks if t.shape == shape)
+        file = f"grid_{settings['mesh']}_{_key(shape)}"
+        ready = file in pictures and _drawn_now(name, file, settings["mark"])
+        out.append({"shape": shape, "deflect": list(map(list, t.deflect)), "half":
+                    shape.startswith("half"), "picture": file if ready else None, "left":
+                    sum(o.shape == shape and "k" not in state.points.get(o.id, {})
+                        for o in tasks)})  # fmt: skip
+    return out
+
+
+def _drawn_now(name: str, picture: str, mark: str) -> bool:
+    """Is this the mesh of the present shape and settings, and are the solver's files there?"""
+    try:
+        head = grids.head_of(store.folder(name) / f"cfd/flow/{picture}.bin")
+        files = store.folder(name) / "cfd" / head["folder"] / "shape.txt"
+        return head.get("mark") == mark and files.read_text() == head["key"]
+    except (OSError, ValueError, KeyError):
+        return False
+
+
+def _straight(state: State) -> list[str]:
+    """Points that say no more than their neighbours."""
+    rows: dict[tuple, list] = {}
+    for i, p in state.points.items():
+        if "k" in p and not p["beta"] and not p.get("down"):
+            key = (str(p["deflect"]), p.get("speed"), p.get("half"))
+            rows.setdefault(key, []).append((p["alpha"], p["k"][2], p["k"][0], p["k"][4], i))
+    out = []
+    for r in rows.values():
+        left = experiments.straight_enough([x[:4] for x in r])
+        out += [x[4] for x in r if x[0] in left]
     return out
 
 
 def _body(spec: Spec, mesh: Mesh) -> grids.Body:
     """The aircraft as the mesh settings see it. Kept while nothing changes: the page asks often."""
-    key = estimate.fingerprint(spec, mesh)
+    key = estimate.fingerprint(spec, mesh, solids=True)
     if key not in _bodies:
         tri = triangles(spec, mesh)
         chord = 0.4 * float(np.ptp(tri.reshape(-1, 3), axis=0).max())
@@ -277,7 +268,7 @@ def _body(spec: Spec, mesh: Mesh) -> grids.Body:
             chord = float(estimate.reference(estimate.lifting_surfaces(spec, mesh))["c"])
         while len(_bodies) > 3:
             _bodies.pop(next(iter(_bodies)))
-        _bodies[key] = grids.Body(tri, chord)
+        _bodies[key] = grids.Body(tri, chord, *side_faces(spec, tri))
     return _bodies[key]
 
 
@@ -309,9 +300,10 @@ def _settings(spec: Spec, mesh: Mesh, size: str, solver: str) -> dict:
         mass = max(build.total_mass(spec, mesh).mass, 0.05)
         speed = spec.cruise_speed or estimate.cruise_speed(mass, area)
     grid = _grid(spec, mesh, size)
-    return {"solver": solver, "mesh": grids.label(size, grid), "grid": grids.digest(grid),
-            "speed": round(float(speed), 2),
-            "fingerprint": estimate.fingerprint(spec, mesh)}  # fmt: skip
+    shape, cells = estimate.fingerprint(spec, mesh, solids=True), grids.digest(grid)
+    return {"solver": solver, "mesh": grids.label(size, grid), "grid": cells,
+            "speed": round(float(speed), 2), "fingerprint": shape,
+            "mark": f"{shape} {cells}"}  # fmt: skip
 
 
 def _matching(name: str, settings: dict) -> State:
@@ -326,11 +318,16 @@ def _matching(name: str, settings: dict) -> State:
 
 
 # --------------------------------------------------------------------------------- sweep
+def _key(shape: str) -> str:
+    """Name of the folder of a shape."""
+    return re.sub(r"[^a-z0-9]+", "_", shape.lower().replace("+", "p").replace("-", "m"))
+
+
 def shape_of(task: Task, spec: Spec, mesh: Mesh, ref: dict, edges) -> Shape:
+    tri = triangles(spec, mesh, task.deflect)
     return Shape(
-        re.sub(r"[^a-z0-9]+", "_", task.shape.lower().replace("+", "p").replace("-", "m")),
-        triangles(spec, mesh, task.deflect), task.shape.startswith("half"),
-        ref["S"], ref["b"], ref["c"], tuple(ref["point"]), edges,
+        _key(task.shape), tri, task.shape.startswith("half"),
+        ref["S"], ref["b"], ref["c"], tuple(ref["point"]), edges, *side_faces(spec, tri),
     )  # fmt: skip
 
 
@@ -363,14 +360,23 @@ class Setup:
         cg = build.total_mass(self.spec, self.mesh)
         return cg.center if cg.mass > 0 else np.array(self.ref["point"], float)
 
-    def tidy(self, wanted: set[str]):
-        """Delete the solver's files of shapes that nobody needs any more: hundreds of MB."""
+    def tidy(self, mark: str):
+        """Delete the solver's files of another shape or mesh: hundreds of MB. The present ones
+        stay, so that a mesh can be looked at and used again."""
         for d in self.folder.iterdir():
-            if d.is_dir() and d.name not in wanted | {"flow"}:
-                shutil.rmtree(d, ignore_errors=True)
+            if d.is_dir() and d.name != "flow":
+                try:
+                    old = (d / "for.txt").read_text() != mark
+                except OSError:
+                    old = True
+                if old:
+                    shutil.rmtree(d, ignore_errors=True)
+
+    def flow(self, t: Task, speed: float) -> Flow:
+        return Flow(t.speed or speed, t.alpha, t.beta)
 
 
-def _setup(name: str, spec: Spec, mesh: Mesh, fingerprint: str, say) -> Setup:
+def _setup(name: str, spec: Spec, mesh: Mesh, say) -> Setup:
     if spec.kind == "multirotor":
         tri = triangles(spec, mesh)
         span = float(np.ptp(tri.reshape(-1, 3), axis=0).max())
@@ -378,36 +384,63 @@ def _setup(name: str, spec: Spec, mesh: Mesh, fingerprint: str, say) -> Setup:
                "point": [0.0, 0.0, 0.0]}  # fmt: skip
         return Setup(name, spec, mesh, None, False, ref, ())
     est = store.load_aero(name, "estimate")
-    if est is None or est["fingerprint"] != fingerprint:
+    if est is None or est["fingerprint"] != estimate.fingerprint(spec, mesh):
         say(progress=0.0, text="Quick estimate first: damping and control surfaces")
         est = estimate.run(name)
     edges = tuple(s.le for s in estimate.lifting_surfaces(spec, mesh))
     return Setup(name, spec, mesh, est, est["symmetric"], est["reference"], edges)
 
 
-def _draw_mesh(s: Setup, shape: Shape, mesh: str) -> str | None:
+def _draw_mesh(s: Setup, shape: Shape, settings: dict) -> str | None:
     """A picture of the finished mesh, ``cfd/flow/grid_<mesh>_<shape>.bin``. Returns its name."""
+    mesh = settings["mesh"]
     name = f"grid_{mesh}_{shape.key}"
     path, here = s.folder / f"flow/{name}.bin", s.folder / shape.key
     try:
+        store.write_text(here / "for.txt", settings["mark"])
         if path.is_file() and grids.head_of(path)["key"] == (here / "shape.txt").read_text():
             return name
-        _write(path, grids.draw(here, s.middle, shape.half, mesh=mesh, chord=shape.chord))
+        info = {"mesh": mesh, "chord": shape.chord, "mark": settings["mark"]}
+        _write(path, grids.draw(here, s.middle, shape.half, **info))
     except (OSError, ValueError, KeyError):  # another solver may have no such files
         return None
     return name
 
 
-def _point(s: Setup, t: Task, solver: Solver, settings: dict, picture: str, tell) -> dict:
-    """Compute one point; its picture goes to ``cfd/flow/<picture>.bin``."""
-    speed, drawn = settings["speed"], None
-    shape, flow = s.shape(t), Flow(speed, t.alpha, t.beta)
-    here, shown = s.folder / shape.key, 0
+def _source(s: Setup, t: Task, solver: Solver, known: dict[str, Task], speed: float):
+    """The best flow to start ``t`` from, among those the solver still has."""
+    best = None
+    for o in known.values():
+        folder = s.folder / _key(o.shape)
+        if o.id == t.id or not may_start(t, o, speed) or slug(o.id) not in solver.kept(folder):
+            continue
+        d = 0.0 if o.id == t.start else experiments.distance(t, o, speed)
+        if best is None or d < best[0]:
+            best = d, o, folder
+    if best is None:
+        return None
+    _, o, folder = best
+    return Start(folder, slug(o.id), s.flow(o, speed), o.shape.startswith("half"))
+
+
+def _point(s: Setup, t: Task, solver: Solver, settings: dict, picture: str, tell,
+           known: dict[str, Task]) -> dict:  # fmt: skip
+    """Compute one point; its picture goes to ``cfd/flow/<picture>.bin``. ``known``: points whose
+    flow may still be there to start from."""
+    speed, drawn = t.speed or settings["speed"], None
+    shape, flow = s.shape(t), s.flow(t, settings["speed"])
+    here, shown, start = s.folder / shape.key, 0, None
     info = {"id": t.id, "alpha": t.alpha, "beta": t.beta, "speed": speed, "deflect": t.deflect}
 
     def progress(share, text, history=None, picture=None, residuals=None):
         nonlocal shown
-        now = {"id": t.id, "share": round(min(share, 1.0), 3), "text": text, "grid": drawn}
+        now = {
+            "id": t.id,
+            "share": round(min(share, 1.0), 3),
+            "text": text,
+            "grid": drawn,
+            "start": start and [start.flow.alpha, start.flow.speed, start.folder == here],
+        }
         if picture is not None:
             _write(s.folder / "flow/live.bin", picture.pack(**info, live=True))
             shown += 1
@@ -426,18 +459,23 @@ def _point(s: Setup, t: Task, solver: Solver, settings: dict, picture: str, tell
         facts = solver.prepare(shape, here, progress)
     except SolverError as e:
         raise NoMesh(str(e)) from e
-    drawn = _draw_mesh(s, shape, settings["mesh"])
+    drawn = _draw_mesh(s, shape, settings)
+    if drawn:  # the box of air, to show it around the flow as well
+        info["box"] = grids.head_of(s.folder / f"flow/{drawn}.bin")["report"]["domain"]
     t0 = time.monotonic()
-    r = solver.run(shape, here, flow, progress)
+    start = _source(s, t, solver, known, settings["speed"])
+    r = solver.run(shape, here, flow, progress, start)
     if r.picture is not None:
         _write(s.folder / f"flow/{picture}.bin", r.picture.pack(**info))
     return {
         "alpha": t.alpha, "beta": t.beta, "deflect": t.deflect, "half": shape.half,
+        "speed": speed, "down": t.down, "start": start.name if start else None,
         "k": coefficients(r, shape, flow), "drag": float(-r.force @ flow.motion),
         "settled": r.settled, "spread": round(r.spread, 4), "iterations": r.iterations,
         "minutes": round((time.monotonic() - t0) / 60, 3), "cells": facts.get("cells", 0),
-        "grid": settings["grid"], "yplus": r.notes.get("yplus"), "drawn": drawn,
-    }  # fmt: skip
+        "grid": settings["grid"], "mark": settings["mark"], "yplus": r.notes.get("yplus"),
+        "drawn": drawn,
+    } | ({"again": r.notes["again"]} if "again" in r.notes else {})  # fmt: skip
 
 
 def _write(path: Path, data: bytes):
@@ -467,13 +505,14 @@ def _run(name, spec, mesh, solver, size, full, say) -> dict:
     settings = _settings(spec, mesh, size, solver.name)
     state = _matching(name, settings)
     state.drop_failed()
-    s = _setup(name, spec, mesh, settings["fingerprint"], say)
-    tasks = plan(spec, s.even, full)
+    s = _setup(name, spec, mesh, say)
+    tasks = plan(spec, s.even, full, state.settings["speed"])
     if not state.points:  # pictures of another shape or mesh
         for p in (s.folder / "flow").glob("*.bin"):
             if not p.name.startswith("test_"):
                 p.unlink()
-    s.tidy({s.shape(t).key for t in tasks if t.id not in state.points})
+    s.tidy(settings["mark"])
+    known = {t.id: t for t in tasks}
     names = {x.id: x.name for x in spec.surfaces}
     cells = grids.guess(_grid(spec, mesh, size), _body(spec, mesh))["whole"]
     failed = 0
@@ -492,7 +531,8 @@ def _run(name, spec, mesh, solver, size, full, say) -> dict:
             )
 
         try:
-            state.points[t.id] = _point(s, t, solver, state.settings, slug(t.id), tell)
+            here = settings | {"speed": state.settings["speed"]}
+            state.points[t.id] = _point(s, t, solver, here, slug(t.id), tell, known)
         except SolverError as e:  # this point only, unless not even the first mesh works
             if isinstance(e, NoMesh) and not state.points:
                 raise
@@ -504,8 +544,12 @@ def _run(name, spec, mesh, solver, size, full, say) -> dict:
                 raise SolverError(f"three points failed, the last with: {e}") from e
             continue
         state.save(name)
-        if not any(o.shape == t.shape for o in tasks[n + 1 :] if o.id not in state.points):
-            solver.clean(s.folder / s.shape(t).key)
+        # Keep the flows that others will start from, and no more: some 100 MB each.
+        later = [o for o in tasks[n + 1 :] if o.id not in state.points]
+        needed = {slug(o.start) for o in later if o.start}
+        for shape in dict.fromkeys(o.shape for o in tasks[: n + 1]):
+            mine = slug(t.id) if shape == t.shape and slug(t.id) in needed else None
+            solver.keep(s.folder / _key(shape), mine, needed)
         _store(name, s.est, state, settings, s.ref)
     _store(name, s.est, state, settings, s.ref)
     say(progress=1.0, points=len(state.points), text="Done", now=None)
@@ -524,25 +568,34 @@ def _tests(name: str) -> dict:
 
 def tests(name: str, spec: Spec, mesh: Mesh, pictures: set) -> list[dict]:
     """The tests of this shape for the page."""
-    d = _tests(name)
-    if d["fingerprint"] != estimate.fingerprint(spec, mesh):
+    d, now = _tests(name), estimate.fingerprint(spec, mesh, solids=True)
+    if d["fingerprint"].split(".")[0] != now.split(".")[0]:
         return []
     out, current = [], {}
     for key, p in d["points"].items():
         size, _, point = key.partition(" ")
-        t = Task(point.rsplit(" a", 1)[0], p["alpha"], p["beta"], tuple(map(tuple, p["deflect"])))
+        t = _task(point, p)
         file = slug(f"test {key}")
         if size not in current and size in grids.MESHES:
             current[size] = grids.digest(_grid(spec, mesh, size))
         old = size in current and p.get("grid") != current[size]
+        old |= p.get("mark", d["fingerprint"]).split()[0] != now
         there = file if file in pictures else None
         out.append(_describe(t, p, pictures) | {"mesh": size, "flow": there, "old": old})
     return out
 
 
+def _task(point: str, p: dict) -> Task:
+    """The task behind a stored point and its id."""
+    speed = re.search(r" v([\d.]+)", point)
+    return Task(point.rsplit(" a", 1)[0], p["alpha"], p["beta"], tuple(map(tuple, p["deflect"])),
+                float(speed[1]) if speed else None, point.endswith(" down"))  # fmt: skip
+
+
 def test(name: str, solver: Solver, size: str, alpha: float, beta: float, deflect: dict,
-         say: Callable[..., None] = lambda **kw: None) -> dict:  # fmt: skip
-    """One point at any angles and deflections (surface id -> degrees)."""
+         say: Callable[..., None] = lambda **kw: None, speed: float | None = None,
+         ) -> dict:  # fmt: skip
+    """One point at any angles, speed and deflections (surface id -> degrees)."""
     spec, mesh = store.load(name), store.load_mesh(name)
     if mesh is None:
         raise SolverError("import a model first")
@@ -554,18 +607,19 @@ def test(name: str, solver: Solver, size: str, alpha: float, beta: float, deflec
             raise SolverError(f"{names[i]}: more than 60°")
     if not (abs(alpha) <= 90 and abs(beta) <= 90):
         raise SolverError("angles of attack and sideslip go up to 90°")
+    if speed is not None and not 1 <= speed <= 150:
+        raise SolverError("the speed has to be between 1 and 150 m/s")
     with _only_one(name):
         settings = _settings(spec, mesh, size, solver.name)
-        s = _setup(name, spec, mesh, settings["fingerprint"], say)
+        s = _setup(name, spec, mesh, say)
         turn = tuple((i, float(d)) for i, d in sorted(deflect.items()) if d)
-        where = "quad" if s.est is None else _shape(spec, s.even, turn, beta)
-        t = Task(where, float(alpha), float(beta), turn)
-        # The mesh stays for the next test, and one that an unfinished sweep needs as well.
-        sweep = State.load(name)
-        open_ = plan(spec, s.even, False) if sweep and s.est else []
-        s.tidy({s.shape(x).key for x in open_ if x.id not in sweep.points} | {s.shape(t).key})
+        where = "quad" if s.est is None else shape_name(spec, s.even, turn, beta)
+        if speed is not None and abs(speed / settings["speed"] - 1) < 0.005:
+            speed = None
+        t = Task(where, float(alpha), float(beta), turn, speed)
+        s.tidy(settings["mark"])
         d, key = _tests(name), f"{settings['mesh']} {t.id}"
-        if d["fingerprint"] != settings["fingerprint"]:
+        if d["fingerprint"].split(".")[0] != settings["fingerprint"].split(".")[0]:
             for p in (s.folder / "flow").glob("test_*.bin"):
                 p.unlink()
             d = {"fingerprint": settings["fingerprint"], "points": {}}
@@ -574,39 +628,49 @@ def test(name: str, solver: Solver, size: str, alpha: float, beta: float, deflec
             say(progress=round(min(share, 0.999), 4), text=f"Test, {t.says(names)}: {text}",
                 now=now | {"id": f"test {key}"})  # fmt: skip
 
-        d["points"][key] = _point(s, t, solver, settings, slug(f"test {key}"), tell)
+        # It may start from the flow of another test, or of a sweep that was stopped.
+        known = {x.id: x for x in (_task(k.partition(" ")[2], p) for k, p in d["points"].items())}
+        known |= {x.id: x for x in plan(spec, s.even, False, settings["speed"])}
+        d["points"][key] = _point(s, t, solver, settings, slug(f"test {key}"), tell, known)
+        here = s.folder / _key(t.shape)
+        solver.keep(here, slug(t.id), {slug(i) for i in known} - {slug(t.id)})
         store.write_text(s.folder / "tests.json", json.dumps(d, indent=1))
     say(progress=1.0, text="Done", now=None)
     return d["points"][key]
 
 
 def only_mesh(name: str, solver: Solver, size: str, beta: float, deflect: dict,
-              say: Callable[..., None] = lambda **kw: None) -> str | None:  # fmt: skip
+              say: Callable[..., None] = lambda **kw: None, whole: bool = False,
+              ) -> str | None:  # fmt: skip
     """Build a mesh and draw it, without computing a flow. The next test of this shape uses it."""
     spec, mesh = store.load(name), store.load_mesh(name)
     if mesh is None:
         raise SolverError("import a model first")
     with _only_one(name):
         settings = _settings(spec, mesh, size, solver.name)
-        s = _setup(name, spec, mesh, settings["fingerprint"], say)
+        s = _setup(name, spec, mesh, say)
         turn = tuple((i, float(d)) for i, d in sorted(deflect.items()) if d)
-        t = Task("quad" if s.est is None else _shape(spec, s.even, turn, beta), 0.0, beta, turn)
-        shape = s.shape(t)
-        s.tidy({shape.key})
+        where = "quad" if s.est is None else shape_name(spec, s.even, turn, beta, whole)
+        shape = s.shape(Task(where, 0.0, beta, turn))
+        s.tidy(settings["mark"])
         solver.prepare(shape, s.folder / shape.key, lambda share, text, **_: say(
             progress=round(min(share, 0.98), 3), text=text[:1].upper() + text[1:]))  # fmt: skip
         say(progress=0.98, text="Drawing the mesh")
-        drawn = _draw_mesh(s, shape, settings["mesh"])
+        drawn = _draw_mesh(s, shape, settings)
     say(progress=1.0, text="Done", drawn=drawn)
     return drawn
 
 
-def sketch(name: str, size: str) -> bytes:
+def sketch(name: str, size: str, deflect: dict | None = None) -> bytes:
     """What will be refined with these settings, without building the mesh."""
     spec, mesh = store.load(name), store.load_mesh(name)
     if mesh is None:
         raise SolverError("import a model first")
-    return grids.sketch(_grid(spec, mesh, size), _body(spec, mesh))
+    grid, body = _grid(spec, mesh, size), _body(spec, mesh)
+    if turn := tuple((i, d) for i, d in (deflect or {}).items() if d):
+        tri = triangles(spec, mesh, turn)
+        body = grids.Body(tri, body.chord, *side_faces(spec, tri))
+    return grids.sketch(grid, body)
 
 
 def plane(name: str, picture: str, axis: str, at: float) -> bytes:
@@ -690,9 +754,9 @@ def work(args, say) -> int:
     try:
         turn = {i: float(d) for i, d in (x.split("=", 1) for x in args.deflect)}
         if args.mesh_only:
-            only_mesh(args.name, solver, size, args.beta, turn, say)
+            only_mesh(args.name, solver, size, args.beta, turn, say, args.whole)
         elif args.alpha is not None:
-            test(args.name, solver, size, args.alpha, args.beta, turn, say)
+            test(args.name, solver, size, args.alpha, args.beta, turn, say, args.speed)
         else:
             run(args.name, solver, size, args.full, say)
     except ModuleNotFoundError as e:

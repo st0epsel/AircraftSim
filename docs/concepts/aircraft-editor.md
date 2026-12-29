@@ -41,9 +41,19 @@ With the volume integrals of a closed triangle mesh, volume, centre and inertia 
 Three things describe a control surface: where it is, its hinge line, and what moves it.
 
 - **A separate body** moves in the picture. The hinge line is suggested along its front edge, halfway up its thickness, and can be dragged. A thin round pin body placed on the axis gives the exact line.
-- **A drawn surface** is for models without separate surfaces. The user draws the hinge line on the wing. Everything behind it, between its two ends, is the surface: the picture cuts this part out and turns it, the lattice moves the same part, and the wind tunnel bends the skin there. On a body with several fins only the fin at the line moves.
+- **A drawn surface** is for models without separate surfaces. The user draws the hinge line on the wing. Everything behind it, between its two ends, is the surface. On a body with several fins only the fin at the line moves.
 
-**Mixing.** Each surface has a share of roll, pitch, yaw and flap. An elevon has roll and pitch, a V-tail yaw and pitch, a flaperon roll and flap. The editor picks the signs so that right stick rolls right.
+**How a drawn surface is cut** ([solids.py](../../src/aircraftsim/hangar/solids.py)). The wing is a closed solid, and the surface is really cut out of it. The picture, the flight and the wind tunnel use the same parts.
+
+- **The ends are flat faces at right angles to the hinge.** They stay in their planes when the surface turns, so nothing rubs or overlaps, and the gap is the same at every deflection. Deflected, the ends stand out from the wing as sharp steps, as on a real aircraft.
+- **The gap at both ends** is a value in mm (1 mm to start with). At 0 the faces touch when neutral.
+- **The hinge is closed**, as with tape or a foam hinge: no air leaks through. What opens on one side is filled by the round shape that the cut face sweeps through.
+- A surface that reaches the tip takes the leftover crumb of the tip along.
+- The wing must be a closed body. If it isn't, the editor says so.
+
+Surfaces that are bodies of their own are only turned. They keep the shape and the gaps from the CAD model.
+
+**Mixing.** Each surface has a share of roll, pitch, yaw and flap. An elevon has roll and pitch, a V-tail yaw and pitch, a flaperon roll and flap. The two halves of a V-tail are two bodies marked as *tail*. The editor picks the signs so that right stick rolls right.
 
 **Trying it.** In the steps "Control surfaces", "Controls" and "Check and fly" the aircraft in the picture follows the transmitter, the keys or the mouse. Surfaces move at the speed of their servos. Propellers turn in their real direction, faster with more throttle. For quads the picture shows which motors speed up at the first moment of a command; in flight the flight controller decides. Each function names its channel and what it moves.
 
@@ -81,7 +91,7 @@ The flight model reads a table (`aero_estimate.json` or `aero_tunnel.json`, both
 
 **Beyond the sweep** (steep angles, falling backwards) the model blends into a box of flat plates with the areas and centres of the real shape seen from the front, side and top. It is rough, but bounded and smooth, and the aircraft weathervanes the right way.
 
-**Accuracy to expect:** 10 % on the lift slope, 5 % of the chord on the neutral point, 20–30 % on damping, control and drag. The stall comes later than in reality, because NeuralFoil's clean section holds on longer than a built wing. Keep a static margin that covers the uncertainty of the neutral point, or check it in the wind tunnel.
+**Accuracy to expect:** 10 % on the lift slope, 5 to 10 % of the chord on the neutral point, 10–30 % on damping, 20–30 % on drag, and up to 75 % too much on control surfaces ([compared with published values](#8-shipped-aircraft)). The stall comes later than in reality, because NeuralFoil's clean section holds on longer than a built wing. Keep a static margin that covers the uncertainty of the neutral point, or check it in the wind tunnel.
 
 ## 6. Checks before flying
 
@@ -97,15 +107,42 @@ The editor lists what is missing and warns when:
 
 A quad needs a frame, four motors with propellers, a battery and a flight controller. Exactly four rotors, all pointing up. It uses the existing [multirotor model](rotors-and-propellers.md#3-quad-rotors-thrust--ω²). The hover point, thrust limit and motor lag come from the parts, the body drag from the shape. The controller's own model (inertia, maximum thrust) is filled in from the build, and its gains are the ones of `quad_x250` until another [controller design](rotors-and-propellers.md#6-designing-the-controller) is chosen.
 
+## 8. Shipped aircraft
+
+Three aircraft come with the program in the editor's own format ([aircraft/shipped/](../../src/aircraftsim/aircraft/shipped/)). They fly with the same code as imported ones. They can't be changed, but *Copy* makes one your own. [make_small_planes.py](../../tools/make_small_planes.py) builds them, and each folder has a `SOURCES.md` that says where every number comes from.
+
+| Aircraft | Aerodynamics |
+|---|---|
+| Ultra Stick 25e | published by the University of Minnesota, identified from flights and wind-tunnel tests. Beyond 8° the estimate's stall goes on from there |
+| Racing wing | quick estimate. Beard and McLain print coefficients of a similar wing, but say themselves that there are problems with them |
+| Pylon racer | quick estimate; dimensions from the rules of the class Quickie 500 |
+
+**What this says about the quick estimate.** The Ultra Stick is the first aircraft with published values that went through it. Per radian, about the centre of gravity:
+
+| | Published | Estimate | |
+|---|---|---|---|
+| Lift slope | 4.58 | 4.78 | +4 % |
+| Pitch damping | −13.6 | −12.1 | −11 % |
+| Roll damping | −0.45 | −0.41 | −9 % |
+| Pitch stiffness | −0.64 | −1.04 | neutral point 9 % of the chord further back |
+| Yaw stiffness | 0.072 | 0.090 | +24 % |
+| Yaw damping | −0.18 | −0.13 | −32 % |
+| Side force with sideslip | −0.49 | −0.27 | −45 % |
+| Elevator, aileron | −0.85, 0.165 | −1.29, 0.29 | half to three quarters too strong |
+| Rudder | −0.18 | −0.09 | half as strong |
+
+Part of this is the shape: outline of fuselage and tail are drawn from the published dimensions, not measured. Lift and damping can be trusted. Control effectiveness is overrated for elevator and ailerons, and stability too. For an aircraft of your own, keep a static margin of at least 10 % until the wind tunnel or a flight has confirmed it.
+
 ## Status
 
 | Concept | Code today | Target / open |
 |---|---|---|
-| STL import, bodies, weights, electronics | done | cutting tool for one-piece models |
+| STL import, bodies, weights, electronics | done | — |
 | Weight from the material | done | parts of several materials |
-| Separate and drawn control surfaces | done | servo torque and hinge moments |
+| Separate and drawn control surfaces, cut as solids | done | a slot along the hinge; servo torque and hinge moments |
 | Channels per aircraft, trying the controls | done | — |
 | Lights, FPV camera, following camera | done | several cameras of a kind |
+| Shipped aircraft in the same format | done (three) | — |
 | Quick estimate, wind tunnel table | done; how far to trust them: [wind tunnel](wind-tunnel.md#7-how-far-to-trust-it) | flight tests of a real aircraft |
 | Quad controller designer | done ([rotors and propellers](rotors-and-propellers.md#6-designing-the-controller)) | — |
 | Quads | exactly four rotors | six and eight |

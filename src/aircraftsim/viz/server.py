@@ -126,10 +126,10 @@ def create_app(session=None, log_dir: str | Path = "logs") -> FastAPI:
         await ws.accept()
         if session is None:
             worlds = [w.as_dict() for w in WORLDS.values()]
-            hello = {"type": "hello", "vehicles": [], "current": None, "info": None}
+            hello = {"type": "hello", "live": False, "vehicles": [], "current": None, "info": None}
             await ws.send_text(json.dumps({**hello, "worlds": worlds}))
         else:
-            await ws.send_text(json.dumps(session.hello()))
+            await ws.send_text(json.dumps(await asyncio.to_thread(session.hello)))
         clients.add(ws)
         try:
             while True:
@@ -140,8 +140,9 @@ def create_app(session=None, log_dir: str | Path = "logs") -> FastAPI:
                     msg = json.loads(text)
                 except json.JSONDecodeError:
                     continue
-                if msg.get("type") in ("vehicle", "world", "reset", "hangar"):
-                    # May compile or compute trim (up to seconds): keep the event loop free.
+                if msg.get("type") in ("world", "reset", "hangar"):
+                    # May compute a trim: keep the event loop free. (An aircraft is loaded in a
+                    # thread of its own: ``session.choose``.)
                     await asyncio.to_thread(session.handle, msg)
                 else:
                     session.handle(msg)

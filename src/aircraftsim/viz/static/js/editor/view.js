@@ -4,7 +4,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/OrbitControls";
 import { TransformControls } from "three/TransformControls";
 import { FRD_TO_THREE, aimAt, partQuat, partRot } from "../frames.js";
-import { Hinged, cutFlap } from "../meshes.js";
+import { Hinged } from "../meshes.js";
 import { propeller } from "../models.js";
 import { FlowModel } from "./flow.js";
 import { GridModel } from "./grid.js";
@@ -78,6 +78,10 @@ export class EditorView {
     this.ground = new THREE.Group();
     this.scene.add(this.ground);
 
+    this.air = new THREE.Group(); // the box of air around it
+    this.model.add(this.air);
+    this.wide = false; this.tags = [];
+    this._grips(canvas); // before the camera listens to the mouse
     this.orbit = new OrbitControls(this.camera, canvas);
     this.orbit.enableDamping = true; this.orbit.dampingFactor = 0.15;
     this.handles = new TransformControls(this.camera, canvas);
@@ -103,7 +107,7 @@ export class EditorView {
       if (!down || this.dragged || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return;
       this.on.pick(this._hit(e));
     });
-    canvas.addEventListener("pointermove", (e) => { if (!e.buttons) this.on.hover(this._hit(e)); });
+    canvas.addEventListener("pointermove", (e) => { if (e.buttons) return; this.on.hover(this._hit(e)); if (this._grip(e)) canvas.style.cursor = "grab"; });
     canvas.addEventListener("pointerleave", () => this.on.hover(null));
     new ResizeObserver(() => this.resize()).observe(canvas);
   }
@@ -118,12 +122,14 @@ export class EditorView {
   }
 
   // list: what loadMesh returned, or []
-  setMesh(list) { this.meshes = list; this.key = null; }
+  setMesh(list) { this.meshes = list; this.cut = new Map(); this.key = null; }
+  // cut: what loadCut returned: the wings with recesses, and the surfaces taken out of them
+  setCut(cut, version) { this.cut = cut; this.cutVersion = version; if (this.doc) this.setDoc(this.doc); }
 
   // Rebuild what the document describes. Cheap enough to do after every change.
   setDoc(doc) {
     this.doc = doc;
-    const key = JSON.stringify([this.meshes.length, doc.color, doc.bodies.map((b) => b.role), doc.surfaces.map((s) => [s.body, s.hinge, this._host(s)])]);
+    const key = JSON.stringify([this.meshes.length, doc.color, doc.bodies.map((b) => b.role), doc.surfaces.map((s) => [s.id, s.body, s.body === null ? null : s.hinge, this._host(s)]), this.cutVersion]);
     if (key !== this.key) this._bodies(doc);
     this.key = key;
     this._parts(doc);
@@ -136,28 +142,23 @@ export class EditorView {
   _host(s) { return s.body !== null ? null : s.wing ?? this.hosts[s.id] ?? null; }
 
   _bodies(doc) {
-    this.bodies.traverse((o) => { if (o.isMesh) { o.material.dispose(); if (o.userData.cut) o.geometry.dispose(); } }); // the others stay in the cache
+    this.bodies.traverse((o) => { if (o.isMesh) o.material.dispose(); }); // the shapes stay in the cache
     this.bodies.clear(); this.hinged.clear();
     const surface = new Map(doc.surfaces.filter((s) => s.body !== null).map((s) => [s.body, s]));
     this.meshes.forEach(({ geometry }, i) => {
       const role = (doc.bodies[i] || {}).role;
       const make = (shape, color, more = {}) => {
         const m = new THREE.Mesh(shape, new THREE.MeshStandardMaterial({ color, roughness: 0.6, side: THREE.DoubleSide }));
-        m.userData = { sel: { type: "body", id: i, ...more }, base: m.material.color.clone(), cut: shape !== this.meshes[i].geometry };
+        m.userData = { sel: { type: "body", id: i, ...more }, base: m.material.color.clone() };
         return m;
       };
-      let whole = geometry;
-      for (const s of doc.surfaces) { // drawn ones are cut out of their wing
-        if (this._host(s) !== i) continue;
-        const axis = hingeAxis(...s.hinge), cut = cutFlap(whole, s.hinge, Math.abs(axis[1]) <= 0.3);
-        if (!cut) continue;
-        if (whole !== geometry) whole.dispose();
-        whole = cut.rest;
-        const hinge = new Hinged(make(cut.flap, ROLE_COLOR.surface, { surface: s.id }), s.hinge[0], axis);
+      for (const s of doc.surfaces) { // drawn ones are cut out of their wing, by the server
+        if (this._host(s) !== i || !this.cut.has(s.id)) continue;
+        const hinge = new Hinged(make(this.cut.get(s.id), ROLE_COLOR.surface, { surface: s.id }), s.hinge[0], hingeAxis(...s.hinge));
         this.hinged.set(s.id, hinge);
         this.bodies.add(hinge.pivot);
       }
-      const m = make(whole, ROLE_COLOR[role] || doc.color);
+      const m = make(this.cut.get(`body ${i}`) || geometry, ROLE_COLOR[role] || doc.color);
       const s = surface.get(i);
       if (!s) return this.bodies.add(m);
       const hinge = new Hinged(m, s.hinge[0], hingeAxis(...s.hinge));
@@ -276,6 +277,82 @@ export class EditorView {
     for (const g of [this.bodies, this.parts, this.lines, this.ground]) g.visible = !d && !this.wind;
   }
 
+  // The planes of the mesh are dragged by their grips.
+  _grips(canvas) {
+    let held = null;
+    canvas.addEventListener("pointerdown", (e) => {
+      const axis = !e.button && this._grip(e);
+      if (!axis) return;
+      e.stopImmediatePropagation(); // the camera stays where it is
+      const g = this.grid.grips[axis], s = this._along(g, e);
+      held = { axis, from: g.at, s, start: g.grip.getWorldPosition(new THREE.Vector3()), now: g.at };
+      canvas.setPointerCapture(e.pointerId); canvas.style.cursor = "grabbing";
+    }, { capture: true });
+    canvas.addEventListener("pointermove", (e) => {
+      if (!held) return;
+      e.stopImmediatePropagation();
+      const g = this.grid.grips[held.axis], s = g && held.s !== null ? this._along(g, e, held.start) : null;
+      if (s !== null) { held.now = held.from + s - held.s; this.on.pull(held.axis, held.now, false); }
+    }, { capture: true });
+    for (const t of ["pointerup", "pointercancel"]) canvas.addEventListener(t, (e) => {
+      if (!held) return;
+      e.stopImmediatePropagation();
+      canvas.style.cursor = "";
+      if (this.grid.grips[held.axis] && held.now !== held.from) this.on.pull(held.axis, held.now, true);
+      held = null;
+    }, { capture: true });
+  }
+  _ray(e) {
+    const r = this.canvas.getBoundingClientRect(), ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2), this.camera);
+    return ray;
+  }
+  _grip(e) {
+    if (!this.grid.shown) return null;
+    const hit = this._ray(e).intersectObjects(Object.values(this.grid.grips).filter((g) => g.group.visible).map((g) => g.reach))[0];
+    return hit ? hit.object.userData.axis : null;
+  }
+  // How far along its axis the grip is under the mouse; null if one looks straight along the axis.
+  _along(g, e, from = g.grip.getWorldPosition(new THREE.Vector3())) {
+    const a = new THREE.Vector3().setComponent(g.i, 1).transformDirection(this.model.matrixWorld), { origin, direction: d } = this._ray(e).ray;
+    const w = from.clone().sub(origin), b = a.dot(d), n = 1 - b * b;
+    return n < 0.03 ? null : (b * d.dot(w) - a.dot(w)) / n;
+  }
+
+  // The box of air: [lowest, highest corner] or null. The mirrored half is drawn fainter. more:
+  // labels that belong to something else, [{el, of: a grip}]
+  setAir(box, half = false, more = []) {
+    dispose(this.air); this.air.clear();
+    for (const t of this.tags) t.el.remove();
+    this.tags = [];
+    this.airBox = null;
+    if (!box) { if (this.wide) this.step(false); return; }
+    const frame = (lo, hi, opacity) => { const b = new THREE.Box3Helper(new THREE.Box3(new THREE.Vector3(...lo), new THREE.Vector3(...hi)), "#7ba4d8"); b.material.transparent = true; b.material.opacity = opacity; this.air.add(b); };
+    const [lo, hi] = box, all = [half ? [lo[0], -hi[1], lo[2]] : lo, hi];
+    frame(lo, hi, 0.9);
+    if (half) frame([lo[0], -hi[1], lo[2]], [hi[0], lo[1], hi[2]], 0.3);
+    this.airBox = new THREE.Box3(new THREE.Vector3(...all[0]), new THREE.Vector3(...all[1]));
+    const mid = this.airBox.getCenter(new THREE.Vector3()), [a, b] = all, size = b.map((v, i) => `${(v - a[i]).toFixed(1)} m`), tag = (text, ...at) => { const p = new THREE.Vector3(...at); this.tags.push({ el: Object.assign(document.createElement("div"), { className: "st-tag air", textContent: text }), at: () => p, wide: true }); };
+    tag(`${size[0]} long`, mid.x, b[1], b[2]); tag(half ? `${size[1]} wide, half of it computed` : `${size[1]} wide`, b[0], mid.y, b[2]); tag(`${size[2]} high`, b[0], b[1], mid.z);
+    for (const { el, of } of more) this.tags.push({ el, at: () => of.grip.position.clone().add(of.group.position), on: () => of.group.visible, wide: false });
+    const place = document.getElementById("ed-tags");
+    for (const t of this.tags) place.append(t.el);
+    if (this.wide) this.look("3d");
+  }
+  // Step back until the whole box of air is in the picture, or closer again.
+  step(wide) { this.wide = wide && !!this.airBox; for (const id of ["fl-air", "gr-air"]) document.getElementById(id).textContent = this.wide ? "Back to the aircraft" : "Show all of the air"; this.look("3d"); }
+  _labels() {
+    const w = this.canvas.clientWidth, hgt = this.canvas.clientHeight, v = new THREE.Vector3();
+    // Not under the panel at the lower edge.
+    const panel = ["ed-grid", "ed-flow"].map((id) => document.getElementById(id)).find((e) => !e.classList.contains("hidden")), floor = panel ? panel.offsetTop : Infinity;
+    for (const t of this.tags) {
+      v.copy(t.at()).applyMatrix4(this.model.matrixWorld).project(this.camera);
+      const seen = t.wide === this.wide && (!t.on || t.on()) && v.z < 1 && Math.abs(v.x) < 0.98 && Math.abs(v.y) < 0.98 && ((1 - v.y) / 2) * hgt < floor - 8;
+      t.el.style.display = seen ? "" : "none";
+      if (seen) t.el.style.transform = `translate(${((v.x + 1) / 2) * w}px, ${((1 - v.y) / 2) * hgt}px)`;
+    }
+  }
+
   // As in a wind tunnel: the wind stays level and comes from the front, the model is turned.
   _turn(dt) {
     const want = this.wind || [0, 0], k = 1 - Math.exp(-dt / 0.12);
@@ -343,8 +420,7 @@ export class EditorView {
 
   _hit(e) {
     if (this.wind || this.grid.shown) return null; // the pictures have nothing to click on
-    const r = this.canvas.getBoundingClientRect(), ray = new THREE.Raycaster();
-    ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2), this.camera);
+    const ray = this._ray(e);
     const find = (group) => {
       for (const { object } of ray.intersectObjects(group.children, true)) for (let o = object; o; o = o.parent) if (o.userData.sel) return o.userData.sel;
       return null;
@@ -356,13 +432,17 @@ export class EditorView {
 
   // also: a point that has to be in the picture, too
   look(name, also) {
-    const dir = new THREE.Vector3(...VIEWS[name]).normalize(), box = this.box.clone();
+    const dir = new THREE.Vector3(...VIEWS[name]).normalize(), box = (this.wide ? this.airBox : this.box).clone();
     if (also) box.expandByPoint(also);
     const mid = box.getCenter(new THREE.Vector3()).applyMatrix4(FRD_TO_THREE), size = box.getSize(new THREE.Vector3());
     const seen = name === "front" ? [size.y, size.z] : name === "side" ? [size.x, size.z] : name === "top" ? [size.y, size.x] : [0.95 * size.length(), 0.62 * size.length()];
     const t = Math.tan((this.camera.fov * Math.PI) / 360), d = (this.wind ? 0.78 : 0.62) * Math.max(seen[0] / (t * this.camera.aspect), seen[1] / t, 0.2 / t);
     this.camera.position.copy(mid).addScaledVector(dir, d + 0.5 * Math.min(size.x, size.y, size.z));
     this.camera.near = d / 100; this.camera.far = d * 100; this.camera.updateProjectionMatrix();
+    if (this.wide) { // the panel covers the lower part of the picture
+      const down = new THREE.Vector3(0, -0.22 * t * d, 0).applyQuaternion(this.camera.quaternion.setFromRotationMatrix(new THREE.Matrix4().lookAt(this.camera.position, mid, this.camera.up)));
+      mid.add(down); this.camera.position.add(down).addScaledVector(dir, 0.25 * d);
+    }
     this.orbit.target.copy(mid);
     this.orbit.update();
     this.placed = this.canvas.clientWidth > 0;
@@ -372,6 +452,9 @@ export class EditorView {
     this.orbit.update();
     this._turn(dt);
     this.flow.frame(dt);
+    this.camera.updateMatrixWorld(); this.model.updateMatrixWorld();
+    this.grid.frame(this.camera);
+    this._labels();
     for (const o of this.lines.children) if (o.userData.sel) o.scale.setScalar(0.0055 * this.camera.position.distanceTo(o.getWorldPosition(new THREE.Vector3())));
     this.renderer.render(this.scene, this.camera);
     this._inset();

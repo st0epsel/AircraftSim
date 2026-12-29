@@ -245,6 +245,8 @@ def sweep_aero(aero: dict, spec: Spec, cg: np.ndarray) -> SweepAero:
             f"the aerodynamics don't know {', '.join(missing)} yet: compute them again"
         )
     ref = np.array(r["point"]) - cg
+    more = aero.get("by_speed")
+    by_speed = {"speed_grid": f(more["speeds"]), "by_speed": f(more["change"])} if more else {}
     return SweepAero(
         S=f(r["S"]), b=f(r["b"]), c=f(r["c"]), ref=f(ref),
         alpha_grid=f(np.radians(aero["alpha_deg"])), beta_grid=f(np.radians(aero["beta_deg"])),
@@ -255,7 +257,7 @@ def sweep_aero(aero: dict, spec: Spec, cg: np.ndarray) -> SweepAero:
             f(aero["plates"]["area"]), f(aero["plates"]["center"]), f(r["b"] ** 2 / r["S"])
         ),
         e=f(aero["e"]), k_ge=f(1.0), z_wing=f(aero["z_wing"] - cg[2]),
-        sweep_c2=f(math.radians(aero["sweep_c2_deg"])),
+        sweep_c2=f(math.radians(aero["sweep_c2_deg"])), **by_speed,
     )  # fmt: skip
 
 
@@ -551,13 +553,15 @@ def visual(spec: Spec, mesh: Mesh | None, cg: np.ndarray) -> dict:
         "kind": spec.kind,
         "name": spec.name,
         "version": mesh_version(spec.name) if mesh is not None else "",
+        "cut": cut_version(spec, mesh),
         "color": spec.color,
         "cg": [round(float(x), 5) for x in cg],
         "span": float(size[1]),
         "length": float(size[0]),
         "height": float(size[2]),
         "surfaces": [
-            {"body": s.body, "wing": host(spec, mesh, s) if s.body is None and mesh else None,
+            {"id": s.id, "body": s.body,
+             "wing": host(spec, mesh, s) if s.body is None and mesh else None,
              "a": s.hinge[0], "b": s.hinge[1], "axis": hinge_axis(*np.array(s.hinge)).tolist()}
             for s in spec.surfaces
         ],
@@ -588,6 +592,16 @@ def visual(spec: Spec, mesh: Mesh | None, cg: np.ndarray) -> dict:
 def mesh_version(name: str) -> str:
     st = (store.folder(name) / "mesh.npz").stat()
     return hashlib.sha1(f"{st.st_mtime_ns}{st.st_size}".encode()).hexdigest()[:10]
+
+
+def cut_version(spec: Spec, mesh: Mesh | None) -> str:
+    """Changes when the control surfaces drawn on wings have to be cut out anew; "" if there are
+    none."""
+    if mesh is None or all(s.body is not None for s in spec.surfaces):
+        return ""
+    from .estimate import fingerprint
+
+    return fingerprint(spec, mesh, solids=True).replace(".", "")
 
 
 def table(spec: Spec) -> dict | None:
@@ -623,7 +637,11 @@ def entry(name: str) -> AircraftEntry:
         visual=visual(spec, mesh, m.center),
         build=lambda battery=True: _designed(spec, vehicle if battery else make(spec, False)[0]),
         description=spec.description or "Your own aircraft.",
-        extra={"own": True, "endurance": endurance(spec, m, table(spec))},
+        extra={
+            "own": not store.shipped(name),
+            "shipped": store.shipped(name),
+            "endurance": endurance(spec, m, table(spec)),
+        },
     )  # fmt: skip
     if spec.kind == "multirotor":
         return AircraftEntry(
@@ -769,7 +787,8 @@ def _check_wing(spec, mesh, aero, m, problems, warnings, out):
         problems.append("Compute the aerodynamics (step 5).")
         return
     out["aero_source"] = aero["source"]
-    out["aero_outdated"] = aero["fingerprint"] != fingerprint(spec, mesh)
+    tunnel = aero.get("source") == "tunnel"
+    out["aero_outdated"] = aero["fingerprint"] != fingerprint(spec, mesh, solids=tunnel)
     if out["aero_outdated"]:
         warnings.append("Shape or control surfaces have changed: compute the aerodynamics again.")
     warnings += aero.get("notes", [])

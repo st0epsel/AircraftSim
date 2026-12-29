@@ -12,6 +12,7 @@ function el(tag, cls, text) {
   if (text !== undefined) e.textContent = text;
   return e;
 }
+const MAP_KEY = "aircraftsim.review.map"; // how opaque the map is in the 3D view, in %
 const VIEWS = ["both", "cube", "top"];
 const OUTCOME = { finished: "finished", failed: "run failed", crashed: "crashed" };
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -36,6 +37,15 @@ export class Analyze {
     $("an-aircraft-none").addEventListener("click", () => this._setAircraft([]));
     $("an-all").addEventListener("click", () => this._tick(this._shown(), true));
     $("an-none").addEventListener("click", () => this._tick(this._shown(), false));
+    $("an-finished").addEventListener("click", () => { // these and no others
+      const shown = this._shown();
+      for (const e of shown) this.ticked.delete(e.name);
+      this._tick(shown.filter((e) => e.result === "finished"), true);
+    });
+    const map = $("an-opacity"), show = () => this.cube.setMap(map.value / 100);
+    try { map.value = localStorage.getItem(MAP_KEY) ?? 50; } catch { /* no storage */ }
+    map.addEventListener("input", () => { show(); try { localStorage.setItem(MAP_KEY, map.value); } catch { /* no storage */ } });
+    show();
     // The aircraft menu closes with a click anywhere else.
     addEventListener("pointerdown", (e) => { if (!$("an-aircraft").contains(e.target)) $("an-aircraft").open = false; });
     document.querySelectorAll("#an-views button").forEach((b) => b.addEventListener("click", () => this.setView(b.dataset.view)));
@@ -72,6 +82,7 @@ export class Analyze {
     const here = this._aircraft().map((a) => a.vehicle);
     this.aircraft = new Set(here.includes(vehicle) ? [vehicle] : here);
     this.top.setWorld(this._geometry(name));
+    this.cube.setWorld(this._geometry(name));
     this.cube.fitted = false;
     this._build();
     const shown = this._shown(); // never an empty picture: begin with the latest flight
@@ -148,6 +159,7 @@ export class Analyze {
     }));
 
     this.rows = new Map();
+    $("an-finished").disabled = !this._shown().some((e) => e.result === "finished");
     $("an-list").replaceChildren(...on.flatMap((a) => [el("h4", "", `${a.title} (${a.items.length})`), ...a.items.map((e) => this._row(e))]));
     if (!on.length) $("an-list").append(el("p", "hint", all.length ? "Choose an aircraft above." : "No recorded flights on this map yet."));
     this._swatches();
@@ -161,6 +173,7 @@ export class Analyze {
     const how = e.time ? formatTime(e.time) : e.duration !== undefined ? `${e.duration.toFixed(0)} s` : "";
     row.title = e.name;
     row.append(box, sw, el("span", "when", when), el("span", "num", how), el("span", `how ${e.result || ""}`, OUTCOME[e.result] || ""));
+    if (e.crash) row.append(el("span", "why", e.crash.replace(/\s*\(limit.*$/, "")));
     this.rows.set(e.name, sw);
     return row;
   }
