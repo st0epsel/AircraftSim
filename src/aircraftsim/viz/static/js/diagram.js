@@ -3,6 +3,7 @@
 // that there is only one truth. Concept: docs/concepts/block-diagrams.md.
 import { api } from "./api.js";
 import { button, h } from "./editor/forms.js";
+import { Lines, MOST } from "./lines.js";
 
 const COLORS = { Inputs: "#24507a", Constants: "#6b5a1e", Math: "#3a4354", Time: "#4a3f6b", Signals: "#3a4354", Controllers: "#2c6148", "Your functions": "#7a3f5c", Outputs: "#7a4a24" };
 const LANGUAGES = { jax: "JAX", python: "Python", cpp: "C++" };
@@ -60,7 +61,7 @@ class DiagramEditor {
     this.list = h("div", { class: "dg-list" });
     this.side = h("div", { class: "dg-side ed-form" });
     this.name = h("b", {}); this.state = h("span", { class: "hint", role: "status" });
-    this.mark = h("button", { type: "button", class: "pill", onclick: () => { this.canvas.deselectAllNodes(); this._props(null); } });
+    this.mark = h("button", { type: "button", class: "pill", onclick: () => { this.canvas.deselectAllNodes(); this.lines.choose(null); } });
     this.saveButton = button("Save and fly it", () => this.save(), { class: "ed-button go", title: "Ctrl+S" });
     this.undoButton = button("↶", () => this._step(-1), { title: "Undo (Ctrl+Z)" }); this.redoButton = button("↷", () => this._step(1), { title: "Redo (Ctrl+Y)" });
     this.back = button("← Back", () => this.close());
@@ -72,13 +73,16 @@ class DiagramEditor {
     const c = (this.canvas = new window.LGraphCanvas(this.el, this.graph, { autoresize: false }));
     c.background_image = null; c.clear_background_color = "#11151c"; c.render_canvas_border = false; c.show_info = false; c.render_link_tooltip = false; c.default_link_color = "#6d7f9c"; c.connections_width = 2; c.render_shadows = false; c.node_title_color = "#e6e9ef"; c.allow_reconnect_links = true;
     c.showSearchBox = (e) => { this.place = e ? c.convertEventToCanvasOffset(e) : null; this.find.focus(); this.find.select(); };
-    c.showShowNodePanel = () => {}; c.onShowNodePanel = () => {}; c.showLinkMenu = (link) => { this.graph.removeLink(link.id); this._changed(); return false; };
+    c.showShowNodePanel = () => {}; c.onShowNodePanel = () => {};
     c.getMenuOptions = () => [{ content: "Add a block …", callback: (v, o, e) => c.showSearchBox(e) }, { content: "Show all", callback: () => this._fit() }];
     c.getNodeMenuOptions = (node) => [
       { content: "Copy", callback: () => { c.selectNode(node, true); c.copyToClipboard(); c.pasteFromClipboard(); this._changed(); } },
       { content: "Turn into the other reading", disabled: !(node.properties.type in this.models), callback: () => { this._set(node, "reading", node.properties.set.reading === "noisy" ? "true" : "noisy"); } },
       { content: "Remove", callback: () => { this.graph.remove(node); this._changed(); } }];
-    c.onSelectionChange = (nodes) => { const n = Object.values(nodes || {}); this._props(n.length === 1 ? n[0] : null); };
+    c.onSelectionChange = (nodes) => { const n = Object.values(nodes || {}); if (n.length) this.lines.chosen = null; this._props(n.length === 1 ? n[0] : null); };
+    // Several selected blocks can be dragged at any one of them; Shift or Ctrl isn't needed.
+    const pick = c.processNodeSelected;
+    c.processNodeSelected = function (n, e) { if (!(n && n.is_selected && !(e && (e.shiftKey || e.ctrlKey)) && Object.keys(this.selected_nodes).length > 1)) pick.call(this, n, e); };
     c.onNodeMoved = () => this._changed();
     c.onDrawForeground = (g) => this._numbers(g);
     this.graph.onAfterChange = () => this._changed();
@@ -88,6 +92,7 @@ class DiagramEditor {
     this.el.addEventListener("pointerdown", () => { if (document.activeElement !== this.el) this.el.focus(); }, true);
     this.canvasBox.addEventListener("dragover", (e) => { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; });
     this.canvasBox.addEventListener("drop", (e) => { e.preventDefault(); const item = this.dragged; this.dragged = null; if (item) { const p = c.convertEventToCanvasOffset(e); this._add(item, [p[0] - 60, p[1] - 10]); } });
+    this.lines = new Lines(this);
     new ResizeObserver(() => this._size()).observe(this.canvasBox);
   }
   get path() { return `/diagrams/${encodeURIComponent(this.aircraft)}/${this.setup}`; }
@@ -148,6 +153,7 @@ class DiagramEditor {
       this._dress(n);
     }
     for (const [a, o, b, i] of doc.lines) if (nodes[a] && nodes[b]) nodes[a].connect(nodes[a].findOutputSlot(o), nodes[b], nodes[b].findInputSlot(i));
+    this.lines.load(doc.routes);
     const again = chosen.map((id) => nodes[id]).filter(Boolean);
     if (again.length) this.canvas.selectNodes(again);
     this.quiet = false;
@@ -164,7 +170,8 @@ class DiagramEditor {
     const by = {}, blocks = this.graph._nodes.map((n) => { by[n.id] = n; const p = n.properties; return { id: p.id, type: p.type, title: p.title, at: n.pos ? [Math.round(n.pos[0]), Math.round(n.pos[1])] : [0, 0], set: p.set, values: p.values }; });
     blocks.sort((a, b) => (a.id < b.id ? -1 : 1)); // selecting a block changes LiteGraph's order
     const lines = Object.values(this.graph.links).filter((l) => l && by[l.origin_id] && by[l.target_id]).map((l) => [by[l.origin_id].properties.id, by[l.origin_id].outputs[l.origin_slot].name, by[l.target_id].properties.id, by[l.target_id].inputs[l.target_slot].name]);
-    return clone({ format: 1, ...this.meta, blocks, lines: lines.sort((a, b) => (a.join() < b.join() ? -1 : 1)) });
+    const routes = this.lines.routes();
+    return clone({ format: 1, ...this.meta, blocks, lines: lines.sort((a, b) => (a.join() < b.join() ? -1 : 1)), ...(routes.length ? { routes } : {}) });
   }
   _free(base) {
     const stem = base.replace(/_\d+$/, "").slice(0, 32), taken = new Set(this.graph._nodes.map((n) => n.properties.id));
@@ -213,10 +220,11 @@ class DiagramEditor {
     g.save(); g.font = "11px ui-monospace, monospace"; g.textAlign = "center"; g.textBaseline = "middle";
     for (const l of Object.values(this.graph.links)) {
       const from = l && this.graph.getNodeById(l.origin_id), v = from && (this.live[from.properties.id] || {})[(from.outputs[l.origin_slot] || {}).name];
-      if (!v || !l._pos) continue;
+      if (!v) continue;
+      const [x, y] = this.lines.middle(l); // above the handle, not on it
       const text = v.slice(0, 4).map((x) => (Math.abs(x) >= 100 ? x.toFixed(0) : x.toFixed(2))).join("  ") + (v.length > 4 ? " …" : ""), w = g.measureText(text).width + 8;
-      g.fillStyle = "#11151ce0"; g.fillRect(l._pos[0] - w / 2, l._pos[1] - 8, w, 16);
-      g.fillStyle = "#b9e6c4"; g.fillText(text, l._pos[0], l._pos[1] + 0.5);
+      g.fillStyle = "#11151ce0"; g.fillRect(x - w / 2, y - 23, w, 16);
+      g.fillStyle = "#b9e6c4"; g.fillText(text, x, y - 14.5);
     }
     g.restore();
   }
@@ -227,7 +235,8 @@ class DiagramEditor {
   _fit() {
     const all = this.graph._nodes;
     if (!all.length) return;
-    const x0 = Math.min(...all.map((n) => n.pos[0])), y0 = Math.min(...all.map((n) => n.pos[1] - 30)), x1 = Math.max(...all.map((n) => n.pos[0] + n.size[0])), y1 = Math.max(...all.map((n) => n.pos[1] + n.size[1]));
+    const via = this.lines.routes().flatMap((r) => r[2]), least = (i, a) => Math.min(...a, ...via.map((p) => p[i])), most = (i, a) => Math.max(...a, ...via.map((p) => p[i]));
+    const x0 = least(0, all.map((n) => n.pos[0])), y0 = least(1, all.map((n) => n.pos[1] - 30)), x1 = most(0, all.map((n) => n.pos[0] + n.size[0])), y1 = most(1, all.map((n) => n.pos[1] + n.size[1]));
     const s = Math.min(1.2, Math.max(0.15, Math.min((this.el.width - 60) / (x1 - x0), (this.el.height - 60) / (y1 - y0))));
     this.canvas.ds.scale = s;
     this.canvas.ds.offset = [this.el.width / 2 / s - (x0 + x1) / 2, this.el.height / 2 / s - (y0 + y1) / 2];
@@ -305,7 +314,7 @@ class DiagramEditor {
   _apply(r, n) {
     if (n !== this.asked) return;
     const c = this.canvas; // not while a line or a block is being drawn
-    if (c.connecting_node || c.node_dragged || c.dragging_rectangle) { setTimeout(() => this._apply(r, n), 150); return; }
+    if (c.connecting_node || c.node_dragged || c.dragging_rectangle || this.lines.drag) { setTimeout(() => this._apply(r, n), 150); return; }
     const names = (p) => JSON.stringify(p ? [p.ins.map((x) => x.slice(0, 2)), p.outs] : null);
     const other = this.graph._nodes.some((b) => names(r.ports[b.properties.id]) !== names(this.ports[b.properties.id]) || !(b.inputs || b.outputs));
     // A block that can't be made keeps the connectors it had.
@@ -339,7 +348,7 @@ class DiagramEditor {
   async _look() {
     if (this.looking || !this.on || document.hidden) return;
     this.looking = true;
-    try { const r = await api(`${this.path}/live`); const now = r.on && !this.dirty ? r.wires : null; if (now || this.live) { this.live = now; this.canvas.setDirty(true, true); } } catch { this.live = null; }
+    try { const r = await api(`${this.path}/live`); const now = r.on && !this.dirty ? r.wires : null; if (now || this.live) { this.live = now; this.canvas.setDirty(true, true); if (this.lineValue) this.lineValue(); } } catch { this.live = null; }
     this.looking = false;
   }
   _say(text, bad = false) { this.failed = bad; this.state.textContent = text; this.state.classList.toggle("warn", bad); }
@@ -358,7 +367,8 @@ class DiagramEditor {
   }
   _key(e) {
     const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName), k = e.key.toLowerCase();
-    if (e.key === "Escape") { if (typing) this.el.focus(); else this.canvas.deselectAllNodes(); return; }
+    if (e.key === "Escape") { if (typing) this.el.focus(); else { this.canvas.deselectAllNodes(); this.lines.choose(null); } return; }
+    if (!typing && (e.key === "Delete" || e.key === "Backspace") && this.lines.remove()) { e.preventDefault(); return; }
     if (!(e.ctrlKey || e.metaKey)) return;
     if (k === "s") { e.preventDefault(); if (typing) e.target.blur(); clearTimeout(this.soon); this.save(); }
     if (typing) return;
@@ -376,7 +386,9 @@ class DiagramEditor {
     }
     this.shown = n ? n.properties.id : null;
     const top = this.side.scrollTop;
-    this.side.replaceChildren(...(n ? this._block(n) : this._whole()).filter(Boolean));
+    this.lineValue = null;
+    const line = n ? null : this.lines.link;
+    this.side.replaceChildren(...(n ? this._block(n) : line ? this._linePage(line) : this._whole()).filter(Boolean));
     this.side.scrollTop = top;
     if (document.activeElement === document.body) this.el.focus(); // what had the focus is gone
   }
@@ -396,8 +408,20 @@ class DiagramEditor {
       h("p", { class: "hint", text: "It matters only for training with gradients through the simulation. For flying it makes no difference." }),
       ...list(reasons), ...list(notes),
       h("h4", { text: "How it works" }),
-      h("p", { class: "hint", text: "Drag a block from the left, or double-click on the canvas to search. Pull a line from an output on the right side of a block to an input on the left side of another. Click on the dot in the middle of a line to remove it. Delete removes what is selected, Ctrl+C and Ctrl+V copy it." }),
+      h("p", { class: "hint", text: "Drag a block from the left, or double-click on the canvas to search. Pull a line from an output on the right side of a block to an input on the left side of another. Drag the dot in the middle of a line to lead it around something; a double-click on a dot takes it out again. Click on a line to select it. Delete removes what is selected, Ctrl+C and Ctrl+V copy it." }),
       h("p", { class: "hint", text: "A yellow mark in a block's corner: this doesn't exist on a real aircraft (true readings, course, obstacles)." })];
+  }
+  _linePage(l) {
+    const [a, b] = [this.graph.getNodeById(l.origin_id), this.graph.getNodeById(l.target_id)], from = a.outputs[l.origin_slot].name, to = b.inputs[l.target_slot].name;
+    const size = (((this.ports[a.properties.id] || {}).outs || []).find((x) => x[0] === from) || [])[1], used = (l.route || []).length;
+    const row = (label, text) => this._row(label, h("output", { text }));
+    const value = h("output", {});
+    this.lineValue = () => { const v = this.live && (this.live[a.properties.id] || {})[from]; value.textContent = v ? v.map((x) => x.toFixed(3)).join("  ") : "–"; };
+    this.lineValue();
+    return [h("h2", { text: "Line" }), row("From", `${a.title} · ${from}`), row("To", `${b.title} · ${to}`), size ? row("Size", String(size)) : null, this._row("In flight", value),
+      row("Handles", `${used} of ${MOST}`),
+      this.page.editable ? h("p", { class: "hint", text: "Drag a dot to move the line. A double-click on a used one takes it out." }) : null,
+      this.page.editable ? h("div", { class: "btnrow" }, button("Straighten", () => this.lines.straighten(), { disabled: !used, title: "Takes out all handles" }), button("Remove", () => this.lines.remove(), { class: "ed-button danger", title: "Del" })) : null];
   }
   _block(n) {
     const p = n.properties, kind = this.kinds[p.type], port = this.ports[p.id], here = this.problems.filter((x) => x.block === p.id), out = [];
@@ -411,10 +435,10 @@ class DiagramEditor {
     }
     if (["controller", "table"].includes(p.type)) out.push(h("p", { class: "hint", text: `Its values belong to this control setup: step Controls of the editor${p.type === "controller" ? ", or Constants in flight" : ""}.` }));
     out.push(this._row("Name", this._text(p.title, (v) => { p.title = v.trim().slice(0, 60); this._dress(n); this._changed(); }, { placeholder: (kind || {}).title || n.title, maxLength: 60 })));
-    for (const [k, [title, start, choices]] of Object.entries((kind || {}).sets || {})) {
-      const now = p.set[k] ?? start, put = (v) => this._set(n, k, typeof start === "number" ? Math.round(+v) || start : v);
+    for (const [k, [title, start, choices, low = 1, high = 16]] of Object.entries((kind || {}).sets || {})) {
+      const now = p.set[k] ?? start, put = (v) => this._set(n, k, typeof start === "number" ? Math.round(+v) : v);
       let e;
-      if (choices) { e = h("select", { disabled: !this.page.editable, onchange: () => { put(e.value); } }, ...choices.map((c) => h("option", { value: c, text: c }))); e.value = now; } else e = typeof start === "number" ? this._number(now, put, 1, 16) : this._text(now, put);
+      if (choices) { e = h("select", { disabled: !this.page.editable, onchange: () => { put(e.value); } }, ...choices.map((c) => h("option", { value: c, text: c }))); e.value = now; } else e = typeof start === "number" ? this._number(now, put, low, high) : this._text(now, put);
       out.push(this._row(title, e));
     }
     const values = Object.entries((port || {}).values || {});

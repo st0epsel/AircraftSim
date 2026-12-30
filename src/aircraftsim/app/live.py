@@ -23,7 +23,7 @@ from ..sim.race import RaceDetector
 from ..sim.surroundings import Surroundings
 from ..sim.worlds import DEFAULT_WORLD
 from ..viz.protocol import ControlFrame
-from ..viz.recorder import Recorder
+from ..viz.recorder import Recorder, tidy
 from ..viz.runs import RunStore
 
 log = logging.getLogger("aircraftsim.live")
@@ -72,10 +72,12 @@ class LiveSession:
         self.world = WORLDS[world]
         self.surroundings = Surroundings(self.world)
         self.runs = RunStore(log_dir)
+        tidy(self.log_dir)
         self.race: RaceDetector | None = None
         self._run: list[tuple] = []  # (t, pos, quat) of the current race run
         self.ends: float | None = None  # when the flight ends, after a crash or the finish
         self.over = False  # it has ended: everything stands still until the next reset
+        self._shown: list[dict] = []  # the displays that the viewer knows of
         self._pending: deque[dict] = deque()  # thread-safe: handle() may run in a worker
         self.vehicle_name = vehicle
         self.spawn = spawn
@@ -215,7 +217,12 @@ class LiveSession:
             for s in (book.setups if book else [])
         ]  # fmt: skip
         now = getattr(self.source, "setup", "")
-        return {"type": "setups", "aircraft": self.vehicle_name, "setups": listed, "setup": now}
+        code = getattr(self.source, "code", None)
+        shown = [{k: v for k, v in d.items() if k != "at"} for d in getattr(code, "displays", ())]
+        self._shown = shown
+        return {"type": "setups", "aircraft": self.vehicle_name, "setups": listed, "setup": now,
+                "displays": shown,
+                "board": book.get(now).board.model_dump() if book and now else {}}  # fmt: skip
 
     def choose(self, name: str, spawn: str | None = None):
         """Load an aircraft in the background and change over to it when it is ready. A newer
@@ -339,6 +346,9 @@ class LiveSession:
         self._new_recorder()
         self.last_frame = frame
         self._event(f"reset {self.vehicle_name} ({self.spawn})")
+        code = getattr(self.source, "code", None)
+        if [d["block"] for d in getattr(code, "displays", ())] != [d["block"] for d in self._shown]:
+            self._pending.append(self.setups_now())  # its file was changed
         if edited:
             self._greet()
         return frame
@@ -414,7 +424,11 @@ class LiveSession:
             "frame_hz": self.frame_hz,
             "live": True,
             "loading": self.loading,
-            **{k: v for k, v in self.setups_now().items() if k in ("setups", "setup")},
+            **{
+                k: v
+                for k, v in self.setups_now().items()
+                if k in ("setups", "setup", "displays", "board")
+            },
         }
 
     def handle(self, msg: dict):
@@ -509,6 +523,7 @@ class LiveSession:
                         self._event(ev["msg"], **{k: ev[k] for k in ("kind", "gate", "direction")})
                 frame["end"] = self._ending(frame["t"])
                 self.last_frame = frame
+                self._record_displays()
                 if self.recorder is not None:  # with the very frame of the crash, and the last one
                     crash = self.detector.crash is not before
                     self.recorder.add(frame, force=crash or self.over)
@@ -521,6 +536,16 @@ class LiveSession:
         frame["hold"] = self.hold and not self.over
         msgs.append(frame)
         return msgs
+
+    def _record_displays(self):
+        """The displays with a curve go into the log, too, at the rate that each asks for."""
+        src, code = self.source, getattr(self.source, "code", None)
+        if self.recorder is None or not getattr(code, "displays", None):
+            return
+        plots = src.book.get(src.setup).board.plots if src.book is not None else []
+        wanted = [d for d in code.displays if d["block"] in plots and d["n"]]
+        found = src.signals(wanted) if wanted else None
+        self.recorder.signals(wanted, *(found or ()))
 
     def _ending(self, t: float) -> dict | None:
         """A crash or the finish of a course ends the flight a little later."""

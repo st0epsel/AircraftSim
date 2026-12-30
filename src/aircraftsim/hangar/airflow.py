@@ -11,7 +11,7 @@ from . import hover
 from .spec import Part, Spec
 from .stl import Mesh
 
-SHAPELESS = ("chase", "weight")  # a place to look from, and a weight that isn't a thing
+SHAPELESS = ("chase",)  # a place to look from
 DEEP = 1e-3  # [m] what sticks out less doesn't count
 SHARE = 0.05  # of its surface has to be outside
 
@@ -251,9 +251,7 @@ def left_out(spec: Spec, mesh: Mesh | None) -> list[dict]:
     """The components that the wind tunnel doesn't get, and why."""
     here, known, out = counted(spec, mesh), shares(spec, mesh), []
     for p in spec.parts:
-        if p.kind == "weight":
-            why = "weight only, it has no shape"
-        elif p.kind == "chase":
+        if p.kind == "chase":
             why = "not a real part"
         elif p.id in here:
             why = ""

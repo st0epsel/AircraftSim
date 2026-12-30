@@ -26,7 +26,7 @@ from ..aircraft import AircraftEntry, lookup
 from ..sim.maps import WORLDS
 from ..sim.race import guide_run
 from ..sim.worlds import DEFAULT_WORLD
-from .recorder import list_logs, load_log
+from .recorder import is_flight, list_logs, load_log, read_flight, read_meta
 
 log = logging.getLogger("aircraftsim.runs")
 MAX_FLIGHTS = 10  # recorded flights offered per world
@@ -80,11 +80,12 @@ class RunStore:
         return next((r for r in self.runs(world, vehicle) if fits(r)), None)
 
     def flights(self, world: str) -> list[dict]:
-        """The most recent recorded flights in a world (``logs/*.jsonl``)."""
+        """The most recent recorded flights in a world (``logs/*.jsonl.gz``)."""
         if not self.log_dir.exists():
             return []
         out = []
-        files = sorted(self.log_dir.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
+        files = [p for p in self.log_dir.iterdir() if is_flight(p)]
+        files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
         for p in files[:200]:
             meta = _log_meta(p)
             if (meta.get("world") or {}).get("name") == world:
@@ -140,7 +141,7 @@ class RunStore:
         path = (self.log_dir / name).resolve()
         if path.parent != self.log_dir.resolve() or not path.is_file():
             return None
-        return load_log(path, max_points) if path.suffix in (".jsonl", ".npz") else None
+        return load_log(path, max_points) if is_flight(path) or path.suffix == ".npz" else None
 
     def trajectories(self, world: str, vehicle: str, start: str = "gate") -> list[dict]:
         """Everything that can be shown in a world, the guide for ``vehicle`` first."""
@@ -167,7 +168,7 @@ class RunStore:
         if path.parent != folder.resolve() or not path.is_file():
             return None
         if kind == "flight":
-            if path.suffix != ".jsonl":
+            if not is_flight(path):
                 return None
             data = load_log(path, max_points=6000)
             meta, ep = data["meta"], data["episodes"][0]
@@ -234,17 +235,21 @@ def _batch_meta(path: Path, _mtime: int) -> dict:
 @lru_cache(maxsize=2048)
 def _log_end(path: Path, _mtime: int) -> dict:
     """Duration and outcome of a flight log, from its last complete frame. {} = no frames."""
+    lines, reach = [], 65536
     try:
-        with path.open("rb") as fh:
-            size = fh.seek(0, 2)
-            fh.seek(max(0, size - 65536))
-            lines = fh.read().splitlines()
+        data = read_flight(path)
+        while not lines:  # further back, as long as there are only the lines of displays
+            found = data[-reach:].splitlines()[0 if reach >= len(data) else 1 :]
+            lines = [x for x in found if not x.startswith((b'{"signal"', b'{"meta"'))]
+            if reach >= len(data):
+                break
+            reach *= 8
     except OSError:
         return {}
     for line in reversed(lines[-3:]):
         try:
             f = json.loads(line)
-        except ValueError:  # cut off while writing, or by the start of our block
+        except ValueError:  # cut off while writing
             continue
         if not isinstance(f, dict) or "t" not in f:
             continue
@@ -260,7 +265,6 @@ def _log_end(path: Path, _mtime: int) -> dict:
 
 def _log_meta(path: Path) -> dict:
     try:
-        with path.open() as fh:
-            return json.loads(fh.readline()).get("meta", {})
-    except (OSError, json.JSONDecodeError, AttributeError):
+        return read_meta(path)
+    except (OSError, ValueError):
         return {}

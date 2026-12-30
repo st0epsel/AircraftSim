@@ -3,6 +3,8 @@
  "name": "quad_x250_angle",
  "title": "250-class quadrotor, Angle (self-level) only",
  "description": "The same quad, self-levelling only: centre the stick and it goes level.",
+ "type": "",
+ "figures": [],
  "color": "#3a7bd5",
  "source": {
   "files": [],
@@ -731,23 +733,23 @@
   },
   {
    "id": "rest1",
-   "kind": "weight",
+   "kind": "ballast",
    "name": "Wiring and screws front right",
    "mass": 0.04515,
    "pos": [
-    0.08565,
-    0.08394,
+    0.08577,
+    0.08406,
     0.02695
    ],
    "size": [
-    0.018,
-    0.018,
+    0.009,
+    0.009,
     0.0124
    ],
    "rot": [
-    -0.00001,
-    -0.65009,
-    -0.00001
+    0.0,
+    0.0,
+    0.0
    ],
    "data": {},
    "color": "",
@@ -772,23 +774,23 @@
   },
   {
    "id": "rest2",
-   "kind": "weight",
+   "kind": "ballast",
    "name": "Wiring and screws rear right",
    "mass": 0.04515,
    "pos": [
-    -0.08805,
-    0.08394,
+    -0.08817,
+    0.08406,
     0.02497
    ],
    "size": [
-    0.018,
-    0.018,
+    0.009,
+    0.009,
     0.0124
    ],
    "rot": [
-    -0.00001,
-    -0.65009,
-    -0.00001
+    0.0,
+    0.0,
+    0.0
    ],
    "data": {},
    "color": "",
@@ -813,23 +815,23 @@
   },
   {
    "id": "rest3",
-   "kind": "weight",
+   "kind": "ballast",
    "name": "Wiring and screws rear left",
    "mass": 0.04515,
    "pos": [
-    -0.08805,
-    -0.08394,
+    -0.08817,
+    -0.08406,
     0.02497
    ],
    "size": [
-    0.018,
-    0.018,
+    0.009,
+    0.009,
     0.0124
    ],
    "rot": [
-    -0.00001,
-    -0.65009,
-    -0.00001
+    0.0,
+    0.0,
+    0.0
    ],
    "data": {},
    "color": "",
@@ -854,23 +856,23 @@
   },
   {
    "id": "rest4",
-   "kind": "weight",
+   "kind": "ballast",
    "name": "Wiring and screws front left",
    "mass": 0.04515,
    "pos": [
-    0.08565,
-    -0.08394,
+    0.08577,
+    -0.08406,
     0.02695
    ],
    "size": [
-    0.018,
-    0.018,
+    0.009,
+    0.009,
     0.0124
    ],
    "rot": [
-    -0.00001,
-    -0.65009,
-    -0.00001
+    0.0,
+    0.0,
+    0.0
    ],
    "data": {},
    "color": "",

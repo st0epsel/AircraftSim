@@ -14,6 +14,7 @@ import { LiveView } from "./views/live.js";
 import { Analyze } from "./analyze.js";
 import { Editor } from "./editor/editor.js";
 import { Controllers } from "./controllers.js";
+import { Board } from "./board.js";
 import { CodeWatch, SetupsPanel } from "./setups.js";
 import { api } from "./api.js";
 
@@ -88,6 +89,7 @@ function showSetups(m) {
   $("lbl-setup").classList.toggle("hidden", !flown.setups.length);
   $("btn-constants").classList.toggle("hidden", !flown.setups.length);
   menu.setSetup(now);
+  board.show({ ...m, aircraft: flown.aircraft, setup: flown.setup });
   if (docked() && before !== `${flown.aircraft} ${flown.setup}`) { if (flown.setups.length) dock(true); else dock(false); }
 }
 // Channels per aircraft were kept in this browser before they belonged to the setups.
@@ -110,6 +112,7 @@ const results = new ResultWindow({ again: () => flyAgain(), reset: () => restart
 const controls = new ControlsWindow(input);
 controls.title = () => (active() || { title: "" }).title;
 const watch = new CodeWatch();
+const board = new Board($("tab-live"), { recording: () => $("chk-record").checked });
 $("menu-setups").addEventListener("click", (e) => { e.currentTarget.blur(); if (hello && hello.current) openSetups(hello.current); });
 const startWindow = new StartWindow({
   start: () => go(), reset: () => restart(), menu: () => goHome(),
@@ -314,7 +317,7 @@ link.on("hello", (m) => {
     shownWorld = world;
     menu.update(m, $("spawn").value);
     $("ghosts-world").textContent = m.world.title;
-    showSetups({ aircraft: m.current, setups: m.setups, setup: m.setup });
+    showSetups({ aircraft: m.current, setups: m.setups, setup: m.setup, displays: m.displays, board: m.board });
     if (m.current) takeOldRoutes(m.current);
     if (m.info) ghosts.refresh(m.world.name, m.current, $("spawn").value);
     if (phase === "menu") analyze.card(m.world);
@@ -356,6 +359,7 @@ link.on("frame", (f) => {
   $("st-gates").textContent = raceText(race);
   $("st-gates").className = `pill race${!race ? " hidden" : race.valid ? "" : " bad"}`;
   watch.update(f);
+  board.update(f);
   live.setRace(race);
   live.ghostStart = ghostStart(f);
   live.update(f);
@@ -383,7 +387,7 @@ $("btn-pause").addEventListener("click", (e) => { e.target.blur(); if (phase ===
 $("chk-record").addEventListener("change", (e) => link.send({ type: "record", value: e.target.checked }));
 function doReset() {
   link.send({ type: "reset", spawn: $("spawn").value });
-  live.clearTrail(); resetDisplays(); watch.clear();
+  live.clearTrail(); resetDisplays(); watch.clear(); board.clear();
   if (ghosts.stale || ghosts.start !== startOf($("spawn").value)) ghosts.refresh(undefined, undefined, $("spawn").value);
 }
 function resetDisplays() { for (const d of Object.values(fpv)) d.reset(); } // greatest height, start point

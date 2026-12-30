@@ -91,6 +91,7 @@ export class Analyze {
     this.aircraft = new Set(here.includes(vehicle) ? [vehicle] : here);
     this.top.setWorld(this._geometry(name));
     this.cube.setWorld(this._geometry(name));
+    this._drawn = `now ${name}`;
     this.cube.fitted = false;
     this._build();
     const shown = this._shown(); // never an empty picture: begin with the latest flight
@@ -98,6 +99,17 @@ export class Analyze {
     else this._load();
   }
   _geometry(name) { return this.worlds.find((w) => w.name === name) || { gates: [], obstacles: [], line: [] }; }
+
+  // The map as it was in the newest of the ticked flights; today's if none of them kept it.
+  _drawMap(wanted) {
+    const own = wanted.map((e) => this.store.logs.get(e.name)?.data.meta?.world).find((w) => w && w.gates && w.obstacles);
+    const now = this._geometry(this.world), key = own ? own.version || JSON.stringify(own) : `now ${this.world}`;
+    if (key === this._drawn) return;
+    this._drawn = key;
+    const w = own ? { ...now, ...own } : now;
+    this.top.setWorld(w);
+    this.cube.setWorld(w);
+  }
 
   // Aircraft with recordings on this map, those flown last first.
   _aircraft() {
@@ -121,6 +133,7 @@ export class Analyze {
   async _load() {
     const turn = ++this._turn, wanted = this._shown().filter((e) => this.ticked.has(e.name));
     this.store.show(wanted.map((e) => e.name));
+    this._drawMap(wanted);
     const missing = wanted.filter((e) => !this.store.logs.has(e.name));
     this.loading = missing.length;
     this._status();
@@ -133,6 +146,7 @@ export class Analyze {
         } catch { /* the server is gone: the row stays without a colour */ }
         if (turn !== this._turn) return;
         this.loading -= 1;
+        this._drawMap(wanted);
         this.cube.fitted = false; this.top.view = null; // fit the picture to what is new
         this._swatches();
         this._status();

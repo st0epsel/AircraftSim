@@ -3,7 +3,7 @@
 import * as THREE from "three";
 import { partQuat } from "./frames.js";
 
-export const KIND_COLOR = { battery: "#e8b13a", esc: "#3fa66b", motor: "#59626f", tilt: "#d6589a", thruster: "#e0703a", servo: "#4a7fd6", receiver: "#9b6fd0", ballast: "#a3a9b3", light: "#ffffff", camera: "#20242c", chase: "#20242c", weight: "#ffffff" };
+export const KIND_COLOR = { battery: "#e8b13a", esc: "#3fa66b", motor: "#59626f", tilt: "#d6589a", thruster: "#e0703a", servo: "#4a7fd6", receiver: "#9b6fd0", ballast: "#a3a9b3", light: "#ffffff", camera: "#20242c", chase: "#20242c" };
 const DRIVES = ["motor", "thruster"];
 const UP = new THREE.Vector3(0, 1, 0); // a cylinder of three.js stands along y
 

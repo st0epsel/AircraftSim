@@ -32,6 +32,7 @@ class FlightCode:
         self.on = False  # it flies
         self.used = False  # it has flown since the last reset
         self.debug = np.zeros(0)
+        self.displays: list[dict] = []  # what the board in flight shows, only of a diagram
         self.busy = deque(maxlen=max(1, round(self.hz)))
         self.level, self.rates, self.names, self.params, self.notes = "", [], [], [], ""
         self.every, self.stamp = 1, None
@@ -187,7 +188,7 @@ class FlightDiagram(FlightCode):
         self.level, self.rates, self.params, self.notes, self.names = "", [], [], "", []
         self.every, self.debug, self.problems = 1, np.zeros(0), []
         self.on = self.used = False
-        self.error, self.stamp = None, None
+        self.error, self.stamp, self.displays = None, None, []
         try:
             doc = diagram.read(self.ident)
             stamp = self._stamp()
@@ -209,6 +210,7 @@ class FlightDiagram(FlightCode):
             self.level, self.rates, self.names = d.level, [doc["rate"]], list(d.debug)
             self.every, self.params = divisor(d.rate, self.hz), self.built.constants()
             self.notes = "\n".join(self.built.maker.notes)
+            self.displays = self.built.displays(doc)
             for p in self.params:
                 self._pass_on(p["name"], p["value"])
         except (KeyError, FileNotFoundError):
@@ -269,7 +271,16 @@ class FlightDiagram(FlightCode):
         shown = {n.removeprefix("scope:"): float(v)
                  for n, v in zip(self.names, self.debug, strict=False)
                  if n.startswith("scope:")}  # fmt: skip
-        return super().flag() | {"id": f"diagram/{self.ident}", "debug": shown}
+        out = super().flag() | {"id": f"diagram/{self.ident}", "debug": shown}
+        if self.displays:  # None: something else flies, or no line leads to it
+            out["show"] = {d["block"]: self._numbers(d) for d in self.displays}
+        return out
+
+    def _numbers(self, d: dict) -> list | None:
+        x = self.debug[d["at"] : d["at"] + d["n"]]
+        if not self.on or not len(x):
+            return None
+        return [float(f"{v:.6g}") if np.isfinite(v) else None for v in x]
 
     def wires(self) -> dict:
         """block -> output -> its numbers now, for the canvas."""

@@ -73,7 +73,7 @@
    "source": "typical value"
   },
   {
-   "kind": "weight",
+   "kind": "ballast",
    "name": "Wiring, glue, fittings",
    "mass": 0.03,
    "size": [

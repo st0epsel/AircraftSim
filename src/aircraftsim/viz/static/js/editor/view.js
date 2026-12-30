@@ -247,13 +247,9 @@ export class EditorView {
         const arrow = new THREE.ArrowHelper(new THREE.Vector3(...axis), new THREE.Vector3(...axis).multiplyScalar(p.propeller ? propAt(p) : 0), Math.max(0.06, (p.propeller ? p.propeller.diameter : 0.1) * 0.6), "#7ee787", 0.02, 0.012);
         arrow.traverse((o) => { o.raycast = () => {}; });
         g.add(arrow);
-      } else if (p.kind === "weight") { // no shape; while it is selected: how far it is spread
-        const spread = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(...p.size)), new THREE.LineDashedMaterial({ color: "#f5c542", dashSize: 0.01, gapSize: 0.008 }));
-        spread.computeLineDistances(); spread.raycast = () => {}; spread.visible = false;
-        g.userData.spread = spread; g.add(spread);
       } else body = partMesh(p, mat);
-      if (body) body.userData = { base: mat.color.clone(), glow: p.kind === "light" ? new THREE.Color(color) : null };
-      if (body) g.add(body);
+      body.userData = { base: mat.color.clone(), glow: p.kind === "light" ? new THREE.Color(color) : null };
+      g.add(body);
       if (CAMERAS.includes(p.kind)) g.add(sight(p));
       g.position.set(...p.pos);
       if (!DRIVES.includes(p.kind) && p.kind !== "tilt") g.quaternion.copy(partQuat(this._rot(p)));
@@ -464,7 +460,6 @@ export class EditorView {
     for (const g of this._each()) {
       const on = same(g.userData.sel);
       if (on) target = g;
-      if (g.userData.spread) { g.userData.spread.visible = on; }
       for (const o of g.children) if (o.userData.base) { const glow = o.userData.glow; o.material.emissive.copy(on ? SELECTED : glow || SELECTED).multiplyScalar(on ? 0.45 : glow ? 1 : 0); }
     }
     for (const [id, prop] of this.props) prop.children[0].material.color.set(sel && sel.type === "prop" && sel.id === id ? "#ffd166" : "#9fc6ff");

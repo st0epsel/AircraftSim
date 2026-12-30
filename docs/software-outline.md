@@ -23,7 +23,7 @@ AircraftSim has three layers:
 │ views/cube.js    3D cube       │<──── 60 Hz ───────┤         └─> sources/  FDMSource | JSBSimSource │
 │ views/topview.js 2D top view   │                   │               └─> fdm/  step(), vehicle models │
 │ store.js  trajectories         │  GET /api/logs    │                                                │
-│                                │<──────────────────┤ viz/recorder.py  logs/*.jsonl, *.npz           │
+│                                │<──────────────────┤ viz/recorder.py  logs/*.jsonl.gz, *.npz        │
 └────────────────────────────────┘                   └────────────────────────────────────────────────┘
 
  Offline:  JSBSim XML ──importers/jsbsim.py──> aircraft/data/c172p.json ──aircraft/c172p.py──> Vehicle pytree
@@ -141,7 +141,7 @@ src/aircraftsim/
     diagrams_api.py         routes of the block diagrams
     maps_api.py             routes and hints of the map files
     setups_api.py           routes of the control setups and the files of flight code
-    recorder.py             .jsonl flight logs and .npz batch logs
+    recorder.py             flight logs (.jsonl.gz) with kept maps and aircraft, .npz batch logs
     runs.py                 finished race runs; what ghosts and lines can show
     static/                 browser viewer (no build step; three.js vendored)
   sim/crash.py              crash / touchdown detection (game layer, outside the core)
@@ -358,7 +358,7 @@ Each one is a folder `hangar/<name>/`:
 | `cfd/sweep.json`, `cfd/tests.json` | every finished wind-tunnel point, so that a sweep can continue; single tests |
 | `cfd/flow/*.bin` | pictures of the flow at the points, and of the meshes (`grid_*.bin`) |
 
-`aircraft.json` has a `format` number, now 4. Older files are converted when they are read (`spec.load`) and stored in the new format at the next change.
+`aircraft.json` has a `format` number, now 6. Older files are converted when they are read (`spec.load`) and stored in the new format at the next change.
 
 `hangar/parts/*.json` are the propellers and ballast weights the user has kept for other aircraft. `hangar/controllers/<name>.json` are shared values of the hover controller, An aircraft has its control setups in `aircraft.json` (`setups`, `setup`: the default one); `hangar/setups/<name>.json` is an older place for those of shipped aircraft, still read. The concepts are in [aircraft editor](concepts/aircraft-editor.md) and [wind tunnel](concepts/wind-tunnel.md).
 
@@ -449,7 +449,7 @@ The browser and the server exchange JSON over one WebSocket, `/ws/live`.
 | server → browser | `hello` | Vehicle list (with visuals, spawns, description and `stats`), current vehicle, spawn, `world` (obstacles, gates, flags, pilot position) and the list of `worlds`, recording flag, frame rate, `live` (false: recorded logs only) and `loading` (the aircraft on its way, or `null`). Before the first aircraft is ready, `info` is `null`. Sent on connect and after a vehicle or world change. If a vehicle can't be loaded, `failed` and `reason` say so. |
 | server → browser | `frame` | A `StateFrame` (`t, vid, pos, quat, omega, vel_ned, airspeed, alpha, beta, altitude, height_agl, euler, controls, extra`) plus `failsafe`, `paused`, `hold`, `contact` (see 7.3), `crash` (`null` or `{t, reason, point, value, limit, msg}`) `gates` (`{passed, last}`) and `end` (`null`, or `{left, over}` after a crash or the finish: seconds until everything stands still, and whether it does). In a world with a course also `race` (`{clock, next, passed, splits, valid, standing, result, lap, laps, gate}`; the last three are `null` without laps, `gate` counts the gates of the lap). |
 | server → browser | `event` | A status message (`reset ...`, `saved <log>` with `log_name`, `touchdown 1.2 m/s`, `CRASH: ...`, `gate 1 passed` with `gate`, `direction` and, in a race, `ok`; `run saved` with `run`) with a `kind`. |
-| server → browser | `setups` | `aircraft`, `setups` (its control setups: `{id, title, kind, controller, ...}`) and `setup` (the one that flies), after every change. `hello` has the last two as well. |
+| server → browser | `setups` | `aircraft`, `setups` (its control setups: `{id, title, kind, controller, ...}`) and `setup` (the one that flies), `displays` of its diagram (`{block, title, unit, decimals, names, rate, n}`, from top to bottom) and `board` (`{order, plots}`, as saved), after every change. `hello` has them as well. The values are in each frame, `code.show`: block → numbers, or null if something else flies. |
 | server → browser | `loading` | `name`: this aircraft is being loaded. A `hello` follows when it is ready or has failed. |
 | browser → server | `controls` | `ControlFrame`: `sticks, mode, trim, aux, seq`. Sent on every animation frame (~60 Hz), but only while flying. |
 | browser → server | `reset` | `spawn` |
@@ -503,7 +503,11 @@ There is no build step: ES modules with an import map, and three.js vendored und
 | `editor/` | The aircraft editor: `editor.js` (the document, saving, undo), `panels.js` (the steps), `view.js` (3D view, moving and turning parts, what a camera sees), `sticks.js` (trying the controls), `wind.js` (the step *Wind tunnel*: mesh, points, results), `experiments.js` (the table of points), `tunnel.js` (map of the points, convergence, single tests), `grid.js` (mesh settings, the mesh in 3D with planes to drag), `flow.js` (pressure, cuts and streamlines in 3D), `forms.js`, `icons.js`, `chart.js`. |
 | `setups.js` | `SetupsPanel`: the control setups of an aircraft, in the editor's step *Controls* and as the small panel *Constants* in flight; `CodeWatch`: the curves of `/debug`. |
 | `maps.js` | The page for a map file: asks for its state five times a second, shows the last valid version, errors with their lines, and the line of what is clicked. |
-| `diagram.js` | The canvas for block diagrams. LiteGraph (`vendor/litegraph/`, loaded on first use) draws and moves; connectors and problems come from the server. |
+| `diagram.js`, `lines.js` | The canvas for block diagrams. LiteGraph (`vendor/litegraph/`, loaded on first use) draws and moves the blocks; `Lines` draws the lines and moves their handles; connectors and problems come from the server. |
+| `board.js` | `Board`: the displays of the flying diagram at the left edge, with order and curves. |
+| `figures.js` | The key figures of an aircraft and which of them its type shows. |
+| `sorting.js` | `grip()`: sorts the rows of a list by mouse or arrow keys. |
+| `shapes.js` | The shapes of components, the same in the editor and in flight. |
 | `controllers.js` | The designer for hover controllers with curves, for one setup or for shared values. |
 | `api.js` | Requests to the editor's routes. |
 | `store.js` | `TrajStore`: the loaded logs and the time scrubber, shared by the Cube and Top views. |
@@ -528,7 +532,7 @@ Going back to the menu parks the vehicle at its start again. HUD style and camer
 
 | Format | Written by | Contents |
 |---|---|---|
-| `.jsonl` | `Recorder` (live flights) | First line `{"meta": {...}}`, then one `StateFrame` per line, decimated to 30 Hz. Appended while flying, so a crashed session still leaves a readable log. A truncated last line is tolerated. |
+| `.jsonl.gz` | `Recorder` (live flights) | First line `{"meta": {...}}`, then one `StateFrame` per line, decimated to 30 Hz. Lines with `"signal"` hold what a display of a block diagram showed while its curve was on: first one with `title, unit, names, rate, size`, then ones with `t` and `x`, about every half second; `load_signals()` reads them, everything else skips them. Numbers have nine digits, which gives back every single-precision value exactly; times of races have all of them. Compressed while flying and written once a second, so a killed session still leaves a readable log; what is cut off at the end is tolerated. `meta.world` and `meta.info` hold name, title and `version`: the content is in `maps/<version>.json.gz` and `aircraft/<version>.json.gz` beside the logs, `load_log()` puts it in, `tidy()` deletes unused ones ([why](concepts/races.md#4-stored-runs)). Plain `.jsonl` files from before 2026-12-30 have everything inside and still load. |
 | `.npz` | `write_batch()` (scripts, future RL evaluation) | `t (T,)`, `pos (E,T,3)`, optional `quat (E,T,4)`, a JSON `meta` string, extra arrays. |
 
 Neither format needs the server. A headless machine writes files, and `aircraftsim view <dir>` (or an SSH tunnel) shows them later.
@@ -552,10 +556,11 @@ Neither format needs the server. A headless machine writes files, and `aircrafts
 | `test_ground_friction.py` | Aerosonde and C172P take off at full throttle and come to rest without a brake; wheels use the grass coefficient. |
 | `test_power.py` | Battery (charge balance, sag, cut-off, endless), motors and propellers against their formulas and measured points, motor lag; simple thrust linear in the throttle. |
 | `test_assembled.py` | Tables over α and β: exact at the nodes, continuous slope, symmetric; any attitude and standstill; gradients through a flight with and without battery; same aircraft as with `LinearAero`-style tables. |
-| `test_hangar.py`, `test_hangar_flight.py` | STL files (binary, ASCII, damaged), bodies, units, axes; volume and inertia against formulas; weights from materials; turned parts; lights and cameras; hinge lines; propeller data offline; what counts for weight and airflow, propeller beside its motor, older files, own ballast. The built-in flying wing as STL: estimate against the built-in numbers, and it flies; zero-points worked out and as own angles; a simple thrust unit; a rebuilt quad flies like `quad_x250`. |
+| `test_hangar.py`, `test_hangar_flight.py` | STL files (binary, ASCII, damaged), bodies, units, axes; volume and inertia against formulas; weights from materials; turned parts; lights and cameras; hinge lines; propeller data offline; what counts for weight and airflow, propeller beside its motor, older files, own ballast; which components stick out, twins alike, the tunnel view is what the mesher gets. The built-in flying wing as STL: estimate against the built-in numbers, and it flies; zero-points worked out and as own angles; a simple thrust unit; a rebuilt quad flies like `quad_x250`. |
 | `test_hangar_api.py` | The editor's routes from the uploaded files to a finished aircraft, limits, rights, view-only server; controller designs. |
 | `test_airframe.py` | The model for all aircraft of the editor, on the winged quad and the tiltrotor: hover, response signs, transition and back, trimmed wing flight, tilting motors, thrust in a climb, flight code levels, `check_grads`, edge-state NaN checks, `vmap`. |
 | `test_setups.py` | Control setups: older files, copies, the table, changing in flight without compiling, the viewer's routes. |
+| `test_displays.py` | Displays: what the board gets, every physics step, settings without compiling, programs outside, limits, rates and sizes in the log, a flight with the live session. |
 | `test_diagram.py` | Block diagrams: every block, noise and delay of the sensors, functions in three languages, loops and sizes, ready-made ones fly like the setups they show, constants without compiling, failures, training, the mark *differentiable*, routes. |
 | `test_controllers.py` | Controller designs as files; margins and damping against formulas *and* against flights just below and above the limit; suggested values for motor lags of 20–100 ms; new gains in flight without compiling. |
 | `test_ranges.py` | Laminar drag correction, limits of stall and drag and their sources, *Fly as*, random aircraft under `vmap` and `grad`. |
@@ -569,7 +574,7 @@ Neither format needs the server. A headless machine writes files, and `aircrafts
 | `test_sitl.py` | The ArduPilot bridge with a simulated client: packets, motor order, lost and repeated packets, flight; aircraft that hover and glide as QuadPlanes. |
 | `test_docs.py` | Every relative link, image and `#anchor` in `README.md` and `docs/` resolves. |
 | `test_races.py` | Floor start (clear, dry, free way to the gate, ranked separately). Race rules (order, early, missed, wrong way, strikes, practice, splits and best), every course flown by the computed line of its aircraft without a strike, run store and API, the list of recordings with map, aircraft and outcome, a LiveSession race from start gate to stored run. |
-| `test_viewer.py` | Frame conventions, recorder round trips (including truncated lines and `.npz`), LiveSession HOLD and failsafe with a fake clock, reset, pause and recording, WebSocket and log API, view-only server. |
+| `test_viewer.py` | Frame conventions, recorder round trips (including files cut off, older ones, kept maps and aircraft, and `.npz`), LiveSession HOLD and failsafe with a fake clock, reset, pause and recording, WebSocket and log API, view-only server. |
 
 ## 10. Not built yet
 

@@ -38,7 +38,7 @@ With the volume integrals of a closed triangle mesh, volume, centre and inertia 
 
 **One shape everywhere.** Editor, flight, quick estimate and wind tunnel use the same shapes: a box for a component, a cylinder for a motor or a thrust unit, a pin along its axis for a tilt mount. In flight all of them are drawn; the skin hides what sits inside.
 
-**Weight only.** Structure, wiring and glue have a weight but no shape anyone knows. They are a kind of their own: a weight, a place, and a size that says how far the weight is spread, which only the inertia uses. The picture in the editor has no marker for them either, they are chosen in the list; while one is selected, a dashed outline shows its size. They are never drawn in flight and never in the airflow. *Ballast*, such as a block of lead, is a component with a shape.
+**Blocks that make up weight**, such as structure, wiring or glue, are components like all others: an entry in the list, a weight that shifts the centre of gravity, and a box of their size. That size says how far the weight is spread, for the inertia. If the box sticks out, the air hits it; if it is completely inside, only its weight is left of it, in the simulation and in the picture in flight. Older files can have one block larger than the airframe that stands for the whole structure. Its airflow switch is on *No*: the editor shows it, but the air doesn't hit it and flight doesn't draw it.
 
 **What counts.** For every body and every component you can say:
 
@@ -193,7 +193,7 @@ All aircraft are in one list, have the same file format and fly on the same mode
 
 Part of this is the shape: outline of fuselage and tail are drawn from the published dimensions, not measured. Lift and damping can be trusted. Control effectiveness is overrated for elevator and ailerons, and stability too. For an aircraft of your own, keep a static margin of at least 10 % until the wind tunnel or a flight has confirmed it.
 
-## 8. What the overview shows
+## 9. What the overview shows
 
 Below its name an aircraft can have a **type**: *fixed-wing*, *hybrid*, *drone* or *custom*. It only decides which key figures the overview shows, and under which filter it is listed. What the aircraft can do follows from its parts, whatever the type says. *Automatic*, the default, takes the type that fits: hybrid if it has a wing and hovers, drone if it only hovers, else fixed-wing.
 
@@ -212,7 +212,7 @@ A figure that doesn't exist for an aircraft, such as the wing span of a quad, is
 |---|---|---|
 | STL import, bodies, weights, components | done | — |
 | Switches for weight and airflow, propeller in front of or behind the motor, simple thrust unit, own ballast | done | propeller in the airflow |
-| The same shapes in editor, flight, estimate and wind tunnel; components that stick out are found; kind *weight only* | done (tested) | shapes closer to the real parts than a box |
+| The same shapes in editor, flight, estimate and wind tunnel; components that stick out are found | done (tested) | shapes closer to the real parts than a box |
 | Type that chooses the key figures in the overview | done (tested) | — |
 | Zero-points: a field per surface, found for a speed or typed in | done | — |
 | Weight from the material | done | parts of several materials |

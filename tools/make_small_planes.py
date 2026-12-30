@@ -630,7 +630,7 @@ def make(name: str) -> tuple[spec.Spec, dict, dict]:
             "data": {}, "source": "what is missing to the total weight"}  # fmt: skip
     items = [q.model_copy(update={"pos": at}) if q is batt else q for q in s.parts]
     if rest > 1e-3:
-        items.append(importer.new_part("rest", "weight", more, at))
+        items.append(importer.new_part("rest", "ballast", more, at))
     s = s.model_copy(update={"parts": items})
     aero = plain
     if "published" in p:

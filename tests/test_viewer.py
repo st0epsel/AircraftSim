@@ -22,8 +22,16 @@ from aircraftsim.frames import (
     three_to_ned,
 )
 from aircraftsim.viz.protocol import ControlFrame, VehicleInfo
-from aircraftsim.viz.recorder import Recorder, list_logs, load_log, write_batch
-from aircraftsim.viz.runs import RunStore
+from aircraftsim.viz.recorder import (
+    Recorder,
+    list_logs,
+    load_log,
+    read_flight,
+    read_meta,
+    tidy,
+    write_batch,
+)
+from aircraftsim.viz.runs import RunStore, _log_end
 from aircraftsim.viz.server import create_app
 
 
@@ -107,9 +115,85 @@ def test_recorder_tolerates_truncated_line(tmp_path):
     for k in range(5):
         rec.add(_frame(k / 30), force=True)
     rec.close()
-    with rec.path.open("a") as fh:
-        fh.write('{"t": 0.2, "pos": [1, 2')  # session killed mid-write
-    assert len(load_log(rec.path)["episodes"][0]["t"]) == 5
+    plain = tmp_path / "flight-test-old.jsonl"  # as they were before they were compressed
+    plain.write_bytes(read_flight(rec.path) + b'{"t": 0.2, "pos": [1, 2')  # killed mid-write
+    assert len(load_log(plain)["episodes"][0]["t"]) == 5
+
+
+def test_a_killed_flight_can_be_read_up_to_its_last_second(tmp_path):
+    rec = Recorder(tmp_path, {"vehicle": "test"})
+    for k in range(100):
+        rec.add(_frame(k / 30), force=True)
+    cut = tmp_path / "flight-cut.jsonl.gz"
+    cut.write_bytes(rec.path.read_bytes())  # never closed
+    assert len(load_log(cut)["episodes"][0]["t"]) == 90
+    assert _log_end(cut, 0)["duration"] == pytest.approx(89 / 30, abs=1e-4)
+    rec.close()
+    whole = rec.path.read_bytes()
+    cut.write_bytes(whole[: len(whole) * 2 // 3])  # in the middle of a block
+    assert 0 < len(load_log(cut)["episodes"][0]["t"]) < 100
+
+
+def test_recorded_numbers_are_exact(tmp_path):
+    x = np.random.default_rng(0).normal(scale=300, size=(50, 3)).astype(np.float32)
+    rec = Recorder(tmp_path, {"vehicle": "test"})
+    for k, pos in enumerate(x):
+        rec.add({**_frame(k / 30), "pos": pos.tolist()}, force=True)
+    rec.close()
+    pos = load_log(rec.path)["episodes"][0]["pos"]
+    assert np.array_equal(np.array(pos, np.float32), x)
+
+
+def test_maps_and_aircraft_are_kept_once(tmp_path):
+    """Each version once, by its whole content; old files with all of it inside still load."""
+    world = {"name": "hill", "title": "Hill", "gates": [], "trees": True, "obstacles": [1]}
+    info = {"name": "test", "title": "Test", "visual": {"span": 1.5}}
+
+    def flight(world):
+        rec = Recorder(tmp_path, {"vehicle": "test", "world": world, "info": info})
+        rec.add(_frame(0.123456789))
+        rec.close()
+        return rec.path
+
+    a, b, c = flight(world), flight(dict(world)), flight(world | {"trees": False})
+    maps, aircraft = (sorted((tmp_path / d).iterdir()) for d in ("maps", "aircraft"))
+    assert len(maps) == 2 and len(aircraft) == 1  # scenery counts, too
+    assert read_meta(a)["world"] == read_meta(b)["world"] != read_meta(c)["world"]
+    assert load_log(a)["meta"]["world"].items() >= world.items()
+    assert load_log(c)["meta"]["world"]["trees"] is False
+    assert load_log(a)["meta"]["info"]["visual"] == {"span": 1.5}
+    assert RunStore(tmp_path).recordings()[0]["title"] == "Test"
+    # A file of format 1 has everything inside.
+    old = tmp_path / "flight-old.jsonl"
+    meta = {"vehicle": "test", "world": world, "info": info, "format": 1}
+    old.write_text(json.dumps({"meta": meta}) + "\n" + json.dumps(_frame(1.0)) + "\n")
+    assert load_log(old)["meta"] == meta
+    assert {e["name"] for e in RunStore(tmp_path).recordings()} == {
+        p.name for p in (a, b, c, old)
+    }  # fmt: skip
+    # What no flight needs goes, but not what was used a moment ago.
+    c.unlink()
+    (tmp_path / "maps" / "mine.json.gz").write_bytes(b"not ours")
+    assert tidy(tmp_path) == 0
+    assert tidy(tmp_path, age=0) == 1
+    assert load_log(a)["meta"]["world"]["trees"] is True
+    unreadable = tmp_path / "flight-bad.jsonl.gz"
+    unreadable.write_bytes(b"?")
+    a.unlink(), b.unlink()
+    assert tidy(tmp_path, age=0) == 0  # it can't be known what that one needs
+    unreadable.unlink()
+    assert tidy(tmp_path, age=0) == 2 and (tmp_path / "maps" / "mine.json.gz").exists()
+
+
+def test_a_flight_without_its_folders_still_shows_its_track(tmp_path):
+    meta = {"vehicle": "test", "world": {"name": "hill", "title": "Hill", "gates": []}}
+    rec = Recorder(tmp_path, meta)
+    rec.add(_frame(0.5))
+    rec.close()
+    for p in (tmp_path / "maps").iterdir():
+        p.unlink()
+    log = load_log(rec.path)
+    assert log["meta"]["world"]["title"] == "Hill" and len(log["episodes"][0]["t"]) == 1
 
 
 def test_batch_npz_roundtrip(tmp_path):
@@ -327,7 +411,9 @@ def test_a_flight_ends_five_seconds_after_a_crash(tmp_path):
     ep = load_log(log)["episodes"][0]
     assert ep["crash"]["t"] == pytest.approx(f["t"], abs=1e-3)
     assert ep["t"][-1] == pytest.approx(last["t"], abs=1e-3)
-    assert ep["crash"]["msg"] == "CRASH: nose hit a tree" and ep["crash"]["pos"] == f["pos"]
+    assert ep["crash"]["msg"] == "CRASH: nose hit a tree" and ep["crash"]["pos"] == pytest.approx(
+        f["pos"]
+    )
     (entry,) = RunStore(tmp_path).recordings()
     assert (entry["result"], entry["crash"]) == ("crashed", "nose hit a tree")
     s.handle({"type": "reset"})

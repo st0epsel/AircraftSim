@@ -158,6 +158,23 @@ def test_problems_are_reported_at_the_block():
     assert "18 values" in many[""]
 
 
+def test_lines_can_be_led_around_something():
+    """The points are kept, belong to one line each, and never compile again."""
+    plain = diagram.checked(doc({"i imu": {}, "g gain": {}, "out out_torque": {}}, ["i gyro g x"]))
+    assert "routes" not in plain  # files without are as they were
+    route = ["g", "x", [[10, 20.04], [30, 40]]]
+    led = diagram.checked({**plain, "routes": [route]})
+    assert led["routes"] == [["g", "x", [[10.0, 20.0], [30.0, 40.0]]]]
+    assert diagram.checked(led) == led and diagram.form(led) == diagram.form(plain)
+    assert "routes" not in diagram.checked({**plain, "routes": [["g", "x", []]]})
+    for bad in (["g", "y", [[1, 2]]], ["g", "x"], ["g", "x", [[1, 2]] * 13], ["g", "x", [[1]]],
+                ["g", "x", [[1, np.inf]]], ["g", "x", [["a", 2]]], ["g", "x", "a"], 7):  # fmt: skip
+        with pytest.raises(ValueError):
+            diagram.checked({**plain, "routes": [bad]})
+    with pytest.raises(ValueError):
+        diagram.checked({**plain, "routes": [route, route]})
+
+
 def test_wrong_files_are_refused():
     good = doc({"out out_torque": {}}, [])
     for bad in ({**good, "format": 2}, {**good, "rate": 0}, {**good, "seed": -1}, [], {},

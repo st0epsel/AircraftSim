@@ -669,7 +669,7 @@
   },
   {
    "id": "rest",
-   "kind": "weight",
+   "kind": "ballast",
    "name": "Wiring, glue, fittings",
    "mass": 0.5794,
    "pos": [

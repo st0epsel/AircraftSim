@@ -473,7 +473,7 @@ def test_inside_or_outside():
     assert np.mean(airflow.inside(q @ turn.T, (tri @ turn.T)[1:]) != want) < 0.02
 
 
-def test_what_sticks_out_counts_by_itself():
+def test_what_sticks_out_counts_by_itself(hangar):
     s, mesh = models.wing()
     pod = next(i for i, b in enumerate(s.bodies) if b.role == "fuselage")
     v = mesh.body(pod)[0]
@@ -490,14 +490,19 @@ def test_what_sticks_out_counts_by_itself():
     put("half", (mid[0], 0, low[2]))
     put("far", (mid[0], 0, low[2] - 0.2), airflow=False)
     put("forced", mid, airflow=True)
-    put("wiring", (mid[0], 0, low[2] - 0.2), kind="weight")
+    put("glue", mid, kind="ballast", mass=0.02)
     known, here = airflow.shares(s, mesh), airflow.counted(s, mesh)
-    assert known["in"] == 0 and known["far"] == 1 and "wiring" not in known
+    assert known["in"] == 0 and known["far"] == 1
     assert 0.3 < known["half"] < 0.8
     assert set(here) == {"half", "forced"}
     why = {x["id"]: x["why"] for x in airflow.left_out(s, mesh)}
-    assert why == {"in": "inside", "far": "switched off",
-                   "wiring": "weight only, it has no shape"}  # fmt: skip
+    assert why == {"in": "inside", "glue": "inside", "far": "switched off"}
+    spec.save(s)
+    mesh.save(spec.folder(s.name) / "mesh.npz")
+    drawn = [tuple(p["pos"]) for p in build.visual(s, mesh, np.zeros(3))["parts"]]
+    assert len(drawn) == 2 and tuple(mid) not in drawn  # nor is it drawn in flight
+    s.parts.append(spec.Part(id="all", kind="ballast", name="all", size=(3, 3, 3), airflow=False))
+    assert len(build.visual(s, mesh, np.zeros(3))["parts"]) == 2  # stands for the structure
     # A shape that isn't new isn't a change of the aircraft; one that sticks out is.
     now = estimate.fingerprint(s, mesh)
     _part(s, "in").pos = tuple(mid + [0.01, 0, 0])
@@ -541,15 +546,13 @@ def test_the_tunnel_view_is_what_the_mesher_gets(hangar):
     np.testing.assert_allclose(got, want, atol=1e-6)
     np.testing.assert_array_equal(sweep._body(s, spec.load_mesh(s.name)).tri, want)
     assert head["parts"] and {p["id"] for p in head["parts"]} <= {p.id for p in s.parts}
-    drawn = build.visual(s, mesh, np.zeros(3))["parts"]  # flight draws every one with a shape
-    assert len(drawn) == sum(p.kind not in ("light", "chase", "weight") for p in s.parts)
 
 
 def test_format_5_becomes_6(hangar):
     s, mesh = models.wing()
-    rest = spec.Part(id="rest", kind="weight", name="Structure", mass=0.1, size=(0.3, 0.2, 0.1))
     lead = spec.Part(id="lead1", kind="ballast", name="Lead", mass=0.05)
-    s = s.model_copy(update={"parts": [*s.parts, rest, lead]})
+    rest = spec.Part(id="rest", kind="ballast", name="Structure and equipment", mass=0.1)
+    s = s.model_copy(update={"parts": [*s.parts, lead, rest]})
     spec.save(s)
     mesh.save(spec.folder("wing") / "mesh.npz")
     before = build.total_mass(s, mesh)
@@ -557,12 +560,11 @@ def test_format_5_becomes_6(hangar):
     old = json.loads(path.read_text()) | {"format": 5}
     for p in old["parts"]:
         p["airflow"] = p["id"] == "lead1"
-        p["kind"] = "ballast" if p["id"] == "rest" else p["kind"]
     path.write_text(json.dumps(old))
     new = spec.load("wing")
-    assert _part(new, "rest").kind == "weight" and _part(new, "lead1").kind == "ballast"
     assert _part(new, "lead1").airflow is True
-    assert all(p.airflow is None for p in new.parts if p.id != "lead1")
+    assert _part(new, "rest").airflow is False
+    assert all(p.airflow is None for p in new.parts if p.id not in ("lead1", "rest"))
     after = build.total_mass(new, mesh)
     np.testing.assert_allclose(after.inertia, before.inertia)
     np.testing.assert_allclose(after.center, before.center)

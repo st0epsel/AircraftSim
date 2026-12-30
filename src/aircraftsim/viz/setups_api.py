@@ -32,7 +32,7 @@ from ..hangar.spec import Setup
 from .hangar_api import guarded, readable
 
 Json = Annotated[dict, Body()]
-EDITABLE = ("title", "controller", "mode", "table", "channels", "names", "diagram")
+EDITABLE = ("title", "controller", "mode", "table", "channels", "names", "diagram", "board")
 
 
 def _model(aircraft: str):

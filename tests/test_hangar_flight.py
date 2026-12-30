@@ -222,11 +222,12 @@ def test_simple_thrust_unit(hangar):
 def test_moving_weight_needs_no_new_aerodynamics(hangar):
     s = spec.load("wing")
     before = build.report(s, spec.load_mesh("wing"))
-    s.parts[0].airflow = False  # (it would stick out there)
-    s.parts[0].pos = (-0.02, 0, 0.09)
+    esc = next(p for p in s.parts if p.id == "esc")  # inside the pod, before and after
+    esc.mass += 0.03
+    esc.pos = (-0.21, 0, 0.09)
     after = build.report(s, spec.load_mesh("wing"))
     moved = after["cg"][0] - before["cg"][0]
-    assert moved > 0.002 and not after["aero_outdated"]
+    assert abs(moved) > 0.001 and not after["aero_outdated"]
     c = spec.load_aero("wing", "estimate")["reference"]["c"]
     assert after["margin"] - before["margin"] == pytest.approx(moved / c, abs=2e-3)
 

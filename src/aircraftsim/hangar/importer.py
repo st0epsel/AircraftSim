@@ -269,7 +269,7 @@ def sample_quad(name: str, title: str) -> Spec:
     items.append(new_part("camera1", "camera", camera, (0.05, 0, -0.03), rot=(0, 25, 0)))
     rest = 0.6 - sum(p.mass + (p.propeller.mass if p.propeller else 0) for p in items)
     frame = {"name": "Frame and electronics", "mass": round(rest, 3), "size": (0.12, 0.05, 0.03)}
-    items.append(new_part("rest", "weight", frame, (0, 0, 0.005)))
+    items.append(new_part("ballast1", "ballast", frame, (0, 0, 0.005)))
     return Spec(name=name, title=title, parts=items)
 
 
@@ -281,7 +281,7 @@ def new_quad(name: str, title: str) -> Spec:
     spec = sample_quad(name, title)
     weight = sum(b.mass for b in frame.bodies if b.weighs)
     rest = lambda p: p.model_copy(update={"name": "Electronics", "mass": round(p.mass - weight, 4)})
-    items = [rest(p) if p.kind == "weight" else p for p in spec.parts]
+    items = [rest(p) if p.kind == "ballast" else p for p in spec.parts]
     spec = spec.model_copy(update={"bodies": frame.bodies, "parts": items})
     store.save(spec)
     mesh.save(store.folder(name) / "mesh.npz")

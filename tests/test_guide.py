@@ -13,6 +13,7 @@ from aircraftsim.control import functions, program
 from aircraftsim.control.flying import FlightCode
 from aircraftsim.sources.fdm_source import FDMSource
 from aircraftsim.viz.protocol import ControlFrame
+from aircraftsim.viz.recorder import Recorder
 
 ROOT = Path(__file__).parents[1]
 GUIDE = (ROOT / "docs/writing-controllers.md").read_text(encoding="utf-8")
@@ -29,7 +30,7 @@ def folder(tmp_path):
 
 
 def test_the_guide_has_the_expected_blocks():
-    assert [kind for kind, _ in BLOCKS] == ["python", "cpp", "python", "python", "python"]
+    assert [kind for kind, _ in BLOCKS] == ["python", "cpp", *["python"] * 4]
 
 
 @pytest.mark.parametrize("block, name", [(0, "first.py"), (1, "first.cpp"), (2, "rates.py")])
@@ -132,3 +133,14 @@ def test_functions_of_the_guide_are_blocks(folder):
     assert names["tilt"](np.array([np.cos(half), np.sin(half), 0, 0])) == pytest.approx(
         0.5, abs=1e-4
     )
+
+
+def test_a_recorded_display_is_read(tmp_path):
+    rec = Recorder(tmp_path, {"vehicle": "x"})
+    d = {"block": "display_1", "title": "", "unit": "", "names": [], "rate": 60, "n": 3}
+    for k in range(60):
+        rec.signals([d], [k / 60], [np.array([[0.1, -3.0 if k == 30 else 0.0, 1.0]])])
+    rec.close()
+    names = {}
+    exec(BLOCKS[5][1], names)
+    assert names["turn_rate"](rec.path) == pytest.approx((0.5, 3.0))

@@ -722,10 +722,17 @@ def visual(spec: Spec, mesh: Mesh | None, cg: np.ndarray) -> dict:
             for p in spec.of("tilt")
         ],
     }  # fmt: skip
-    out["parts"] = [  # all that has a shape, with the shape that the wind tunnel gets
+    # With the shape that the wind tunnel gets; without what the skin hides at any angle, and
+    # without weights that are switched out of the airflow: those stand for the whole structure.
+    share = airflow.shares(spec, mesh)
+    seen = lambda p: (
+        (share.get(p.id, 0) > 0 or p.mount is not None)
+        and not (p.kind == "ballast" and p.airflow is False)
+    )
+    out["parts"] = [
         p.model_dump(include={"kind", "pos", "size", "rot", "tilt", "toe", "turns", "color",
                               "mount"})
-        for p in spec.parts if p.kind not in (*airflow.SHAPELESS, "light")
+        for p in spec.parts if p.kind != "light" and seen(p)
     ]  # fmt: skip
     out["lights"] = [
         {"pos": p.pos, "rot": p.rot, "size": p.size, "color": p.color or "#ffffff"}
@@ -820,7 +827,8 @@ _ONLY_SHOWN = {"setups", "setup", "title", "description", "type", "figures"}
 
 
 def same_aircraft(name: str) -> str:
-    """Changes with everything but the control setups and what is only shown: those need no new build."""
+    """Changes with everything but the control setups and what is only shown: that needs no new
+    build."""
     spec = store.load(name).model_dump(exclude=_ONLY_SHOWN)
     files = [x for x in store.version(name)[1:]]
     return hashlib.sha1(repr((sorted(spec.items()), files)).encode()).hexdigest()
@@ -852,6 +860,7 @@ def entry(name: str) -> AircraftEntry:
             "hovers": spec.hovers,
             "glides": spec.glides,
             "outputs": outputs,
+            "thrust": full_throttle(spec, charge=1.0).get("thrust"),
             "type": spec.type,
             "figures": spec.figures,
             "same": same,

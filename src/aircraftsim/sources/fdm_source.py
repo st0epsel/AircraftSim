@@ -96,6 +96,8 @@ class FDMSource:
         self._warm: set[tuple] = set()
         self.code: FlightCode | None = None  # the one of the setup that flies
         self.surroundings = np.zeros(N_FRAME, np.float32)  # for its channels, from the game layer
+        #: time before the last frame and the signals of a diagram in each of its physics steps
+        self.seen = None
         self._sensed = None  # what the last step felt; None: flight code hasn't flown yet
         self._with = with_
         self._sense = jax.jit(self._first_look)
@@ -254,7 +256,7 @@ class FDMSource:
     def _jax_frame(
         self, controller, every, tune, s, sensed, memory, u, debug, k, cmd, frame, lock, key
     ):
-        """One frame with a JAX controller in the loop."""
+        """One frame with a JAX controller in the loop. ``seen``: its signals in every step."""
         v = self._with(tune)
         xs = (k + jnp.arange(self.n_sub), jax.random.split(key, self.n_sub))
 
@@ -262,12 +264,12 @@ class FDMSource:
             carry, (_, _, out) = closed_step(
                 v, self.env, controller, every, self.dt, frame, carry, (x[0], cmd, x[1]), lock
             )
-            return carry, (out, contact_peaks(out))
+            return carry, (out, contact_peaks(out), carry[4])
 
-        carry, (outs, peaks) = jax.lax.scan(body, (s, sensed, memory, u, debug), xs)
+        carry, (outs, peaks, seen) = jax.lax.scan(body, (s, sensed, memory, u, debug), xs)
         out = jax.tree.map(lambda x: x[-1], outs)
         out["peaks"] = jax.tree.map(lambda x: jnp.max(x, axis=0), peaks)
-        return carry, out
+        return carry, out, seen
 
     def _step_code(self, cmd: Command, key) -> dict:
         """One frame flown by the flight code. If it fails, the built-in controller flies the
@@ -310,9 +312,9 @@ class FDMSource:
         before = self.state
         try:
             if c.jax.outside:
-                carry, out = self._fly_outside(c, cmd, key)
+                carry, out, seen = self._fly_outside(c, cmd, key)
             else:
-                carry, out = self._closed(
+                carry, out, seen = self._closed(
                     c.jax, c.every, self.tune, self.state, self._sensed, self._memory, self._u,
                     self._debug, jnp.asarray(self._k % c.every), cmd,
                     jnp.asarray(self.surroundings), lock, key,
@@ -324,12 +326,22 @@ class FDMSource:
             c.debug = np.asarray(self._debug)
             if not np.isfinite(new_u).all():
                 raise CodeError("the command is not a number")
+            self.seen = before.t, seen
         except Exception as e:  # noqa: BLE001 - whatever the controller does while it is traced
             c.fail(str(e) if isinstance(e, CodeError) else f"{type(e).__name__}: {e}"[:2000])
             self.state = before
             self.state, out = self._step(self.tune, before, cmd, key)
         self._k += self.n_sub
         return out
+
+    def signals(self, displays: list[dict]) -> tuple[np.ndarray, list[np.ndarray]] | None:
+        """What some displays showed in every physics step of the last frame: times, and per
+        display (steps, values). None: the diagram didn't fly."""
+        if self.seen is None:
+            return None
+        t0, seen = jax.device_get(self.seen)
+        t = float(t0) + self.dt * np.arange(len(seen))
+        return t, [seen[:, d["at"] : d["at"] + d["n"]] for d in displays]
 
     def _fly_outside(self, c: FlightDiagram, cmd, key):
         now = (self.state, self._sensed, self._memory, self._u, self._debug)
@@ -469,6 +481,7 @@ class FDMSource:
         )
 
     def step(self, control: ControlFrame, frame_dt: float, advance: bool = True) -> dict:
+        self.seen = None
         cmd = self.make_command(control)
         self._key, k = jax.random.split(self._key)
         code = self.code

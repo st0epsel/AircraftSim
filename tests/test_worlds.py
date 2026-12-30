@@ -18,6 +18,7 @@ from aircraftsim.sim.maps import WORLDS
 from aircraftsim.sim.obstacles import Box, Cylinder, ObstacleDetector
 from aircraftsim.sim.race import course_line, curvature
 from aircraftsim.viz.protocol import ControlFrame, VehicleInfo
+from aircraftsim.viz.recorder import load_log, read_meta
 
 POLE = next(o for o in WORLDS["flat"].obstacles if o.name == "flagpole")
 LEVEL = (1.0, 0.0, 0.0, 0.0)
@@ -288,8 +289,8 @@ def test_session_reports_a_strike_and_switches_worlds(tmp_path):
     hello = next(m for m in msgs if m["type"] == "hello")
     assert hello["world"]["name"] == "gates" and len(hello["world"]["gates"]) == 6
     assert next(m for m in msgs if m["type"] == "frame")["crash"] is None
-    s.recorder._fh.flush()
-    header = json.loads(s.recorder.path.read_text().splitlines()[0])["meta"]
+    assert read_meta(s.recorder.path)["world"].keys() == {"name", "title", "version"}
+    header = load_log(s.recorder.path)["meta"]  # while it is still being written
     assert header["world"]["name"] == "gates" and len(header["world"]["gates"]) == 6
     s.handle({"type": "world", "name": "nowhere"})
     assert s.world.name == "gates"

@@ -36,7 +36,7 @@ An aircraft has a list of **control setups**, one of them the default. A setup s
 
 An aircraft can have any number of each, for example a gentle and an aggressive direct one.
 
-**Controllers are shared, values belong to the aircraft.** A setup stores which controller it uses, the values that differ from the controller's own, the changed cells of the table, and the routing of the transmitter's channels. One file can so fly many aircraft with different values, and changing the file changes all of them. Copying an aircraft copies its setups.
+**Controllers are shared, values belong to the aircraft.** A setup stores which controller it uses, the values that differ from the controller's own, the changed cells of the table, the routing of the transmitter's channels, and how the [displays](block-diagrams.md#9-displays) are arranged (`board`: order and curves). One file can so fly many aircraft with different values, and changing the file changes all of them. Copying an aircraft copies its setups.
 
 An aircraft keeps its setups in `aircraft.json`. (Files `hangar/setups/<name>.json` are from before the aircraft that come with the program could be changed. They are still read, and move into the aircraft's folder with its first change.)
 
@@ -91,6 +91,7 @@ Left out: the shift of the centre of gravity, and the changed airflow around the
 |---|---|---|
 | One model with any number of motors, wing optional | done for all aircraft (tested against both old models) | the versions in Python keep the old models, as a reference for tests |
 | Setups as diagrams, three of them ready-made; values and routing per aircraft | done (tested) | — |
+| Order and curves of the [displays](block-diagrams.md#9-displays), per setup | done (tested) | — |
 | Hover, transition and wing flight | done (tested with a winged quad and a tiltrotor) | controller for aircraft that stand on their tail: open |
 | ArduPilot's QuadPlane | done; both examples flown with the real firmware on the PC | on a flight controller: open |
 | Tilt mounts | done (tested) | moving centre of gravity: open |

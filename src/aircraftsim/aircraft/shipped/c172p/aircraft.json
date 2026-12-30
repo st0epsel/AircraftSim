@@ -3,6 +3,8 @@
  "name": "c172p",
  "title": "Cessna 172P (JSBSim aero tables)",
  "description": "Four-seat light aircraft in full size. Heavy and stable, needs a long take-off run.",
+ "type": "",
+ "figures": [],
  "color": "#e8e8e8",
  "source": {
   "files": [],
@@ -14,7 +16,7 @@
   {
    "name": "Wing",
    "role": "wing",
-   "mass": 77.0,
+   "mass": 141.4636,
    "hollow": true,
    "material": "",
    "density": null,
@@ -28,7 +30,7 @@
   {
    "name": "Tail",
    "role": "tail",
-   "mass": 8.4,
+   "mass": 27.32045,
    "hollow": true,
    "material": "",
    "density": null,
@@ -42,7 +44,7 @@
   {
    "name": "Fin",
    "role": "fin",
-   "mass": 5.6,
+   "mass": 2.4,
    "hollow": true,
    "material": "",
    "density": null,
@@ -56,7 +58,7 @@
   {
    "name": "Fuselage",
    "role": "fuselage",
-   "mass": 84.0,
+   "mass": 36.0,
    "hollow": true,
    "material": "",
    "density": null,
@@ -70,7 +72,7 @@
   {
    "name": "Aileron left",
    "role": "surface",
-   "mass": 2.8,
+   "mass": 5.14413,
    "hollow": true,
    "material": "",
    "density": null,
@@ -84,7 +86,7 @@
   {
    "name": "Aileron right",
    "role": "surface",
-   "mass": 2.8,
+   "mass": 5.14413,
    "hollow": true,
    "material": "",
    "density": null,
@@ -98,7 +100,7 @@
   {
    "name": "Flap left",
    "role": "surface",
-   "mass": 2.8,
+   "mass": 5.14413,
    "hollow": true,
    "material": "",
    "density": null,
@@ -112,7 +114,7 @@
   {
    "name": "Flap right",
    "role": "surface",
-   "mass": 2.8,
+   "mass": 5.14413,
    "hollow": true,
    "material": "",
    "density": null,
@@ -126,7 +128,7 @@
   {
    "name": "Elevator",
    "role": "surface",
-   "mass": 2.8,
+   "mass": 9.10682,
    "hollow": true,
    "material": "",
    "density": null,
@@ -140,7 +142,7 @@
   {
    "name": "Rudder",
    "role": "surface",
-   "mass": 2.8,
+   "mass": 1.2,
    "hollow": true,
    "material": "",
    "density": null,
@@ -154,7 +156,7 @@
   {
    "name": "Nose wheel",
    "role": "wheel",
-   "mass": 8.4,
+   "mass": 12.0,
    "hollow": false,
    "material": "",
    "density": null,
@@ -168,7 +170,7 @@
   {
    "name": "Main wheel left",
    "role": "wheel",
-   "mass": 8.4,
+   "mass": 12.0,
    "hollow": false,
    "material": "",
    "density": null,
@@ -182,7 +184,7 @@
   {
    "name": "Main wheel right",
    "role": "wheel",
-   "mass": 8.4,
+   "mass": 12.0,
    "hollow": false,
    "material": "",
    "density": null,
@@ -367,28 +369,28 @@
    "follows": null
   },
   {
-   "id": "rest",
-   "kind": "weight",
-   "name": "Structure and equipment",
-   "mass": 495.74366,
+   "id": "load",
+   "kind": "ballast",
+   "name": "Crew and fuel",
+   "mass": 438.67635,
    "pos": [
-    -2.08689,
-    -0.05857,
-    0.07177
+    -1.9443,
+    0.0,
+    0.12
    ],
    "size": [
-    2.77458,
-    4.82244,
-    0.71485
+    0.9,
+    0.7,
+    0.7
    ],
    "rot": [
-    -0.54614,
-    29.60562,
-    0.09279
+    0.0,
+    0.0,
+    0.0
    ],
    "data": {},
    "color": "",
-   "source": "what is missing to weight, balance and inertia of the original",
+   "source": "chosen for weight and balance of the original",
    "weighs": true,
    "airflow": null,
    "propeller": null,

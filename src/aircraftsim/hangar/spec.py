@@ -27,11 +27,10 @@ from .stl import AXES, UNITS, Mesh
 
 Vec3 = tuple[float, float, float]
 Role = Literal["wing", "tail", "fin", "surface", "fuselage", "wheel", "skid", "pin", "other"]
-# "weight" has no shape: structure, wiring, glue; its size only says how far it is spread.
 # "camera" is the one on board (view "Cockpit"), "chase" the place the view "Follow" looks from.
 PartKind = Literal[
     "battery", "esc", "motor", "thruster", "servo", "receiver", "ballast", "light", "camera",
-    "chase", "tilt", "weight",
+    "chase", "tilt",
 ]  # fmt: skip
 #: What can be shown about an aircraft (``aircraft.entry_stats``, ``menu.js``)
 Figure = Literal[
@@ -226,6 +225,13 @@ class Route(Model):
 _DIAGRAM = r"^(ready/(stabilised|direct|code)|(own|example)/[a-z0-9][a-z0-9_-]{0,47})$"
 
 
+class Board(Model):
+    """How the displays of a block diagram are arranged in flight."""
+
+    order: list[str] = Field([], max_length=300)  # blocks; others follow as they are drawn
+    plots: list[str] = Field([], max_length=300)  # those with a curve, which is recorded, too
+
+
 class Setup(Model):
     """A control setup (docs/concepts/control-setups.md). It names its controller and holds the
     values of this aircraft; the controller itself is shared."""
@@ -242,6 +248,7 @@ class Setup(Model):
     table: dict[str, dict[str, Annotated[float, Field(ge=-180, le=180)]]] = {}
     channels: dict[str, Route] = {}  # function -> channel, where it differs from the usual one
     names: dict[str, Annotated[str, Field(max_length=30)]] = {}  # of the free functions
+    board: Board = Board()  # the displays in flight
 
     @model_validator(mode="before")
     @classmethod
@@ -554,19 +561,14 @@ def load(name: str) -> Spec:
     return spec.model_copy(update={"format": 6}) if old < 6 else spec
 
 
-#: Blocks that this program made for the rest of the weight, not things the user put there.
-_REST = re.compile(r"rest\d*")
-
-
 def _found_by_itself(raw: dict) -> dict:
     """Format 5 to 6: "not in the airflow" was where the switch of a component stood by itself, so
-    it becomes "automatic". What made up for missing weight is only a weight now."""
+    it becomes "automatic". One block that stands for the whole structure stays out: it is as
+    large as the published inertia asks for."""
     raw = json.loads(json.dumps(raw))
     for p in raw.get("parts", []):
-        p["airflow"] = p.get("airflow") or None
-        rest = _REST.fullmatch(str(p.get("id"))) or p.get("name") == "Frame and electronics"
-        if p.get("kind") == "ballast" and rest and not p["airflow"]:
-            p["kind"] = "weight"
+        stands = p.get("id") == "rest" and p.get("name") == "Structure and equipment"
+        p["airflow"] = p.get("airflow") or (False if stands else None)
     return raw
 
 

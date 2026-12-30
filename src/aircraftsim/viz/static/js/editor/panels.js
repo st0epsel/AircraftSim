@@ -1,6 +1,6 @@
 // The steps of the editor. Each one fills the panel on the right; `ed` is the Editor.
 import { api } from "../api.js";
-import { FIGURES, PRESETS, TYPES, needs, suits } from "../figures.js";
+import { FIGURES, PRESETS as BY_TYPE, TYPES, needs, suits } from "../figures.js";
 import { grip } from "../sorting.js";
 import { COLORS, legend, lineChart, table } from "./chart.js";
 import { Form, button, gram, h, metre, section } from "./forms.js";
@@ -14,7 +14,7 @@ const ROLES = [["wing", "Wing"], ["tail", "Horizontal tail"], ["fin", "Fin, wing
   ["wheel", "Wheel"], ["skid", "Skid"], ["pin", "Hinge pin (no weight)"], ["other", "Other"]];
 const AXES = [["+x", "+X"], ["-x", "−X"], ["+y", "+Y"], ["-y", "−Y"], ["+z", "+Z"], ["-z", "−Z"]];
 const KINDS = { battery: ["Battery", "batteries"], esc: ["ESC", "escs"], motor: ["Motor", "motors"], thruster: ["Thrust unit", "other"], servo: ["Servo", "servos"], tilt: ["Tilt mount", "servos"], receiver: ["Receiver", "other"],
-  light: ["Light", "other"], camera: ["FPV camera", "other"], chase: ["Following camera", "other"], ballast: ["Ballast", "other"], weight: ["Weight only", "other"] };
+  light: ["Light", "other"], camera: ["FPV camera", "other"], chase: ["Following camera", "other"], ballast: ["Ballast", "other"] };
 const pct = (x) => `${(100 * x).toFixed(0)} %`;
 
 // ------------------------------------------------------------------------------- 1 import
@@ -53,7 +53,7 @@ function typeRows(ed, f) {
   const now = () => ed.doc.type || "", fits = suits(ed.state);
   const type = f.select({ label: "Type", key: "type", hint: "Which key figures the overview shows, and where the aircraft is listed. What it can do follows from its parts",
     options: [["", `Automatic (${TYPES[fits]})`], ...Object.entries(TYPES)], get: now,
-    set: (v, d) => { d.type = v; if (v === "custom" && !(d.figures || []).length) d.figures = [...PRESETS[fits]]; setTimeout(() => ed.render()); } });
+    set: (v, d) => { d.type = v; if (v === "custom" && !(d.figures || []).length) d.figures = [...BY_TYPE[fits]]; setTimeout(() => ed.render()); } });
   const out = [type];
   if (now() && now() !== "custom" && now() !== fits) out.push(h("p", { class: "hint", text: `Its parts make it a ${TYPES[fits].toLowerCase()} aircraft. Figures that don't exist for it are left out.` }));
   if (now() !== "custom") return out;
@@ -223,13 +223,11 @@ function partDetails(ed, f, p) {
     p.kind === "tilt" ? null : f.select({ label: "Type", key: `${id} type`, options: () => (names.some(([v]) => v === now().name) ? names : [[now().name, `${now().name} (own)`], ...names]), get: () => now().name,
       set: (v, d) => { const e = kinds.find((x) => x.name === v); if (e) Object.assign(inDoc(d), JSON.parse(JSON.stringify({ name: e.name, mass: e.mass, size: e.size, data: e.data || {}, color: e.color || "", source: e.source || "" }))); } }),
     p.kind === "chase" ? null : f.number({ label: "Weight", unit: "g", key: `${id} mass`, scale: 1000, digits: 1, min: 0, get: () => now().mass, set: (v, d) => { inDoc(d).mass = v; } }),
-    ["ballast", "weight", "tilt", "motor", "thruster"].includes(p.kind) ? f.text({ label: "Name", key: `${id} name`, max: 60, get: () => now().name, set: (v, d) => { inDoc(d).name = v; } }) : null,
+    ["ballast", "tilt", "motor", "thruster"].includes(p.kind) ? f.text({ label: "Name", key: `${id} name`, max: 60, get: () => now().name, set: (v, d) => { inDoc(d).name = v; } }) : null,
     axis("Behind the nose", 0, -1), axis("To the right", 1, 1), axis("Up", 2, -1),
     ...(p.kind === "chase" ? [] : counts(f, id, now, inDoc, false)),
-    ...(["chase", "weight"].includes(p.kind) ? [] : inAirflow(ed, f, p, now, inDoc)),
-    ["ballast", "weight"].includes(p.kind) ? h("label", { class: "chk", title: "For wiring, glue, structure: it is never drawn in flight and never in the airflow" }, h("input", { type: "checkbox", checked: p.kind === "weight", disabled: ed.readonly, onchange: (e) => ed.onlyWeight(id, e.target.checked) }), " Weight only, without a shape") : null,
-    p.kind === "weight" ? h("p", { class: "hint", text: "The size says how far the weight is spread. Only the inertia uses it." }) : null);
-  const sizes = h("div", {}, h("h4", { text: p.kind === "weight" ? "Spread over" : "Size" }), ...[["Length", 0], ["Width", 1], ["Height", 2]].map(([label, i]) => f.number({ label, unit: "mm", key: `${id} size`, scale: 1000, digits: 1, min: 0.1, get: () => now().size[i], set: (v, d) => { inDoc(d).size[i] = v; } })));
+    ...(p.kind === "chase" ? [] : inAirflow(ed, f, p, now, inDoc)));
+  const sizes = h("div", {}, h("h4", { text: "Size" }), ...[["Length", 0], ["Width", 1], ["Height", 2]].map(([label, i]) => f.number({ label, unit: "mm", key: `${id} size`, scale: 1000, digits: 1, min: 0.1, get: () => now().size[i], set: (v, d) => { inDoc(d).size[i] = v; } })));
   if (p.kind !== "chase") box.append(sizes);
   if (["motor", "thruster", "servo"].includes(p.kind)) { const m = onMount(ed, f, id, now, inDoc); if (m) box.append(m); }
   if (p.kind === "tilt") box.append(...mountDetails(ed, f, id, now, inDoc));

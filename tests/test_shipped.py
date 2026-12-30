@@ -161,3 +161,29 @@ def test_twin_rudders_work_together():
         assert abs(yaw[zero + 1] - yaw[zero - 1]) > 0.005
     assert np.sign(left[k, -1, 5]) == np.sign(right[k, -1, 5])
     assert _partner(tables, "r1") == ("r2", -1) and _partner(tables, "a1") == ("a2", 1)
+
+
+def test_type_only_chooses_what_is_shown(tmp_path):
+    """The type that fits follows from the parts; choosing another one changes no flight."""
+    from aircraftsim.aircraft import entry_stats, lookup, suits
+    from aircraftsim.hangar import build, spec
+
+    old = spec.root()
+    spec.set_root(tmp_path / "hangar")
+    try:
+        want = {"pylon_racer": "fixed_wing", "quad_x250": "drone", "tiltrotor": "hybrid",
+                "winged_quad": "hybrid"}  # fmt: skip
+        for name, type_ in want.items():
+            e = lookup(name)
+            stats = entry_stats(e)
+            assert suits(e) == spec.load(name).suits == type_ and e.extra["type"] == ""
+            assert ("span" in stats) == (type_ != "drone")
+            assert ("diagonal" in stats) == (type_ != "fixed_wing")
+            assert 0.2 < stats["thrust_to_weight"] < 20
+        s, same = spec.load("quad_x250"), build.same_aircraft("quad_x250")
+        spec.save(s.model_copy(update={"type": "custom", "figures": ["rotors", "mass"]}))
+        assert build.same_aircraft("quad_x250") == same  # nothing to build again
+        e = lookup("quad_x250")
+        assert e.extra["figures"] == ["rotors", "mass"] and suits(e) == "drone"
+    finally:
+        spec.set_root(old)

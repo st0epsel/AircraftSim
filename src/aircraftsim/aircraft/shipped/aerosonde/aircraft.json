@@ -3,6 +3,8 @@
  "name": "aerosonde",
  "title": "Aerosonde UAV (Beard & McLain)",
  "description": "Long-endurance survey drone with a slender wing and a tricycle gear. Steady and efficient; lands fast for its size.",
+ "type": "",
+ "figures": [],
  "color": "#d9534f",
  "source": {
   "files": [],
@@ -14,7 +16,7 @@
   {
    "name": "Wing",
    "role": "wing",
-   "mass": 0.8,
+   "mass": 0.88682,
    "hollow": true,
    "material": "",
    "density": null,
@@ -28,7 +30,7 @@
   {
    "name": "Tail",
    "role": "tail",
-   "mass": 0.075,
+   "mass": 0.045,
    "hollow": true,
    "material": "",
    "density": null,
@@ -42,7 +44,7 @@
   {
    "name": "Fin",
    "role": "fin",
-   "mass": 0.05,
+   "mass": 0.2058,
    "hollow": true,
    "material": "",
    "density": null,
@@ -56,7 +58,7 @@
   {
    "name": "Fuselage",
    "role": "fuselage",
-   "mass": 0.75,
+   "mass": 0.53783,
    "hollow": true,
    "material": "",
    "density": null,
@@ -70,7 +72,7 @@
   {
    "name": "Aileron left",
    "role": "surface",
-   "mass": 0.02,
+   "mass": 0.02217,
    "hollow": true,
    "material": "",
    "density": null,
@@ -84,7 +86,7 @@
   {
    "name": "Aileron right",
    "role": "surface",
-   "mass": 0.02,
+   "mass": 0.02217,
    "hollow": true,
    "material": "",
    "density": null,
@@ -98,7 +100,7 @@
   {
    "name": "Flap left",
    "role": "surface",
-   "mass": 0.02,
+   "mass": 0.02217,
    "hollow": true,
    "material": "",
    "density": null,
@@ -112,7 +114,7 @@
   {
    "name": "Flap right",
    "role": "surface",
-   "mass": 0.02,
+   "mass": 0.02217,
    "hollow": true,
    "material": "",
    "density": null,
@@ -126,7 +128,7 @@
   {
    "name": "Elevator",
    "role": "surface",
-   "mass": 0.02,
+   "mass": 0.012,
    "hollow": true,
    "material": "",
    "density": null,
@@ -140,7 +142,7 @@
   {
    "name": "Rudder",
    "role": "surface",
-   "mass": 0.02,
+   "mass": 0.08232,
    "hollow": true,
    "material": "",
    "density": null,
@@ -154,7 +156,7 @@
   {
    "name": "Nose wheel",
    "role": "wheel",
-   "mass": 0.06,
+   "mass": 0.12,
    "hollow": false,
    "material": "",
    "density": null,
@@ -168,7 +170,7 @@
   {
    "name": "Main wheel left",
    "role": "wheel",
-   "mass": 0.06,
+   "mass": 0.12,
    "hollow": false,
    "material": "",
    "density": null,
@@ -182,7 +184,7 @@
   {
    "name": "Main wheel right",
    "role": "wheel",
-   "mass": 0.06,
+   "mass": 0.12,
    "hollow": false,
    "material": "",
    "density": null,
@@ -434,28 +436,28 @@
    "follows": null
   },
   {
-   "id": "rest",
-   "kind": "weight",
-   "name": "Structure and equipment",
-   "mass": 5.555,
+   "id": "load",
+   "kind": "ballast",
+   "name": "Payload and electronics",
+   "mass": 5.31155,
    "pos": [
-    -0.76062,
+    -0.7341,
     0.0,
-    -0.00091
+    -0.003
    ],
    "size": [
-    0.73036,
-    0.3651,
-    0.16829
+    0.2,
+    0.09,
+    0.07
    ],
    "rot": [
-    -0.00017,
-    -28.83869,
-    -0.00004
+    0.0,
+    0.0,
+    0.0
    ],
    "data": {},
    "color": "",
-   "source": "what is missing to weight, balance and inertia of the original",
+   "source": "chosen for weight and balance of the original",
    "weighs": true,
    "airflow": null,
    "propeller": null,

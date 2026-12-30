@@ -29,7 +29,7 @@ The whole diagram runs at **one rate**, a whole fraction of the physics rate, as
 | Signals | join, split |
 | Controllers | the built-in controller, the table *sticks to outputs*, files with flight code |
 | Your functions | everything in `controllers/blocks/` |
-| Outputs | motors and surfaces, torque, sticks: **exactly one** per diagram; scopes, up to 16 values |
+| Outputs | motors and surfaces, torque, sticks: **exactly one** per diagram; scopes, up to 16 values; displays, up to 64 values together (section 9) |
 
 Formulas, with `x` the input, `T` the time between updates:
 
@@ -104,13 +104,33 @@ Every diagram has a mark: *differentiable* or *not differentiable*. Both fly equ
  "lines": [["imu_1", "gyro", "gain_1", "x"]]}
 ```
 
+A line that is led around something has its points in an optional list `"routes": [["gain_1", "x", [[320, 80], [410, 80]]]]`: block and input that the line leads to, then up to 12 points. It only concerns the canvas.
+
 `set` is what changes the form of a block (number of inputs, which file), `values` are its constants. **Constants never need compiling again; `set` and lines do.** A setup of an aircraft keeps its own constants under `<block>.<name>`; those in the file are for everyone else.
 
 **Ready-made diagrams.** *Stabilised*, *direct* and *code* aren't kept as files. They are drawn from the aircraft, and fly on the short way they always did, bit for bit as before. When one is changed, it is saved as a diagram of your own. This then runs block by block: the built-in controller's outputs go through *all outputs* and its limits once more, which changes them by less than 1 % of the travel, and only near the end stops.
 
 **What can't fly on a real aircraft** is marked on the canvas: true readings, course and obstacles. Every ready-made block has a fixed size, a fixed rate, a reset and no hidden state, so that each can get a twin in C++.
 
-## 9. When something fails
+**Lines on the canvas.** The dot in the middle of a line is a handle: drag it, and the line runs through that point. The handle stays, and a new one appears on each side of it, up to 12 per line. A double-click on a used handle takes it out again. Click on a line to select it; the page on the right then shows where it leads, its size and its value in flight. *Straighten* takes out all its handles. A line is removed only with *Del* while it is selected, with *Remove* on that page, or by pulling its end off the input. If the blocks at both ends are moved together, the handles go along.
+
+## 9. Displays
+
+A **display** block shows a signal of any size on a board at the left edge in flight. The board is only there if the diagram that flies has a display. The flight view gets narrower, so nothing is covered, and *Constants* can stay open at the right. An arrow folds the board away to a narrow strip.
+
+| Setting | Meaning |
+|---|---|
+| Name, unit, decimals | how the numbers are written; they change 10 times a second so that they can be read |
+| Names of the values | for example `roll, pitch, yaw`; without them the values are numbered |
+| Values per second in the log | 30 to begin with; from 1 to the rate of the diagram |
+
+Changing a setting never compiles again. The displays stand above each other as they are drawn, until one is moved by its grip. The curve button of a display switches on a curve of its last 10 s. Order and curves are saved per aircraft and per [control setup](control-setups.md#3-setups).
+
+**What has a curve is recorded, too**, in the same file as the flight, at the display's own rate. Above 60 per second these are real samples: every physics step is available, not only the pictures. It starts and ends with the curve button, also while the board is folded away. If recording is off, nothing is saved, and the board says so. `load_signals` in [viz/recorder.py](../../src/aircraftsim/viz/recorder.py) reads the values back.
+
+If the diagram fails and the built-in controller flies, or if no line leads to a display, it shows "–".
+
+## 10. When something fails
 
 A diagram with an error can be saved, but doesn't fly: the block says what is wrong, and the built-in controller flies with the pilot's sticks. The same happens when a function fails in flight, gives a value that isn't a number, or takes too long ([who flies](signal-channels.md#5-who-flies)).
 
@@ -122,5 +142,7 @@ A diagram with an error can be saved, but doesn't fly: the block says what is wr
 | Functions in JAX, Python, C++ | done (tested) | — |
 | Noise, bias, delay and rate of sensors | done (tested) | vibration, drift, slowly wandering GPS: open |
 | Differentiable mark | done (tested) | — |
+| Lines led through handles | done (tested) | — |
+| Displays, their curves and their log | done (tested) | curves on the Analyze page; displays without a diagram of your own |
 | Several rates in one diagram; diagrams as blocks | — | open |
 | Export to C++ for ArduPilot | — | open, prepared for (section 8) |

@@ -3,6 +3,8 @@
  "name": "flying_wing",
  "title": "Flying wing 1.24 m, elevons, pusher (CFD + VLM)",
  "description": "Tailless foam wing with elevons and a pusher propeller. Hand-launched, lands on its belly.",
+ "type": "",
+ "figures": [],
  "color": "#e8a33d",
  "source": {
   "files": [],
@@ -14,7 +16,7 @@
   {
    "name": "Wing",
    "role": "wing",
-   "mass": 0.125,
+   "mass": 0.075,
    "hollow": true,
    "material": "",
    "density": null,
@@ -28,7 +30,7 @@
   {
    "name": "Elevon left",
    "role": "surface",
-   "mass": 0.01,
+   "mass": 0.006,
    "hollow": true,
    "material": "",
    "density": null,
@@ -42,7 +44,7 @@
   {
    "name": "Elevon right",
    "role": "surface",
-   "mass": 0.01,
+   "mass": 0.006,
    "hollow": true,
    "material": "",
    "density": null,
@@ -56,7 +58,7 @@
   {
    "name": "Winglet left",
    "role": "fin",
-   "mass": 0.004,
+   "mass": 0.05503,
    "hollow": true,
    "material": "",
    "density": null,
@@ -70,7 +72,7 @@
   {
    "name": "Winglet right",
    "role": "fin",
-   "mass": 0.004,
+   "mass": 0.05503,
    "hollow": true,
    "material": "",
    "density": null,
@@ -84,7 +86,7 @@
   {
    "name": "Pod",
    "role": "fuselage",
-   "mass": 0.02,
+   "mass": 0.012,
    "hollow": true,
    "material": "",
    "density": null,
@@ -336,28 +338,28 @@
    "follows": null
   },
   {
-   "id": "rest",
-   "kind": "weight",
-   "name": "Structure and equipment",
-   "mass": 0.439,
+   "id": "load",
+   "kind": "ballast",
+   "name": "Electronics",
+   "mass": 0.40293,
    "pos": [
-    -0.25521,
+    -0.2053,
     0.0,
-    0.09817
+    0.11
    ],
    "size": [
-    0.49613,
-    0.99256,
-    0.03633
+    0.06,
+    0.035,
+    0.03
    ],
    "rot": [
-    -0.0,
-    -8.54565,
-    0.00002
+    0.0,
+    0.0,
+    0.0
    ],
    "data": {},
    "color": "",
-   "source": "what is missing to weight, balance and inertia of the original",
+   "source": "chosen for weight and balance of the original",
    "weighs": true,
    "airflow": null,
    "propeller": null,

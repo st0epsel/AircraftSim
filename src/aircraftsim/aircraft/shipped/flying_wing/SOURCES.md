@@ -12,12 +12,12 @@ Written by `tools/make_editable.py` from the same aircraft in Python, which stay
 | | in Python | here |
 |---|---|---|
 | Weight [kg] | 0.85 | 0.85 |
-| Inertia Jx [kg m²] | 0.05747 | 0.05747 |
-| Inertia Jy [kg m²] | 0.01706 | 0.01706 |
-| Inertia Jz [kg m²] | 0.07295 | 0.07295 |
-| Angle of attack in level flight at 14 m/s [°] | 3.281 | 3.212 |
-| Throttle at 14 m/s [%] | 55.59 | 55.43 |
-| Angle of attack in level flight at 12 m/s [°] | 5.926 | 5.783 |
-| Throttle at 12 m/s [%] | 52.69 | 52.31 |
-| Angle of attack in level flight at 15 m/s [°] | 2.11 | 2.068 |
-| Throttle at 15 m/s [%] | 58.84 | 58.75 |
+| Inertia Jx [kg m²] | 0.05747 | 0.05683 |
+| Inertia Jy [kg m²] | 0.01706 | 0.01578 |
+| Inertia Jz [kg m²] | 0.07295 | 0.06735 |
+| Angle of attack in level flight at 14 m/s [°] | 3.281 | 3.178 |
+| Throttle at 14 m/s [%] | 55.59 | 55.35 |
+| Angle of attack in level flight at 12 m/s [°] | 5.926 | 5.694 |
+| Throttle at 12 m/s [%] | 52.69 | 52.08 |
+| Angle of attack in level flight at 15 m/s [°] | 2.11 | 2.05 |
+| Throttle at 15 m/s [%] | 58.84 | 58.72 |

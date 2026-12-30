@@ -1,5 +1,5 @@
 // The key figures of an aircraft in the overview. Its type only chooses which ones are shown; what
-// it can do follows from its parts (docs/concepts/aircraft-editor.md, section 1).
+// it can do follows from its parts (docs/concepts/aircraft-editor.md, section 9).
 const mass = (kg) => (kg < 1 ? `${(kg * 1000).toFixed(0)} g` : `${kg.toFixed(kg < 100 ? 1 : 0)} kg`);
 const size = (m) => (m < 1 ? `${(m * 100).toFixed(0)} cm` : `${m.toFixed(2)} m`);
 

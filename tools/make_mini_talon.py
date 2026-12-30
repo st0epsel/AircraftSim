@@ -280,7 +280,7 @@ def main():
         part("s3", "servo", servo, at(-0.31, -0.06, -0.035)),
         part("s4", "servo", servo, at(-0.31, 0.06, -0.035)),
         camera("fpv", "19 mm", at(0.40, 0, 0.0)),
-        importer.new_part("rest", "weight", {
+        importer.new_part("rest", "ballast", {
             "name": "Autopilot, GPS, wiring, glue", "mass": 0.15, "size": (0.08, 0.04, 0.02),
             "data": {}, "source": "own guess, so that the total is within the usual range"},
             at(0.0, 0, 0.03)),

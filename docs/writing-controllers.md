@@ -142,7 +142,7 @@ The files [quad_rate.py](../src/aircraftsim/control/examples/quad_rate.py) and [
 
 On a fixed-wing aircraft the effect of the surfaces grows with the square of the airspeed. [wing_hold.cpp](../src/aircraftsim/control/examples/wing_hold.cpp) therefore scales its gains with `(cruise / v)²`. Set `cruise` to the cruise speed of your aircraft.
 
-Recorded flights are in `logs/*.jsonl`, 30 lines per second, with your values under `code` → `debug`.
+Recorded flights are in `logs/*.jsonl.gz`, up to 30 lines per second, with your values under `code` → `debug`. `load_log` in `aircraftsim.viz.recorder` reads the track, `gzip.open(path, "rt")` gives the lines themselves.
 
 ## 7. Training a neural network
 
@@ -326,7 +326,7 @@ Every control setup is a **block diagram**: signals come in on the left, blocks 
 ### 10.1 The first one
 
 1. *Controls* → **+ Own diagram** → *New one* (the built-in controller as a start) or an example: *Quad, rates (Acro)*, *Wing leveller*.
-2. **Open the diagram.** Drag a block from the list on the left, or double-click on the canvas and type its name. Pull a line from an output, on the right side of a block, to an input, on the left side of another. A click on the dot in the middle of a line removes it.
+2. **Open the diagram.** Drag a block from the list on the left, or double-click on the canvas and type its name. Pull a line from an output, on the right side of a block, to an input, on the left side of another. A click on a line selects it; *Del* or *Remove* on the right takes it away. Drag the dot in its middle to lead it around other blocks: each dot you use gets a new one on both sides, up to 12, and a double-click takes a dot out again.
 3. A click on a block shows its settings and constants on the right. Problems appear at the top; a click on them leads to the block.
 4. **Save and fly it.** The first time takes a few seconds, because the diagram is compiled. In flight the numbers on the lines are the current values. A *Scope* block draws a curve of its signal.
 
@@ -370,6 +370,25 @@ def tilt(quat: 4):
 
 The canvas and the list of setups say whether a diagram is **differentiable**. This matters only for training with gradients (section 7), not for flying. A click shows which blocks are the reason. C++ never is; a Python function is if JAX can run it, which is tried out. For training, `aircraftsim.control.diagram.controller("own/my_diagram", vehicle, hz)` gives a `JaxController` for `rollout`; its constants are in `.values`.
 
-### 10.5 Later on a real aircraft
+### 10.5 Watching and recording values
+
+Put a **Display** block (group *Outputs*) into the diagram and lead a line to it. In flight its numbers stand on a board at the left. Give it a name, a unit and, for several values, names such as `roll, pitch, yaw`. On the board you can sort the displays with their grips ≡ and switch on a curve of the last 10 s. This is kept for each aircraft and control setup.
+
+While its curve is on, a display is also recorded in the flight's file, with 30 values per second unless the block says otherwise. Read them in Python:
+
+```python
+from aircraftsim.viz.recorder import load_signals
+
+
+def turn_rate(path, display="display_1"):
+    """Largest value of one display in a recorded flight, and when it was."""
+    s = load_signals(path)[display]  # s["title"], s["unit"], s["names"], s["rate"]
+    size = abs(s["x"]).max(axis=1)  # s["x"]: one row per time in s["t"]
+    return s["t"][size.argmax()], size.max()
+```
+
+The name in brackets is the block's id, which stays the same when you change its title. `load_signals(path).keys()` lists them.
+
+### 10.6 Later on a real aircraft
 
 There is no export to C++ yet. If you want to fly a diagram for real one day, avoid the blocks with a yellow mark (true readings, course, obstacles) and keep your own functions free of heap and hidden state (section 5).

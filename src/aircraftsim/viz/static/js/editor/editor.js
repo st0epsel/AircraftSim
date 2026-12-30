@@ -420,11 +420,6 @@ export class Editor {
     const m = id && this.doc.parts.find((x) => x.id === id), there = m && this.doc.parts.find((x) => x.kind === "tilt" && Math.abs(x.pos[1] + m.pos[1]) < 0.01 && Math.abs(x.pos[0] - m.pos[0]) < 0.01);
     return there ? there.id : null;
   }
-  // A thing with a shape, or only its weight.
-  onlyWeight(id, on) {
-    this.lastKey = null;
-    this.edit(`kind ${id}`, (d) => { const p = d.parts.find((x) => x.id === id); p.kind = on ? "weight" : "ballast"; if (on) p.airflow = null; }, { render: true });
-  }
   removePropeller(id) { this.sel = { type: "part", id }; this.edit(`remove ${id} prop`, (d) => { d.parts.find((p) => p.id === id).propeller = null; }, { render: true }); }
   // ids: all components in their new order
   orderParts(ids) {

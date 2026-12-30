@@ -196,8 +196,8 @@ def entry_stats(e: AircraftEntry) -> dict:
     """All key figures that exist for this aircraft (SI units)."""
     v = e.build()
     out = {"mass": float(v.mass)}
-    if hasattr(v, "top"):  # in the editor's format: with a full battery, standing still
-        out["thrust_to_weight"] = float(v.top.sum()) / (out["mass"] * 9.80665)
+    if e.extra.get("thrust"):  # in the editor's format: with a full battery, standing still
+        out["thrust_to_weight"] = e.extra["thrust"] / (out["mass"] * 9.80665)
     if e.hovers:
         own = hasattr(v, "lift")  # an aircraft in the editor's format
         rotors = int(round(float(v.lift.sum()))) if own else v.n_act
@@ -206,8 +206,8 @@ def entry_stats(e: AircraftEntry) -> dict:
             "diagonal": 2 * float(e.visual["arm"]),
             "rotor_diameter": float(e.visual["rotor_diameter"]),
             "rotors": rotors,
-            "thrust_to_weight": most / (out["mass"] * 9.80665),
         }
+        out.setdefault("thrust_to_weight", most / (out["mass"] * 9.80665))
     if e.glides:
         area, span = float(v.aero.S), float(v.aero.b)
         out |= {

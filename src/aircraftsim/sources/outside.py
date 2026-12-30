@@ -88,14 +88,15 @@ class OutsideFlight:
     def _finish(self, n, again, vectors, given, answer, k):
         d, tune, cmd, frame, key, now = self._parts(vectors, given)
         self._run(self.stages, now, d, tune, cmd, frame, answer)
+        seen = now[4]
         out, peaks = self._physics(n, now, tune, cmd, jax.random.fold_in(key, k))
         ask = self._run(0, now, d, tune, cmd, frame, None) if again else jnp.zeros(0)
-        return pack(now), ask, out, peaks
+        return pack(now), ask, out, peaks, seen
 
     def _coast(self, n, vectors, given, k):
         _, tune, cmd, _, key, now = self._parts(vectors, given)
         out, peaks = self._physics(n, now, tune, cmd, jax.random.fold_in(key, k))
-        return pack(now), out, peaks
+        return pack(now), out, peaks, now[4]
 
     def _physics(self, n, now, tune, cmd, key):
         """``n`` steps under the command that is held."""
@@ -115,17 +116,18 @@ class OutsideFlight:
     # ------------------------------------------------------------------ one frame
     def frame(self, code, now, given, k0: int, n_sub: int):
         """``n_sub`` physics steps, the first of them number ``k0`` since the diagram took over.
-        Returns the new ``now``, outputs and the highest contact loads."""
+        Returns the new ``now``, outputs with the highest contact loads, all signals per step."""
         given = self.pack(given)
         if self.last is not None and self.last[0] is now[0]:
             v = self.last[1]
         else:
             v = self.pack(now)
-        k, end, tops, out, ask = k0, k0 + n_sub, [], None, None
+        k, end, tops, seen, out, ask = k0, k0 + n_sub, [], [], None, None
         if k % self.every:
             n = min(self.every - k % self.every, n_sub)
-            v, out, top = self.coast(n, v, given, k)
+            v, out, top, x = self.coast(n, v, given, k)
             tops.append(top)
+            seen += [x] * n
             k += n
         while k < end:
             if ask is None:
@@ -134,14 +136,15 @@ class OutsideFlight:
                 v, ask = self.middle(stage, v, given, self._asked(code, stage - 1, ask, k))
             answer = self._asked(code, self.stages - 1, ask, k)
             n = min(self.every, end - k)
-            v, ask, out, top = self.finish(n, k + n < end, v, given, answer, k)
+            v, ask, out, top, x = self.finish(n, k + n < end, v, given, answer, k)
             tops.append(top)
+            seen += [x] * n
             k += n
         now = self.unpack(v)
         self.last = (now[0], v)
         peaks = [jax.device_get(t) for t in tops]
         out["peaks"] = jax.tree.map(lambda *x: np.max(np.stack(x), 0), *peaks)
-        return now, out
+        return now, out, np.stack([np.asarray(x) for x in seen])
 
     def _asked(self, code, stage: int, ask, k: int):
         """The answers of all programs of a stage."""

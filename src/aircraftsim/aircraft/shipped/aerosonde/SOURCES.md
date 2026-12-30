@@ -11,9 +11,9 @@ Written by `tools/make_editable.py` from the same aircraft in Python, which stay
 | | in Python | here |
 |---|---|---|
 | Weight [kg] | 11 | 11 |
-| Inertia Jx [kg m²] | 0.8244 | 0.8244 |
-| Inertia Jy [kg m²] | 1.135 | 1.135 |
-| Inertia Jz [kg m²] | 1.759 | 1.759 |
+| Inertia Jx [kg m²] | 0.8244 | 0.8132 |
+| Inertia Jy [kg m²] | 1.135 | 1.114 |
+| Inertia Jz [kg m²] | 1.759 | 1.811 |
 | Angle of attack in level flight at 25 m/s [°] | 3.14 | 3.047 |
 | Throttle at 25 m/s [%] | 78.09 | 78.09 |
 | Angle of attack in level flight at 21 m/s [°] | 5.302 | 5.142 |

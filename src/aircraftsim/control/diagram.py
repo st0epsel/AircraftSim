@@ -29,6 +29,8 @@ from .program import EXAMPLES, CodeError
 
 FORMAT = 1
 MAX_BLOCKS = 300
+MAX_HANDLES = 12  # per line
+MAX_SHOWN = 64  # values on the board in flight, over all displays
 IDENT = r"(own|example)/([a-z0-9][a-z0-9_-]{0,47})"
 READY = ("ready/stabilised", "ready/direct", "ready/code")
 
@@ -148,13 +150,40 @@ def checked(doc) -> dict:
     lines = [[str(x) for x in line] for line in doc.get("lines", ())]
     if any(len(x) != 4 for x in lines):
         raise ValueError("a line has four entries: block, output, block, input")
-    return {"format": FORMAT, "title": str(doc.get("title", ""))[:60], "rate": float(rate),
-            "seed": seed, "blocks": found, "lines": lines}  # fmt: skip
+    out = {"format": FORMAT, "title": str(doc.get("title", ""))[:60], "rate": float(rate),
+           "seed": seed, "blocks": found, "lines": lines}  # fmt: skip
+    if routes := _routes(doc.get("routes", ()), {(x[2], x[3]) for x in lines}):
+        out["routes"] = routes
+    return out
+
+
+def _routes(raw, inputs: set) -> list:
+    """The points that lines are led through: ``[block, input, [[x, y], ...]]``. Only the canvas
+    uses them."""
+    out, number = [], lambda x: isinstance(x, int | float) and not isinstance(x, bool)
+    for r in raw:
+        if not isinstance(r, list | tuple) or len(r) != 3 or not isinstance(r[2], list | tuple):
+            raise ValueError("a route has three entries: block, input, points")
+        to, points = (str(r[0]), str(r[1])), r[2]
+        if to not in inputs or to in {(x[0], x[1]) for x in out}:
+            raise ValueError(f"route to {'.'.join(to)}: there has to be one line, and one route")
+        if len(points) > MAX_HANDLES:
+            raise ValueError(f"route to {'.'.join(to)}: at most {MAX_HANDLES} points")
+        for p in points:
+            if not isinstance(p, list | tuple) or len(p) != 2:
+                raise ValueError(f"route to {'.'.join(to)}: a point needs two numbers")
+            if not all(number(x) and np.isfinite(x) for x in p):
+                raise ValueError(f"route to {'.'.join(to)}: a point needs two finite numbers")
+        if points:
+            out.append([*to, [[round(float(x), 1) for x in p] for p in points]])
+    return out
 
 
 def form(doc: dict) -> str:
-    """Everything that needs compiling when it changes: not the constants, places and titles."""
-    kept = [{k: b[k] for k in ("id", "type", "set")} for b in doc["blocks"]]
+    """Everything that needs compiling when it changes: not the constants, places and titles, nor
+    how a display writes its numbers."""
+    kept = [{"id": b["id"], "type": b["type"], "set": {} if b["type"] == "display" else b["set"]}
+            for b in doc["blocks"]]  # fmt: skip
     return json.dumps([doc["rate"], kept, sorted(doc["lines"])], sort_keys=True)
 
 
@@ -275,6 +304,9 @@ class Maker:
             self._table(node)
         elif kind == "scope":
             node.ins, node.title = [["x", ANY, 0.0]], node.title or "Scope"
+            node.size, node.run = (lambda n, last: {}), (lambda v, x, m, c: ({}, m))
+        elif kind == "display":  # read from the line that leads to it, see ``Built.displays``
+            node.ins, node.title = [["x", ANY, 0.0]], node.title or "Display"
             node.size, node.run = (lambda n, last: {}), (lambda v, x, m, c: ({}, m))
         elif kind in OUTPUTS:
             self._output(node, kind)
@@ -793,6 +825,22 @@ class Diagram(JaxController):
         return jnp.concatenate(seen) if seen else jnp.zeros(0)
 
 
+#: Settings of a display: title, start, choices, lowest, highest
+DISPLAY = {
+    "unit": ["Unit", "", None],
+    "decimals": ["Decimals", 2, None, 0, 6],
+    "names": ["Names of the values", "", None],
+    "rate": ["Values per second in the log", 30, None, 1, 10000],
+}
+
+
+def _between(x, low, high, usual):
+    try:
+        return min(max(float(x), low), high)
+    except ValueError:
+        return usual
+
+
 # --------------------------------------------------------------------------------- build
 @dataclass
 class Built:
@@ -829,6 +877,28 @@ class Built:
             node = self.nodes[b["id"]]
             for k, v in node.values.items():
                 self.put(f"{b['id']}.{k}", own.get(f"{b['id']}.{k}", b["values"].get(k, v[2])))
+
+    def displays(self, doc: dict) -> list[dict]:
+        """What the board shows in flight, from top to bottom as drawn. ``at``, ``n``: where its
+        values are among ``Diagram.debug``; n = 0: no line leads to it."""
+        if self.diagram is None:
+            return []
+        start, at = {}, 0
+        for b, o, n in self.diagram.plan.wires:
+            start[b, o] = at, n
+            at += n
+        out = []
+        blocks = [b for b in doc["blocks"] if b["type"] == "display"]
+        for b in sorted(blocks, key=lambda b: (b["at"][1], b["at"][0])):
+            s = {k: x[1] for k, x in DISPLAY.items()} | b["set"]
+            first, n = start.get(self.lines.get((b["id"], "x")), (0, 0))
+            out.append({
+                "block": b["id"], "title": b["title"] or b["id"], "unit": str(s["unit"])[:20],
+                "decimals": int(_between(s["decimals"], 0, 6, 2)),
+                "names": [x.strip()[:20] for x in str(s["names"]).split(",") if x.strip()][:n],
+                "rate": float(_between(s["rate"], 1, self.diagram.rate, 30)), "at": first, "n": n,
+            })  # fmt: skip
+        return out
 
     def ports(self) -> dict:
         """For the canvas: names and sizes of all ports, 0: open."""
@@ -896,6 +966,10 @@ def build(doc: dict, aircraft: Aircraft, values: dict | None = None, run: bool =
                for n in nodes.values() if n.type == "scope")  # fmt: skip
     if seen > N_DEBUG:
         bad("", f"the scopes show {seen} values, at most {N_DEBUG} are possible")
+    lit = [out.lines.get((n.id, "x")) for n in nodes.values() if n.type == "display"]
+    shown = sum(out.sizes.get(x) or 1 for x in lit if x)
+    if shown > MAX_SHOWN:
+        bad("", f"the displays show {shown} values, at most {MAX_SHOWN} are possible")
     if out.problems:
         out.close()
         return out
@@ -1059,6 +1133,9 @@ def catalogue() -> dict:
     )
     out.append({"type": "scope", "title": "Scope", "group": "Outputs", "sets": {}, "values": {},
                 "text": "Shows a signal as curves in flight and records it."})  # fmt: skip
+    out.append({"type": "display", "title": "Display", "group": "Outputs", "sets": DISPLAY,
+                "values": {}, "text": "Shows its numbers on the board at the left in flight. "
+                "Their curves can be switched on there; they are then recorded, too."})  # fmt: skip
     for name, (title, text) in OUTPUTS.items():
         out.append({"type": name, "title": title, "group": "Outputs", "text": text, "sets": {},
                     "values": {}})  # fmt: skip

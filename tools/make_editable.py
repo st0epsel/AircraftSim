@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -23,6 +24,7 @@ import jax.numpy as jnp
 import numpy as np
 from make_flying_wing_stl import geometry, loft, stl
 from make_small_planes import body, both, camera, hinge_of, wheel, wing
+from scipy.optimize import least_squares
 
 from aircraftsim.aircraft import REGISTRY, flying_wing
 from aircraftsim.fdm.models.jsbsim_aero import JSBSimAero
@@ -30,7 +32,8 @@ from aircraftsim.fdm.rigid_body import RigidBodyState
 from aircraftsim.fdm.trim import trim_fixed_wing
 from aircraftsim.fdm.types import Environment
 from aircraftsim.fdm.vehicle import air_data
-from aircraftsim.hangar import build, controllers, estimate, importer, setups, spec
+from aircraftsim.hangar import airflow, build, controllers, estimate, importer, setups, spec
+from aircraftsim.hangar import mass as masses
 from aircraftsim.hangar.stl import assemble
 
 OUT = Path(__file__).parents[1] / "src/aircraftsim/aircraft/shipped"
@@ -70,9 +73,70 @@ def control_setups(hovers: bool, values: dict) -> list:
 
 def with_rest(s, mesh, mass, center, inertia):
     k = rest_block(build.total_mass(s, mesh), mass, np.asarray(center), np.asarray(inertia))
-    part = spec.Part(id="rest", kind="weight", name="Structure and equipment", source="what is"
+    # As large as the inertia asks for, so it reaches through the skin: no thing the air could hit.
+    part = spec.Part(id="rest", kind="ballast", airflow=False, name="Structure and equipment",
+                     source="what is"
                      " missing to weight, balance and inertia of the original", **k)  # fmt: skip
     return s.model_copy(update={"parts": [*s.parts, part]})
+
+
+def heavier(s, mesh, mass, center, inertia, load):
+    """The weight that is missing goes into the bodies: exactly the original's total, its centre of
+    gravity as well as possible, and an inertia that is similar. Wheels stay as they are.
+    ``load`` = (name, size, (x from, x to), (z from, z to)): what it carries."""
+    full = build.mass_items(s, mesh)
+    n, fixed = len(s.bodies), [m for _, m in full]
+    groups = {}  # a wing and its control surfaces alike, and so left and right
+    host = {x.body: x.wing for x in s.surfaces}
+    for i, b in enumerate(s.bodies):
+        if b.role != "wheel":
+            of = s.bodies[host.get(i, i)].name
+            groups.setdefault(re.sub(" (left|right)$", "", of), []).append(i)
+    groups, size = list(groups.values()), np.sqrt(np.trace(inertia) / mass)
+
+    name, box, *room = load
+    sides = np.array(box) ** 2
+    own = np.diag(sides.sum() - sides) / 12
+
+    def off(x):
+        at, m = np.array([x[-3], 0.0, x[-2]]), np.exp(x[-1])
+        x = np.exp(x[:-3])
+        items = [*fixed, masses.MassItem(m, at, m * own)]
+        for k, g in zip(x, groups, strict=True):
+            for i in g:
+                m = fixed[i]
+                items[i] = type(m)(m.mass * k, m.center, m.inertia * k)
+        m = masses.total(items)
+        j = np.diag(m.inertia) / np.diag(inertia) - 1
+        off = (m.center - center)[[0, 2]] / size  # a little up or down matters less
+        return np.r_[1e3 * (m.mass / mass - 1), off * [100, 10], j]
+
+    low = [*[np.log(0.3)] * len(groups), room[0][0], room[1][0], np.log(0.01 * mass)]
+    high = [*[np.log(40)] * len(groups), room[0][1], room[1][1], np.log(mass)]
+    scale = [1.0] * len(groups) + [0.1, 0.1, 1.0]
+    tries = [
+        least_squares(off, [*[0.0] * len(groups), a, np.mean(room[1]), np.log(b * mass)],
+                      bounds=(low, high), x_scale=scale)
+        for a in np.linspace(*room[0], 5)[1:-1] for b in (0.1, 0.25, 0.45)
+    ]  # fmt: skip
+    x = min(tries, key=lambda t: t.cost).x
+    k, m = np.exp(x[:-3]), np.exp(x[-1])
+    bodies = list(s.bodies)
+    for scale, g in zip(k, groups, strict=True):
+        for i in g:
+            bodies[i] = bodies[i].model_copy(
+                update={"mass": round(bodies[i].mass * float(scale), 5)}
+            )
+    part = spec.Part(id="load", kind="ballast", name=name, mass=round(float(m), 5), size=box,
+                     pos=(round(float(x[-3]), 4), 0.0, round(float(x[-2]), 4)),
+                     source="chosen for weight and balance of the original")  # fmt: skip
+    s = s.model_copy(update={"bodies": bodies, "parts": [*s.parts, part]})
+    print("   sticks out:", {k: v for k, v in airflow.shares(s, mesh).items() if v}, part.pos)
+    m = build.total_mass(s, mesh)
+    print("   weights:", {b.name: b.mass for b in bodies[:n]})
+    print(f"   centre of gravity off by {1000 * (m.center - center)} mm,"
+          f" inertia {np.diag(m.inertia) / np.diag(inertia) - 1}")  # fmt: skip
+    return s
 
 
 # -------------------------------------------------------------------------- aerodynamics
@@ -203,6 +267,7 @@ def aerosonde():
                 "r": (25, 25, servo),
                 "f1": (0, 30, dict(speed=29.0, lag=0.3)),
                 "f2": (0, 30, dict(speed=29.0, lag=0.3))}, ways=WAYS,
+        load=("Payload and electronics", (0.2, 0.09, 0.07), (-1.35, -0.3), (-0.035, 0.03)),
         weights={"wing": 1.6, "tail": 0.15, "fin": 0.10, "fuselage": 1.5, "nose": 0.12,
                  "main": 0.12, "": 0.04},
         color="#d9534f",
@@ -252,6 +317,7 @@ def c172p():
         parts=[unit, camera("fpv", "19 mm", (x + 0.05, -0.25, -0.62))],
         travel={"a1": (20, 15, servo), "a2": (20, 15, servo), "e": (28, 23, servo),
                 "r": (16, 16, servo), "f1": (0, 30, slow), "f2": (0, 30, slow)}, ways=WAYS,
+        load=("Crew and fuel", (0.9, 0.7, 0.7), (-3.0, -1.6), (-0.35, 0.12)),
         weights={"wing": 110.0, "tail": 12.0, "fin": 8.0, "fuselage": 120.0, "nose": 12.0,
                  "main": 12.0,
                  "": 4.0}, color="#e8e8e8",
@@ -326,6 +392,7 @@ def flying_wing_():
         cg=(-x_cg, 0, 0), cruise=14.0, hinges={"e1": hinge(-1), "e2": hinge(1)},
         parts=[motor, pack, camera("fpv", "19 mm", (0.03, 0, -0.03))],
         travel={"e1": (25, 25, servo), "e2": (25, 25, servo)}, ways=None,
+        load=("Electronics", (0.06, 0.035, 0.03), (-0.31, -0.06), (0.085, 0.11)),
         weights={"winglet": 0.008, "wing": 0.25, "pod": 0.04, "": 0.02}, color="#e8a33d",
         notes=[("Shape", "`tools/make_flying_wing_stl.py`, from the design sheet of the built-in"
                 " wing"),
@@ -392,16 +459,7 @@ def make_plane(name: str):
     )  # fmt: skip
     s = s.model_copy(update={"parts": [*s.parts, *importer.tip_lights(s, mesh)]})
     cg = np.array(move(p["cg"]))
-    for share in np.arange(1.0, 0.0, -0.1):  # the bodies' weights are guesses: as light as needed
-        light = [b.model_copy(update={"mass": round(b.mass * share, 5)}) for b in s.bodies]
-        try:
-            s = with_rest(s.model_copy(update={"bodies": light}), mesh, float(v.mass), cg,
-                          np.asarray(v.inertia, float))  # fmt: skip
-            break
-        except ValueError:
-            if share < 0.15:
-                raise
-    print(f"   bodies at {share:.0%} of their first weight")
+    s = heavier(s, mesh, float(v.mass), cg, np.asarray(v.inertia, float), p["load"])
     spec.save(s)
     mesh.save(spec.folder(name) / "mesh.npz")
     plain = estimate.run(name, parts=False)
@@ -468,12 +526,13 @@ def fitted_drive(s, v):
 def at_the_corners(rest) -> list:
     """The same weight and inertia as four small blocks: a flat box as wide as the quad has most of
     its weight near the motors."""
-    a, names = 0.018, ("front right", "rear right", "rear left", "front left")
+    a, names = 0.009, ("front right", "rear right", "rear left", "front left")
     x, y = (np.sqrt((k**2 - a**2) / 12) for k in rest.size[:2])
     out = []
     for i, (n, kx, ky) in enumerate(zip(names, (1, -1, -1, 1), (1, 1, -1, -1), strict=True)):
         at = np.array(rest.pos) + rest.turned @ [kx * x, ky * y, 0.0]
         out.append(rest.model_copy(update={
+            "airflow": None, "rot": (0.0, 0.0, 0.0),  # inside the feet
             "id": f"rest{i + 1}", "name": f"Wiring and screws {n}", "mass": rest.mass / 4,
             "pos": tuple(at.round(5).tolist()), "size": (a, a, rest.size[2])}))  # fmt: skip
     return out
@@ -521,7 +580,7 @@ def make_quad(name: str):
     e = REGISTRY[name]
     v = e.build()
     s = importer.sample_quad(name, e.title)
-    parts = [p for p in s.parts if p.id != "rest"]
+    parts = [p for p in s.parts if p.id != "ballast1"]
     design = "" if name == controllers.DEFAULT else name
     s = s.model_copy(update={"parts": parts, "description": e.description, "setup": "stabilised",
                              "color": e.visual["color"],

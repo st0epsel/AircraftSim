@@ -62,7 +62,9 @@ The **start screen** has four cards: *Aircraft* and *Map* to choose what and whe
 
 **Analyze** shows recorded flights of one map in the 3D cube and the top view, side by side or one at a time. Choose the map and one or more aircraft at the top of the panel; the list below is grouped by aircraft and shows when, how long and how each flight ended, with the reason of a crash. A red cross marks where it happened. The map stands half transparent in the 3D cube; a slider makes it more or less opaque. All aircraft are drawn equally large, whatever their real size, so that a small one can be seen on a large map; **Aircraft size** sets how large, in % of the map. **Select finished** picks the races flown from start to finish. The slider moves all of them through time.
 
-The sim freezes ("HOLD") until a browser is connected and sending controls. If controls stop for more than 0.25 s, the failsafe engages: neutral sticks, stabilized/angle mode, throttle cut. After 1 s without controls the sim freezes again. Every flight is recorded to `logs/` up to 5 s after a crash or the finish and appears on the Analyze page. On a course the recording starts at the start gate.
+The sim freezes ("HOLD") until a browser is connected and sending controls. If controls stop for more than 0.25 s, the failsafe engages: neutral sticks, stabilized/angle mode, throttle cut. After 1 s without controls the sim freezes again. Every flight is recorded to `logs/` up to 5 s after a crash or the finish and appears on the Analyze page. On a course the recording starts at the start gate. The files are small (about 4 kB per second); maps and aircraft are stored once per version in `logs/maps/` and `logs/aircraft/`, so pass these two folders on together with a flight.
+
+A block diagram with a *Display* block shows its values on a board at the left in flight, with curves that are recorded, too ([guide](docs/writing-controllers.md#105-watching-and-recording-values)).
 
 **Stopping it:** press **Quit** on the start screen, twice. It finishes recordings and ends the program on the computer it runs on; if a wind tunnel run is going, it asks again. Ctrl + C in the terminal does the same.
 

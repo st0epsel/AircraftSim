@@ -17,6 +17,8 @@ A sweep over the angle of attack α and the sideslip β measures the aircraft **
 
 The correction factors are the CFD effect divided by the lattice effect at the same deflection, one for the force and one for the moment. They catch what the lattice can't see: thick boundary layers at the hinge and small Reynolds numbers.
 
+**Components are part of the shape.** Every servo, motor or camera that sticks out of the skin is given to the mesher as a closed solid that overlaps the airframe; only the outside is filled with cells, so both act as one body. What lies inside is left out, and so are turning propellers ([which ones count](aircraft-editor.md#3-weight-centre-of-gravity-inertia)). The button *What the wind tunnel gets* shows exactly these triangles, lists what is left out and why, and warns of components that are smaller than two cells of the surface mesh.
+
 **Every deflection is a solid of its own**, with a mesh of its own. A surface with its own body is turned about its hinge line. A [drawn surface](aircraft-editor.md#4-control-surfaces) is cut out of the wing with flat ends and a gap beside them, turned, and joined to the wing at the closed hinge. The air therefore meets real edges and steps at the ends, where vortices form. The gap is there at neutral, too.
 
 ## 2. Which points are computed
