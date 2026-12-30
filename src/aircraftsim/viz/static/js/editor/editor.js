@@ -229,6 +229,7 @@ export class Editor {
     this.view.hosts = state.hosts || {};
     this._marks();
     this._cut();
+    if (this.gridPanel.point === "air") this.showGrid("air"); // with the change that was just made
     this._look = JSON.stringify([state.report.ready, state.report.problems]);
     if (this.form) this.form.refresh();
     this._steps();
@@ -377,7 +378,7 @@ export class Editor {
     const list = kind === "tilt" ? [MOUNT] : this.catalogue[KINDS[kind][1]].filter((e) => !e.kind || e.kind === kind), e = copy(entry || list.find((x) => x.name.includes(FIRST[kind])) || list[0]), size = this.size();
     const same = this.doc.parts.filter((p) => p.kind === kind), id = this._id(kind);
     if (same.length && !entry) Object.assign(e, copy({ name: same[0].name, mass: same[0].mass, size: same[0].size, data: same[0].data, color: same[0].color, source: same[0].source }));
-    const p = { id, kind, name: e.name, mass: e.mass, size: e.size, data: e.data || {}, color: e.color || "", rot: [0, 0, 0], source: e.source || "", pos: [size && !["motor", "thruster"].includes(kind) ? -0.35 * size[0] : 0, 0, 0], propeller: null, tilt: 0, toe: 0, reverse: false, weighs: true, airflow: false };
+    const p = { id, kind, name: e.name, mass: e.mass, size: e.size, data: e.data || {}, color: e.color || "", rot: [0, 0, 0], source: e.source || "", pos: [size && !["motor", "thruster"].includes(kind) ? -0.35 * size[0] : 0, 0, 0], propeller: null, tilt: 0, toe: 0, reverse: false, weighs: true, airflow: null };
     if (kind === "motor") { const q = same.length ? same[0].propeller : this.catalogue.propellers[1]; if (q) p.propeller = { name: q.name, diameter: q.diameter, pitch: q.pitch, mass: q.mass, CT: q.CT, CP: q.CP, source: q.source || "", side: q.side || "front", offset: q.offset ?? null, weighs: q.weighs ?? true }; }
     if (kind === "motor" && this.state.hovers && !this.state.glides) p.tilt = 90;
     if (kind === "motor" && same.length) Object.assign(p, { tilt: same[0].tilt, toe: same[0].toe });
@@ -418,6 +419,11 @@ export class Editor {
   _otherMount(id) {
     const m = id && this.doc.parts.find((x) => x.id === id), there = m && this.doc.parts.find((x) => x.kind === "tilt" && Math.abs(x.pos[1] + m.pos[1]) < 0.01 && Math.abs(x.pos[0] - m.pos[0]) < 0.01);
     return there ? there.id : null;
+  }
+  // A thing with a shape, or only its weight.
+  onlyWeight(id, on) {
+    this.lastKey = null;
+    this.edit(`kind ${id}`, (d) => { const p = d.parts.find((x) => x.id === id); p.kind = on ? "weight" : "ballast"; if (on) p.airflow = null; }, { render: true });
   }
   removePropeller(id) { this.sel = { type: "part", id }; this.edit(`remove ${id} prop`, (d) => { d.parts.find((p) => p.id === id).propeller = null; }, { render: true }); }
   // ids: all components in their new order
@@ -552,6 +558,7 @@ export class Editor {
     this.showMesh = false;
     if (point) this.showFlow(null);
     const shapes = (this.sweep && this.sweep.shapes) || [], x = shapes.find((s) => s.shape === this.shape) || shapes.find((s) => s.left) || shapes[0];
+    if (point === "air") return this.gridPanel.air();
     return point === "sketch" ? this.gridPanel.sketch(x ? x.deflect : []) : this.gridPanel.show(point);
   }
   showFlow(point, playing = false) {

@@ -1,0 +1,44 @@
+{
+  "$schema": "./map.schema.json",
+  "format": 1,
+  "title": "Warehouse",
+  "description": "Indoor slalom for small quads, up and down between the shelves.",
+  "ground": "concrete",
+  "runway": false,
+  "trees": false,
+  "made_for": ["quad_x250", "quad_x250_acro", "quad_x250_angle"],
+  "gate_size": [2.4, 1.8],
+  "pilot": [-6, -5, 1.7],
+  "picture": {"from": [-7, -6.5, 7], "to": [24, 13, 1]},
+
+  "gates": [
+    {"at": [0, 0, 1.5], "heading": 0},
+    {"at": [18, 0, 2.2], "heading": 0},
+    {"at": [43, 5, 3.4], "heading": 90},
+    {"at": [22, 10, 1.4], "heading": 180},
+    {"at": [1, 15, 3], "heading": 90},
+    {"at": [22, 20, 1.6], "heading": 0},
+    {"at": [43, 25, 4], "heading": 90},
+    {"at": [12, 30, 1.8], "heading": 180}
+  ],
+
+  "objects": [
+    {"type": "box", "name": "hall wall", "at": [-8.15, 15], "size": [0.3, 46.6, 8]},
+    {"type": "box", "name": "hall wall", "at": [52.15, 15], "size": [0.3, 46.6, 8]},
+    {"type": "box", "name": "hall wall", "at": [22, -8.15], "size": [60, 0.3, 8]},
+    {"type": "box", "name": "hall wall", "at": [22, 38.15], "size": [60, 0.3, 8]},
+    {"type": "box", "name": "beam", "at": [4, 15], "size": [0.4, 46, 0.5], "bottom": 8, "look": "beam"},
+    {"type": "box", "name": "beam", "at": [16, 15], "size": [0.4, 46, 0.5], "bottom": 8, "look": "beam"},
+    {"type": "box", "name": "beam", "at": [28, 15], "size": [0.4, 46, 0.5], "bottom": 8, "look": "beam"},
+    {"type": "box", "name": "beam", "at": [40, 15], "size": [0.4, 46, 0.5], "bottom": 8, "look": "beam"},
+    {"type": "box", "name": "shelf", "at": [22, 5], "size": [26, 1.3, 4], "look": "shelf"},
+    {"type": "box", "name": "shelf", "at": [22, 15], "size": [26, 1.3, 4], "look": "shelf"},
+    {"type": "box", "name": "shelf", "at": [22, 25], "size": [26, 1.3, 4], "look": "shelf"},
+    {"type": "cylinder", "name": "pillar", "at": [4, 5], "radius": 0.25, "height": 8, "look": "pillar"},
+    {"type": "cylinder", "name": "pillar", "at": [4, 15], "radius": 0.25, "height": 8, "look": "pillar"},
+    {"type": "cylinder", "name": "pillar", "at": [4, 25], "radius": 0.25, "height": 8, "look": "pillar"},
+    {"type": "cylinder", "name": "pillar", "at": [40, 5], "radius": 0.25, "height": 8, "look": "pillar"},
+    {"type": "cylinder", "name": "pillar", "at": [40, 15], "radius": 0.25, "height": 8, "look": "pillar"},
+    {"type": "cylinder", "name": "pillar", "at": [40, 25], "radius": 0.25, "height": 8, "look": "pillar"}
+  ]
+}

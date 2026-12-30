@@ -10,6 +10,7 @@ from starlette.testclient import TestClient
 
 from aircraftsim.app.live import LiveSession
 from aircraftsim.hangar import parts, spec
+from aircraftsim.viz import hangar_api
 from aircraftsim.viz.hangar_api import _job_args
 from aircraftsim.viz.server import create_app
 
@@ -350,3 +351,54 @@ def test_saving_a_design_reaches_the_flying_quad(client, hangar):
     page = client.put("/api/setups/quad_x250/stabilised/design", json={"design": d}).json()
     assert page["setups"][0]["values"] == {"p_roll": 21, "p_pitch": 21}
     assert client.get("/api/controllers/mine").json()["p"] == [18, 18, 12]
+
+
+def test_an_arm_of_a_quad_becomes_a_wing_and_back(client):
+    """Only the drag of a quad is known: that must not be taken for the tables of a wing."""
+    at = "/api/hangar/quad_x250_angle"
+    doc = client.get(at).json()["spec"]
+    arms = [b for b in doc["bodies"] if b["name"].startswith("Arm")]
+    assert len(arms) == 4
+    for b in arms:
+        b["role"] = "wing"
+    r = client.put(at, json=doc)
+    assert r.status_code == 200, r.text
+    problems = r.json()["report"]["problems"]
+    assert len(problems) == 1 and "The wind tunnel doesn't need one" in problems[0]
+    assert client.get(at).status_code == 200
+    listed = {a["name"]: a for a in client.get("/api/hangar").json()["aircraft"]}
+    assert not listed["quad_x250_angle"]["ready"] and listed["quad_x250"]["ready"]
+    for b in arms:
+        b["role"] = "other"
+    assert client.put(at, json=doc).json()["report"]["ready"]
+
+
+def test_a_winged_quad_without_its_wing(client):
+    """The other way round: tables of a wing are left over."""
+    at = "/api/hangar/winged_quad"
+    doc = client.get(at).json()["spec"]
+    for b in doc["bodies"]:
+        if b["role"] in ("wing", "tail", "fin"):
+            b["role"] = "other"
+    r = client.put(at, json=doc)
+    assert r.status_code == 200, r.text
+    assert not r.json()["glides"] and client.get("/api/hangar").status_code == 200
+
+
+def test_a_fault_in_one_aircraft_leaves_the_others(client, monkeypatch):
+    real = hangar_api.build.report
+
+    def broken(spec, mesh):
+        if spec.name == "broken":
+            raise KeyError("reference")
+        return real(spec, mesh)
+
+    monkeypatch.setattr(hangar_api.build, "report", broken)
+    client.post("/api/hangar", json={"title": "Broken"})
+    listed = {a["name"]: a for a in client.get("/api/hangar").json()["aircraft"]}
+    assert (
+        "Fault in the program" in listed["broken"]["problems"][0] and listed["quad_x250"]["ready"]
+    )
+    doc = {"title": "Broken"}
+    r = client.put("/api/hangar/broken", json=doc)
+    assert r.status_code == 500 and "fault in the program" in r.json()["detail"]

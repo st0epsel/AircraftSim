@@ -60,7 +60,7 @@ def limits(name: str, aero: dict, laminar: bool) -> dict:
         for k in out:
             mean, spread = near[k]
             out[k].append(_source("Measured airfoils", mean - spread, mean + spread))
-    if tunnel and (est := store.load_aero(name, "estimate")):
+    if tunnel and "static" in (est := store.load_aero(name, "estimate") or {}):
         a, b = _straight(aero), _straight(est)
         out["lift"].append(_other("Quick estimate", b[:, CL].max() / a[:, CL].max()))
         low = [i for i, x in enumerate(aero["alpha_deg"]) if 0 <= x <= 6]

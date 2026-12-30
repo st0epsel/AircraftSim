@@ -1,0 +1,513 @@
+{
+ "format": 1,
+ "title": "Wing leveller",
+ "rate": 480.0,
+ "seed": 0,
+ "blocks": [
+  {
+   "id": "remote",
+   "type": "rc",
+   "title": "",
+   "at": [
+    40.0,
+    60.0
+   ],
+   "set": {
+    "reading": "true"
+   },
+   "values": {}
+  },
+  {
+   "id": "attitude",
+   "type": "attitude",
+   "title": "",
+   "at": [
+    40.0,
+    340.0
+   ],
+   "set": {
+    "reading": "noisy"
+   },
+   "values": {}
+  },
+  {
+   "id": "imu",
+   "type": "imu",
+   "title": "",
+   "at": [
+    40.0,
+    460.0
+   ],
+   "set": {
+    "reading": "noisy"
+   },
+   "values": {}
+  },
+  {
+   "id": "airspeed",
+   "type": "airspeed",
+   "title": "",
+   "at": [
+    40.0,
+    600.0
+   ],
+   "set": {
+    "reading": "noisy"
+   },
+   "values": {}
+  },
+  {
+   "id": "max_bank",
+   "type": "gain",
+   "title": "Bank at full stick",
+   "at": [
+    260.0,
+    60.0
+   ],
+   "set": {},
+   "values": {
+    "gain": 0.873
+   }
+  },
+  {
+   "id": "max_pitch",
+   "type": "gain",
+   "title": "Pitch at full stick",
+   "at": [
+    260.0,
+    160.0
+   ],
+   "set": {},
+   "values": {
+    "gain": 0.349
+   }
+  },
+  {
+   "id": "angles",
+   "type": "split",
+   "title": "Roll, pitch, yaw",
+   "at": [
+    260.0,
+    320.0
+   ],
+   "set": {
+    "count": 3
+   },
+   "values": {}
+  },
+  {
+   "id": "gyro",
+   "type": "split",
+   "title": "Gyro",
+   "at": [
+    260.0,
+    440.0
+   ],
+   "set": {
+    "count": 3
+   },
+   "values": {}
+  },
+  {
+   "id": "cruise",
+   "type": "constant",
+   "title": "Cruise speed",
+   "at": [
+    260.0,
+    720.0
+   ],
+   "set": {},
+   "values": {
+    "value": 20.0
+   }
+  },
+  {
+   "id": "ratio",
+   "type": "divide",
+   "title": "",
+   "at": [
+    440.0,
+    660.0
+   ],
+   "set": {},
+   "values": {}
+  },
+  {
+   "id": "square",
+   "type": "function",
+   "title": "",
+   "at": [
+    620.0,
+    660.0
+   ],
+   "set": {
+    "name": "square"
+   },
+   "values": {}
+  },
+  {
+   "id": "scale",
+   "type": "limit",
+   "title": "Weaker when fast",
+   "at": [
+    800.0,
+    660.0
+   ],
+   "set": {},
+   "values": {
+    "low": 0.2,
+    "high": 3.0
+   }
+  },
+  {
+   "id": "bank",
+   "type": "pid",
+   "title": "Hold the bank",
+   "at": [
+    480.0,
+    40.0
+   ],
+   "set": {},
+   "values": {
+    "kp": 0.8,
+    "ki": 0.0,
+    "kd": 0.0,
+    "i_limit": 0.5,
+    "limit": 3.0
+   }
+  },
+  {
+   "id": "pitch",
+   "type": "pid",
+   "title": "Hold the pitch",
+   "at": [
+    480.0,
+    240.0
+   ],
+   "set": {},
+   "values": {
+    "kp": 1.0,
+    "ki": 0.6,
+    "kd": 0.0,
+    "i_limit": 0.5,
+    "limit": 3.0
+   }
+  },
+  {
+   "id": "damp_roll",
+   "type": "gain",
+   "title": "Roll damping",
+   "at": [
+    480.0,
+    390.0
+   ],
+   "set": {},
+   "values": {
+    "gain": 0.08
+   }
+  },
+  {
+   "id": "damp_pitch",
+   "type": "gain",
+   "title": "Pitch damping",
+   "at": [
+    480.0,
+    470.0
+   ],
+   "set": {},
+   "values": {
+    "gain": 0.12
+   }
+  },
+  {
+   "id": "damp_yaw",
+   "type": "gain",
+   "title": "Yaw damping",
+   "at": [
+    480.0,
+    550.0
+   ],
+   "set": {},
+   "values": {
+    "gain": 0.1
+   }
+  },
+  {
+   "id": "sum_roll",
+   "type": "sum",
+   "title": "",
+   "at": [
+    720.0,
+    60.0
+   ],
+   "set": {
+    "signs": "+-"
+   },
+   "values": {}
+  },
+  {
+   "id": "sum_pitch",
+   "type": "sum",
+   "title": "",
+   "at": [
+    720.0,
+    240.0
+   ],
+   "set": {
+    "signs": "+-"
+   },
+   "values": {}
+  },
+  {
+   "id": "aileron",
+   "type": "product",
+   "title": "",
+   "at": [
+    900.0,
+    60.0
+   ],
+   "set": {
+    "count": 2
+   },
+   "values": {}
+  },
+  {
+   "id": "elevator",
+   "type": "product",
+   "title": "",
+   "at": [
+    900.0,
+    240.0
+   ],
+   "set": {
+    "count": 2
+   },
+   "values": {}
+  },
+  {
+   "id": "less_yaw",
+   "type": "product",
+   "title": "",
+   "at": [
+    900.0,
+    460.0
+   ],
+   "set": {
+    "count": 2
+   },
+   "values": {}
+  },
+  {
+   "id": "rudder",
+   "type": "sum",
+   "title": "",
+   "at": [
+    1060.0,
+    400.0
+   ],
+   "set": {
+    "signs": "+-"
+   },
+   "values": {}
+  },
+  {
+   "id": "torque",
+   "type": "out_torque",
+   "title": "",
+   "at": [
+    1240.0,
+    140.0
+   ],
+   "set": {},
+   "values": {}
+  }
+ ],
+ "lines": [
+  [
+   "remote",
+   "roll",
+   "max_bank",
+   "x"
+  ],
+  [
+   "remote",
+   "pitch",
+   "max_pitch",
+   "x"
+  ],
+  [
+   "attitude",
+   "euler",
+   "angles",
+   "x"
+  ],
+  [
+   "imu",
+   "gyro",
+   "gyro",
+   "x"
+  ],
+  [
+   "cruise",
+   "out",
+   "ratio",
+   "a"
+  ],
+  [
+   "airspeed",
+   "speed",
+   "ratio",
+   "b"
+  ],
+  [
+   "ratio",
+   "out",
+   "square",
+   "x"
+  ],
+  [
+   "square",
+   "out",
+   "scale",
+   "x"
+  ],
+  [
+   "max_bank",
+   "out",
+   "bank",
+   "target"
+  ],
+  [
+   "angles",
+   "1",
+   "bank",
+   "value"
+  ],
+  [
+   "max_pitch",
+   "out",
+   "pitch",
+   "target"
+  ],
+  [
+   "angles",
+   "2",
+   "pitch",
+   "value"
+  ],
+  [
+   "gyro",
+   "1",
+   "damp_roll",
+   "x"
+  ],
+  [
+   "gyro",
+   "2",
+   "damp_pitch",
+   "x"
+  ],
+  [
+   "gyro",
+   "3",
+   "damp_yaw",
+   "x"
+  ],
+  [
+   "bank",
+   "out",
+   "sum_roll",
+   "a"
+  ],
+  [
+   "damp_roll",
+   "out",
+   "sum_roll",
+   "b"
+  ],
+  [
+   "pitch",
+   "out",
+   "sum_pitch",
+   "a"
+  ],
+  [
+   "damp_pitch",
+   "out",
+   "sum_pitch",
+   "b"
+  ],
+  [
+   "sum_roll",
+   "out",
+   "aileron",
+   "a"
+  ],
+  [
+   "scale",
+   "out",
+   "aileron",
+   "b"
+  ],
+  [
+   "sum_pitch",
+   "out",
+   "elevator",
+   "a"
+  ],
+  [
+   "scale",
+   "out",
+   "elevator",
+   "b"
+  ],
+  [
+   "damp_yaw",
+   "out",
+   "less_yaw",
+   "a"
+  ],
+  [
+   "scale",
+   "out",
+   "less_yaw",
+   "b"
+  ],
+  [
+   "remote",
+   "yaw",
+   "rudder",
+   "a"
+  ],
+  [
+   "less_yaw",
+   "out",
+   "rudder",
+   "b"
+  ],
+  [
+   "aileron",
+   "out",
+   "torque",
+   "roll"
+  ],
+  [
+   "elevator",
+   "out",
+   "torque",
+   "pitch"
+  ],
+  [
+   "rudder",
+   "out",
+   "torque",
+   "yaw"
+  ],
+  [
+   "remote",
+   "throttle",
+   "torque",
+   "throttle"
+  ]
+ ]
+}

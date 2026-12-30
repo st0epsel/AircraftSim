@@ -1,7 +1,10 @@
 // The steps of the editor. Each one fills the panel on the right; `ed` is the Editor.
 import { api } from "../api.js";
+import { FIGURES, PRESETS, TYPES, needs, suits } from "../figures.js";
+import { grip } from "../sorting.js";
 import { COLORS, legend, lineChart, table } from "./chart.js";
 import { Form, button, gram, h, metre, section } from "./forms.js";
+import { airButton } from "./grid.js";
 import { icon } from "./icons.js";
 import { sticks } from "./sticks.js";
 import { jobNote } from "./tunnel.js";
@@ -11,7 +14,7 @@ const ROLES = [["wing", "Wing"], ["tail", "Horizontal tail"], ["fin", "Fin, wing
   ["wheel", "Wheel"], ["skid", "Skid"], ["pin", "Hinge pin (no weight)"], ["other", "Other"]];
 const AXES = [["+x", "+X"], ["-x", "−X"], ["+y", "+Y"], ["-y", "−Y"], ["+z", "+Z"], ["-z", "−Z"]];
 const KINDS = { battery: ["Battery", "batteries"], esc: ["ESC", "escs"], motor: ["Motor", "motors"], thruster: ["Thrust unit", "other"], servo: ["Servo", "servos"], tilt: ["Tilt mount", "servos"], receiver: ["Receiver", "other"],
-  light: ["Light", "other"], camera: ["FPV camera", "other"], chase: ["Following camera", "other"], ballast: ["Ballast", "other"] };
+  light: ["Light", "other"], camera: ["FPV camera", "other"], chase: ["Following camera", "other"], ballast: ["Ballast", "other"], weight: ["Weight only", "other"] };
 const pct = (x) => `${(100 * x).toFixed(0)} %`;
 
 // ------------------------------------------------------------------------------- 1 import
@@ -32,6 +35,7 @@ function importStep(ed, f) {
   return [
     section("Name",
       f.text({ label: "Aircraft", key: "title", get: () => ed.doc.title, set: (v, d) => { d.title = v; } }),
+      ...typeRows(ed, f),
       ed.state.shipped ? h("p", { class: "hint", text: "This aircraft comes with the program. Your changes are kept as your version of it in the hangar folder; “Reset” in the list of aircraft brings the original back." }) : null,
       f.text({ label: "Description", key: "description", max: 300, get: () => ed.doc.description, set: (v, d) => { d.description = v; } }),
       colour(ed, f)),
@@ -43,6 +47,33 @@ function importStep(ed, f) {
       pick("Unit in the file", "unit", [["mm", "Millimetres"], ["cm", "Centimetres"], ["m", "Metres"], ["in", "Inches"]]),
       pick("Forward is", "forward", AXES), pick("Up is", "up", AXES)),
   ];
+}
+// The type: which key figures the overview shows, and nothing else.
+function typeRows(ed, f) {
+  const now = () => ed.doc.type || "", fits = suits(ed.state);
+  const type = f.select({ label: "Type", key: "type", hint: "Which key figures the overview shows, and where the aircraft is listed. What it can do follows from its parts",
+    options: [["", `Automatic (${TYPES[fits]})`], ...Object.entries(TYPES)], get: now,
+    set: (v, d) => { d.type = v; if (v === "custom" && !(d.figures || []).length) d.figures = [...PRESETS[fits]]; setTimeout(() => ed.render()); } });
+  const out = [type];
+  if (now() && now() !== "custom" && now() !== fits) out.push(h("p", { class: "hint", text: `Its parts make it a ${TYPES[fits].toLowerCase()} aircraft. Figures that don't exist for it are left out.` }));
+  if (now() !== "custom") return out;
+  const list = h("div", { class: "ed-list ed-figures" }), chosen = ed.doc.figures || [];
+  const put = (figures) => { ed.lastKey = null; ed.edit("figures", (d) => { d.figures = figures; }, { render: true }); ed.lastKey = null; };
+  const row = (k, on) => {
+    const e = h("div", { class: `ed-item${on ? "" : " fixed off"}` });
+    e.dataset.id = k;
+    e.append(h("input", { type: "checkbox", checked: on, disabled: ed.readonly, "aria-label": FIGURES[k][0], onchange: () => put(on ? chosen.filter((x) => x !== k) : [...chosen, k]) }),
+      h("b", { text: FIGURES[k][0] }), h("span", { text: needs(k, ed.state) ? "" : "not for this aircraft" }));
+    if (on && !ed.readonly) e.append(grip(list, e, (byKey) => {
+      put([...list.children].filter((x) => !x.classList.contains("fixed")).map((x) => x.dataset.id));
+      const again = byKey && document.querySelector(`#ed-panel .ed-figures [data-id="${k}"] .ed-grip`);
+      if (again) again.focus();
+    }));
+    return e;
+  };
+  list.append(...chosen.filter((k) => FIGURES[k]).map((k) => row(k, true)), ...Object.keys(FIGURES).filter((k) => !chosen.includes(k)).map((k) => row(k, false)));
+  out.push(list, h("p", { class: "hint", text: "The first three are on the start screen, too." }));
+  return out;
 }
 function colour(ed, f) {
   const input = h("input", { type: "color", disabled: ed.readonly, oninput: () => ed.edit("color", (d) => { d.color = input.value; }) });
@@ -115,10 +146,16 @@ function partStep(ed, f) {
   // Motors and servos of a tilt mount are listed below it.
   const kids = (id) => ed.doc.parts.filter((q) => q.mount === id && ed.doc.parts.some((x) => x.id === id));
   const child = (q) => [row({ type: "part", id: q.id }, q.kind, q.name, q.weighs === false ? "not counted" : gram(q.mass), q.color), ...(q.propeller ? [row({ type: "prop", id: q.id }, "propeller", q.propeller.name, q.propeller.weighs === false ? "not counted" : gram(q.propeller.mass), "")] : [])];
+  // What belongs to a tilt mount moves with it. (The list is built again after that.)
+  const sorted = (id) => (byKey) => {
+    ed.orderParts([...list.children].flatMap((x) => [x.dataset.id, ...ed.doc.parts.filter((q) => q.mount === x.dataset.id).map((q) => q.id)]));
+    const again = byKey && [...document.querySelectorAll("#ed-panel .ed-group")].find((x) => x.dataset.id === id);
+    if (again) again.querySelector(".ed-grip").focus();
+  };
   list.append(...ed.doc.parts.filter((q) => !(q.mount && ed.doc.parts.some((x) => x.id === q.mount))).map((q) => {
     const weight = (x) => (x.weighs === false ? "not counted" : gram(x.mass)), group = h("div", { class: "ed-group" });
     group.dataset.id = q.id;
-    group.append(row({ type: "part", id: q.id }, q.kind, q.name, q.kind === "chase" ? "" : weight(q), q.color, ed.readonly ? null : grip(ed, list, group)));
+    group.append(row({ type: "part", id: q.id }, q.kind, q.name, q.kind === "chase" ? "" : weight(q), q.color, ed.readonly ? null : grip(list, group, sorted(q.id))));
     if (q.propeller) group.append(row({ type: "prop", id: q.id }, "propeller", q.propeller.name, weight(q.propeller), ""));
     if (q.kind === "tilt") for (const k of kids(q.id)) for (const [i, e] of child(k).entries()) { e.classList.add("child"); if (i) e.classList.add("second"); group.append(e); }
     return group;
@@ -134,6 +171,7 @@ function partStep(ed, f) {
       paired ? h("p", { class: "hint", text: "Your ESCs differ, so their order counts: the first one feeds the first motor in the list, the second one the second." }) : null),
     p && partDetails(ed, f, p),
     m && propellerDetails(ed, f, m),
+    ed.state.mesh ? h("div", { class: "btnrow" }, airButton(ed)) : null,
     section("Full throttle, standing still",
       f.output("Thrust", now("thrust", (v) => `${v.toFixed(1)} N = ${gram(v / 9.80665)}`)),
       f.output("Thrust / weight", () => power() && ed.state.report.mass ? (power().thrust / 9.80665 / ed.state.report.mass).toFixed(2) : null),
@@ -142,34 +180,6 @@ function partStep(ed, f) {
       f.output("Propeller speed", now("rpm", (v) => `${Math.round(v / 10) * 10} rpm`)),
       f.output("Flight time", () => ed.state.report.endurance ? `about ${ed.state.report.endurance.toFixed(0)} min (${ed.state.glides ? "cruising" : "hovering"})` : null)),
   ];
-}
-// Three lines to drag a row by; with the keyboard: arrow up and down.
-function grip(ed, list, group) {
-  const g = h("button", { type: "button", class: "ed-grip", title: "Drag to sort", "aria-label": "Move up or down in the list", text: "≡", onclick: (e) => e.stopPropagation() });
-  // What belongs to a tilt mount moves with it.
-  const order = () => ed.orderParts([...list.children].flatMap((x) => [x.dataset.id, ...ed.doc.parts.filter((p) => p.mount === x.dataset.id).map((p) => p.id)]));
-  let held = false;
-  g.addEventListener("pointerdown", (e) => { if (e.button) return; e.preventDefault(); held = true; g.setPointerCapture(e.pointerId); group.classList.add("held"); });
-  g.addEventListener("pointermove", (e) => {
-    if (!held) return;
-    const box = list.getBoundingClientRect();
-    if (e.clientY < box.top + 20) list.scrollTop -= 8; else if (e.clientY > box.bottom - 20) list.scrollTop += 8;
-    const before = [...list.children].find((x) => { const r = x.getBoundingClientRect(); return x !== group && e.clientY < r.top + r.height / 2; }) || null;
-    if (before !== group.nextElementSibling) { list.insertBefore(group, before); if (!g.hasPointerCapture(e.pointerId)) g.setPointerCapture(e.pointerId); }
-  });
-  const drop = () => { if (held) { held = false; group.classList.remove("held"); order(); } };
-  for (const t of ["pointerup", "pointercancel"]) g.addEventListener(t, drop);
-  g.addEventListener("keydown", (e) => {
-    const other = { ArrowUp: group.previousElementSibling, ArrowDown: group.nextElementSibling }[e.key];
-    if (!other) return;
-    e.preventDefault();
-    if (e.key === "ArrowUp") other.before(group); else other.after(group);
-    const { id } = group.dataset;
-    order();
-    const again = [...document.querySelectorAll("#ed-panel .ed-group")].find((x) => x.dataset.id === id);
-    if (again) again.querySelector(".ed-grip").focus();
-  });
-  return g;
 }
 function customBallast(ed) {
   const name = h("input", { type: "text", placeholder: "Name, for example: glue", maxLength: 60, "aria-label": "Name" }), mass = h("input", { type: "number", min: 0.1, step: 0.1, placeholder: "g", "aria-label": "Weight in grams" });
@@ -184,7 +194,14 @@ function customBallast(ed) {
 // The two switches that every component has.
 function counts(f, id, now, inDoc, airflow = true) {
   const c = (label, key, hint) => f.check({ label, key: `${id} ${key}`, hint, get: () => now()[key], set: (v, d) => { inDoc(d)[key] = v; } });
-  return [c("Weight counts", "weighs", "For the total weight, the centre of gravity and the inertia"), airflow ? c("In the airflow", "airflow", "Its shape takes part in the quick estimate and in the wind tunnel. Leave it off for what sits inside") : null];
+  return [c("Weight counts", "weighs", "For the total weight, the centre of gravity and the inertia"), airflow ? c("In the airflow", "airflow", "Its shape takes part in the quick estimate and in the wind tunnel") : null];
+}
+// A component is in the airflow if it sticks out, unless the user says otherwise.
+function inAirflow(ed, f, p, now, inDoc) {
+  const found = () => { const a = ed.state.airflow || { shares: {}, counted: [] }, x = a.shares[p.id]; return x === undefined ? null : `${x < 0.005 ? "nothing" : pct(x)} · ${a.counted.includes(p.id) ? "in the airflow" : "not in the airflow"}`; };
+  return [f.select({ label: "In the airflow", key: `${p.id} airflow`, hint: "Whether its shape takes part in the quick estimate and in the wind tunnel", options: [["", "Automatic, if it sticks out"], ["yes", "Yes"], ["no", "No"]],
+    get: () => (now().airflow === true ? "yes" : now().airflow === false ? "no" : ""), set: (v, d) => { inDoc(d).airflow = v === "" ? null : v === "yes"; } }),
+    f.output("Sticks out", found)];
 }
 // Which tilt mount something belongs to. There is nothing to choose without one.
 function onMount(ed, f, id, now, inDoc) {
@@ -206,11 +223,14 @@ function partDetails(ed, f, p) {
     p.kind === "tilt" ? null : f.select({ label: "Type", key: `${id} type`, options: () => (names.some(([v]) => v === now().name) ? names : [[now().name, `${now().name} (own)`], ...names]), get: () => now().name,
       set: (v, d) => { const e = kinds.find((x) => x.name === v); if (e) Object.assign(inDoc(d), JSON.parse(JSON.stringify({ name: e.name, mass: e.mass, size: e.size, data: e.data || {}, color: e.color || "", source: e.source || "" }))); } }),
     p.kind === "chase" ? null : f.number({ label: "Weight", unit: "g", key: `${id} mass`, scale: 1000, digits: 1, min: 0, get: () => now().mass, set: (v, d) => { inDoc(d).mass = v; } }),
-    ["ballast", "tilt", "motor", "thruster"].includes(p.kind) ? f.text({ label: "Name", key: `${id} name`, max: 60, get: () => now().name, set: (v, d) => { inDoc(d).name = v; } }) : null,
+    ["ballast", "weight", "tilt", "motor", "thruster"].includes(p.kind) ? f.text({ label: "Name", key: `${id} name`, max: 60, get: () => now().name, set: (v, d) => { inDoc(d).name = v; } }) : null,
     axis("Behind the nose", 0, -1), axis("To the right", 1, 1), axis("Up", 2, -1),
-    ...(p.kind === "chase" ? [] : counts(f, id, now, inDoc)));
-  const sizes = h("div", {}, h("h4", { text: "Size" }), ...[["Length", 0], ["Width", 1], ["Height", 2]].map(([label, i]) => f.number({ label, unit: "mm", key: `${id} size`, scale: 1000, digits: 1, min: 0.1, get: () => now().size[i], set: (v, d) => { inDoc(d).size[i] = v; } })));
-  if (p.kind !== "chase") { box.append(sizes); f.live(() => sizes.classList.toggle("hidden", !now().airflow && !["ballast", "thruster"].includes(p.kind))); }
+    ...(p.kind === "chase" ? [] : counts(f, id, now, inDoc, false)),
+    ...(["chase", "weight"].includes(p.kind) ? [] : inAirflow(ed, f, p, now, inDoc)),
+    ["ballast", "weight"].includes(p.kind) ? h("label", { class: "chk", title: "For wiring, glue, structure: it is never drawn in flight and never in the airflow" }, h("input", { type: "checkbox", checked: p.kind === "weight", disabled: ed.readonly, onchange: (e) => ed.onlyWeight(id, e.target.checked) }), " Weight only, without a shape") : null,
+    p.kind === "weight" ? h("p", { class: "hint", text: "The size says how far the weight is spread. Only the inertia uses it." }) : null);
+  const sizes = h("div", {}, h("h4", { text: p.kind === "weight" ? "Spread over" : "Size" }), ...[["Length", 0], ["Width", 1], ["Height", 2]].map(([label, i]) => f.number({ label, unit: "mm", key: `${id} size`, scale: 1000, digits: 1, min: 0.1, get: () => now().size[i], set: (v, d) => { inDoc(d).size[i] = v; } })));
+  if (p.kind !== "chase") box.append(sizes);
   if (["motor", "thruster", "servo"].includes(p.kind)) { const m = onMount(ed, f, id, now, inDoc); if (m) box.append(m); }
   if (p.kind === "tilt") box.append(...mountDetails(ed, f, id, now, inDoc));
   if (p.kind === "thruster") box.append(h("h4", { text: "Thrust" }), data("At 0 % throttle", "t0", "N", 2, 0), data("At 100 % throttle", "t1", "N", 2, 0),

@@ -36,14 +36,20 @@ The densities in the catalogue are typical values. Foam and wood vary by a third
 
 With the volume integrals of a closed triangle mesh, volume, centre and inertia tensor are exact for the given shape. Components count as solid boxes of their catalogue size, turned as they are mounted. The total follows from the parallel-axis theorem.
 
-**What counts.** Every body and every component has two switches:
+**One shape everywhere.** Editor, flight, quick estimate and wind tunnel use the same shapes: a box for a component, a cylinder for a motor or a thrust unit, a pin along its axis for a tilt mount. In flight all of them are drawn; the skin hides what sits inside.
+
+**Weight only.** Structure, wiring and glue have a weight but no shape anyone knows. They are a kind of their own: a weight, a place, and a size that says how far the weight is spread, which only the inertia uses. The picture in the editor has no marker for them either, they are chosen in the list; while one is selected, a dashed outline shows its size. They are never drawn in flight and never in the airflow. *Ballast*, such as a block of lead, is a component with a shape.
+
+**What counts.** For every body and every component you can say:
 
 | Switch | What it does | Normally |
 |---|---|---|
 | Weight counts | total weight, centre of gravity and inertia. A propeller has its own switch | on |
-| In the airflow | the shape takes part in the quick estimate and in the wind tunnel | on for bodies, off for components, which usually sit inside |
+| In the airflow | the shape takes part in the quick estimate and in the wind tunnel | on for bodies, *automatic* for components |
 
-A component in the airflow is a box of its size, a motor a cylinder. The quick estimate gives it the drag of a blunt body, the wind tunnel computes its real flow. A single one beside the centre line makes the aircraft asymmetric, so the wind tunnel needs the whole aircraft instead of half. Bodies that move as control surfaces are always in the airflow. Without weight a component still works: a motor pulls, a battery delivers.
+**Automatic** puts a component in the airflow if it sticks out: more than 5 % of its surface lies over 1 mm outside the bodies that are in the airflow. The editor shows the share. It is found with 400 points spread over the surface: a point is inside a body if a ray from it leaves the body more often than it enters, by the majority of three rays. A component and its mirror image on the other side are always decided alike. *In the airflow* and *not in the airflow* overrule this.
+
+The quick estimate gives a component the drag of a blunt body, times the share that sticks out. The wind tunnel gets the whole component: overlapping closed bodies act as one there, because only the space outside is filled with cells. Turning propellers are left out. A single component beside the centre line makes the aircraft asymmetric, so the wind tunnel needs the whole aircraft instead of half, and about twice the time. **What the wind tunnel gets** (steps *Components* and *Wind tunnel*) shows exactly these shapes, and lists what is left out and why. Bodies that move as control surfaces are always in the airflow. Without weight a component still works: a motor pulls, a battery delivers.
 
 **Motor and propeller** have places of their own. The position of a motor is the middle of its case. The propeller turns *in front of* or *behind* it on the thrust line, by default 6 mm beyond the end of the case; the distance can be typed in. Thrust, slipstream and the propeller's weight act at the propeller. In front means in the direction of the thrust, so a quad's propellers in front are on top. In older files both had the same centre. When such a file is read, the motor stays and the propeller moves along the thrust line: behind it if the motor sits in the rear half of an aeroplane, else in front.
 
@@ -151,7 +157,7 @@ There is no type to choose. An aircraft **glides** if a body is marked as wing, 
 
 **Tilt mount.** *Components → + Tilt mount* adds a mount with its servo; a selected motor becomes its child. You set the pivot, the axis, the two end angles (0° as drawn, 90° up for a normal mount) and the servo's speed. In the step *Components* the picture shows it moving. Another mount can follow the same servo. What is computed: [tilt mounts](control-setups.md#6-tilt-mounts).
 
-**The steps are the same for every aircraft.** One that has nothing to do for an aircraft is grey and says why: *Control surfaces* and *Aerodynamics* without a wing, *Airframe* and *Wind tunnel* without a model.
+**The steps are the same for every aircraft.** One that has nothing to do for an aircraft is grey and says why: *Control surfaces* and *Aerodynamics* without a wing, *Airframe* and *Wind tunnel* without a model. A quad needs no wing for the wind tunnel: its drag is measured from every side. An aircraft that hovers and has a wing also needs a motor that points ahead or tilts there; if it has none, the editor says so.
 
 **Controls** is the step for the [control setups](control-setups.md): who turns the sticks into movements, with which values, and on which channels.
 
@@ -187,12 +193,27 @@ All aircraft are in one list, have the same file format and fly on the same mode
 
 Part of this is the shape: outline of fuselage and tail are drawn from the published dimensions, not measured. Lift and damping can be trusted. Control effectiveness is overrated for elevator and ailerons, and stability too. For an aircraft of your own, keep a static margin of at least 10 % until the wind tunnel or a flight has confirmed it.
 
+## 8. What the overview shows
+
+Below its name an aircraft can have a **type**: *fixed-wing*, *hybrid*, *drone* or *custom*. It only decides which key figures the overview shows, and under which filter it is listed. What the aircraft can do follows from its parts, whatever the type says. *Automatic*, the default, takes the type that fits: hybrid if it has a wing and hovers, drone if it only hovers, else fixed-wing.
+
+| Type | Key figures; the first three are on the start screen, too |
+|---|---|
+| Fixed-wing | weight, wing span, cruise speed, length, wing area, wing loading, aspect ratio, battery |
+| Drone | weight, motor to motor, thrust / weight, rotors, battery |
+| Hybrid | weight, wing span, thrust / weight, cruise speed, rotors, wing area, wing loading, length, aspect ratio, battery |
+| Custom | your choice, in your order; listed under the type that fits its parts |
+
+A figure that doesn't exist for an aircraft, such as the wing span of a quad, is left out. Thrust / weight is that of all motors at full throttle, standing still, with a full battery.
+
 ## Status
 
 | Concept | Code today | Target / open |
 |---|---|---|
 | STL import, bodies, weights, components | done | — |
 | Switches for weight and airflow, propeller in front of or behind the motor, simple thrust unit, own ballast | done | propeller in the airflow |
+| The same shapes in editor, flight, estimate and wind tunnel; components that stick out are found; kind *weight only* | done (tested) | shapes closer to the real parts than a box |
+| Type that chooses the key figures in the overview | done (tested) | — |
 | Zero-points: a field per surface, found for a speed or typed in | done | — |
 | Weight from the material | done | parts of several materials |
 | Separate and drawn control surfaces, cut as solids | done | a slot along the hinge; servo torque and hinge moments |

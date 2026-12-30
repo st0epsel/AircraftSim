@@ -19,6 +19,8 @@ FIELDS = {
     "position": {"ned": 3, "height": 1},
     "velocity": {"ned": 3},
     "airspeed": {"speed": 1},
+    "magnetometer": {"field": 3},
+    "gps": {"ned": 3, "velocity": 3, "fresh": 1},
     "battery": {"charge": 1, "voltage": 1, "current": 1},
     "course": {"active": 1, "gate": 3, "heading": 1, "point": 3, "direction": 3},
     "obstacles": {"active": 1, "distance": 1, "direction": 3},
@@ -46,6 +48,10 @@ for _name, _fields in FIELDS.items():
         _k += _n
 N_IN = _k
 N_FRAME = sum(sum(FIELDS[c].values()) for c in FRAME)
+
+
+#: The Earth's field, north, east, down [uT]: central Europe.
+EARTH_FIELD = (21.4, 1.2, 43.0)
 
 
 def channel(name: str, vector):

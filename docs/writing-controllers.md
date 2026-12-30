@@ -318,3 +318,58 @@ In Copter, switch to ArduPilot's own controller before landing. In Plane the fli
 | It jumps when switched on | `reset()` leaves an old integral or filter value |
 | "too slow" | in Python: fewer nodes, a lower rate, or C++ |
 | Flies here, not in ArduPilot | `dt` typed in as a number, `CC3_ANGLE` unlike `max_angle`, or the axis isn't in the mask |
+
+## 10. Drawing a controller
+
+Every control setup is a **block diagram**: signals come in on the left, blocks change them, one output block on the right moves the aircraft. The three ready-made kinds are diagrams too, so the quickest start is to look at one: editor → step *Controls* → choose a setup → **Open the diagram**. The exact rules are in [Block diagrams](concepts/block-diagrams.md).
+
+### 10.1 The first one
+
+1. *Controls* → **+ Own diagram** → *New one* (the built-in controller as a start) or an example: *Quad, rates (Acro)*, *Wing leveller*.
+2. **Open the diagram.** Drag a block from the list on the left, or double-click on the canvas and type its name. Pull a line from an output, on the right side of a block, to an input, on the left side of another. A click on the dot in the middle of a line removes it.
+3. A click on a block shows its settings and constants on the right. Problems appear at the top; a click on them leads to the block.
+4. **Save and fly it.** The first time takes a few seconds, because the diagram is compiled. In flight the numbers on the lines are the current values. A *Scope* block draws a curve of its signal.
+
+Changing a ready-made setup saves it as a diagram of your own. Diagrams are files in `controllers/diagrams/`, and several aircraft can fly the same one. Constants on the canvas hold for all of them; values under *Constants* in flight hold for one aircraft only.
+
+An aircraft can have as many as you like, for example a gentle and an aggressive one. Change between them in the bar at the top, with `N`, or with a transmitter switch.
+
+### 10.2 True and noisy sensors
+
+A sensor block has two readings: **noisy** (new blocks start with it) and **true**. It says on the block which one it is. A click on the block shows the noise, bias, delay and rate, with standard values from data sheets of common sensors; change them for this diagram there. The same *seed* gives the same noise in every flight, so two controllers can be compared fairly.
+
+### 10.3 Your code in between
+
+A file with flight code is a block: every channel it reads is an input, every command an output. An input without a line gets the simulator's exact value. So for a controller that shall fly with filtered GPS: *GPS* → your filter → `position.ned` of your file → output block.
+
+Small functions of your own are blocks as well. Put a file into `controllers/blocks/`; every function in it appears in the list under *Your functions*. **+ JAX**, **+ Python** and **+ C++** there create a template for a filter with a memory, ready for you to fill. After a change press *Look again*.
+
+```python
+import jax.numpy as jnp
+
+
+def soft_centre(stick, softness: (0, 1) = 0.4):
+    """Less effect around the middle of the stick, full effect at the end."""
+    return (1 - softness) * stick + softness * stick**3
+
+
+def tilt(quat: 4):
+    """Angle between the aircraft's vertical axis and the world's [rad]."""
+    w, x, y, z = quat
+    return jnp.arctan2(
+        jnp.sqrt(4 * ((x * z + w * y) ** 2 + (y * z - w * x) ** 2) + 1e-12), 1 - 2 * (x * x + y * y)
+    )
+```
+
+- `quat: 4` is an input with four values; an input without a number takes whatever comes.
+- `softness: (0, 1) = 0.4` is a constant with its limits. It appears on the canvas and in flight.
+- `dt` as an argument is the time since the last update. `memory=...` is what the function returned as its memory the last time: `return output, memory`.
+- In C++: `void name(const float in[3], float dt, float out[3])`; constants and memory are explained in the template.
+
+### 10.4 Differentiable or not
+
+The canvas and the list of setups say whether a diagram is **differentiable**. This matters only for training with gradients (section 7), not for flying. A click shows which blocks are the reason. C++ never is; a Python function is if JAX can run it, which is tried out. For training, `aircraftsim.control.diagram.controller("own/my_diagram", vehicle, hz)` gives a `JaxController` for `rollout`; its constants are in `.values`.
+
+### 10.5 Later on a real aircraft
+
+There is no export to C++ yet. If you want to fly a diagram for real one day, avoid the blocks with a yellow mark (true readings, course, obstacles) and keep your own functions free of heap and hidden state (section 5).

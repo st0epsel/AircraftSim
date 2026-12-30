@@ -1,5 +1,5 @@
 {
- "format": 4,
+ "format": 6,
  "name": "c172p",
  "title": "Cessna 172P (JSBSim aero tables)",
  "description": "Four-seat light aircraft in full size. Heavy and stable, needs a long take-off run.",
@@ -224,7 +224,7 @@
    "color": "",
    "source": "mean thrust of the built-in Cessna up to 65 m/s",
    "weighs": true,
-   "airflow": false,
+   "airflow": null,
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
@@ -267,7 +267,7 @@
    "color": "",
    "source": "typical value",
    "weighs": true,
-   "airflow": false,
+   "airflow": null,
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
@@ -308,7 +308,7 @@
    "color": "#ff3030",
    "source": "typical value",
    "weighs": true,
-   "airflow": false,
+   "airflow": null,
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
@@ -349,7 +349,7 @@
    "color": "#30ff60",
    "source": "typical value",
    "weighs": true,
-   "airflow": false,
+   "airflow": null,
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
@@ -368,7 +368,7 @@
   },
   {
    "id": "rest",
-   "kind": "ballast",
+   "kind": "weight",
    "name": "Structure and equipment",
    "mass": 495.74366,
    "pos": [
@@ -390,7 +390,7 @@
    "color": "",
    "source": "what is missing to weight, balance and inertia of the original",
    "weighs": true,
-   "airflow": false,
+   "airflow": null,
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
@@ -596,7 +596,7 @@
   {
    "id": "stabilised",
    "title": "Stabilised",
-   "kind": "stabilised",
+   "diagram": "ready/stabilised",
    "controller": "",
    "mode": null,
    "values": {
@@ -616,7 +616,7 @@
   {
    "id": "direct",
    "title": "Direct",
-   "kind": "direct",
+   "diagram": "ready/direct",
    "controller": "",
    "mode": null,
    "values": {},

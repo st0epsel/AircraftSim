@@ -23,8 +23,9 @@ from pathlib import Path
 import numpy as np
 
 from ..aircraft import AircraftEntry, lookup
+from ..sim.maps import WORLDS
 from ..sim.race import guide_run
-from ..sim.worlds import DEFAULT_WORLD, WORLDS
+from ..sim.worlds import DEFAULT_WORLD
 from .recorder import list_logs, load_log
 
 log = logging.getLogger("aircraftsim.runs")

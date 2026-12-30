@@ -13,7 +13,8 @@ from aircraftsim.aircraft import REGISTRY
 from aircraftsim.app.live import LiveSession
 from aircraftsim.fdm.trim import trim_fixed_wing
 from aircraftsim.sim.gates import Gate, GateDetector, gate_ahead
-from aircraftsim.sim.worlds import WORLDS, World
+from aircraftsim.sim.maps import WORLDS
+from aircraftsim.sim.worlds import World
 from aircraftsim.sources.fdm_source import FDMSource
 from aircraftsim.viz.protocol import ControlFrame, VehicleInfo
 

@@ -445,6 +445,15 @@ class Airframe(Vehicle):
         act = jnp.concatenate([surf, lo + u[n:k] * (hi - lo), u[k : self.n_act]])
         return self._limited(act, jnp.clip(cmd.aux[2], 0.0, 1.0))
 
+    def as_shares(self, act: Array) -> Array:
+        """The other way round: actuators as ``from_actuators`` wants them."""
+        n, k = self.n_surf, self.n_surf + self.n_tilt
+        hi, lo = self.act_max[:n], self.act_min[:n]
+        some = lambda x: jnp.where(jnp.abs(x) > 1e-6, x, 1.0)
+        surf = jnp.where(act[:n] >= 0, act[:n] / some(hi), -act[:n] / some(lo))
+        lo, hi = self.act_min[n:k], self.act_max[n:k]
+        return jnp.concatenate([surf, (act[n:k] - lo) / some(hi - lo), act[k:]])
+
     # ------------------------------------------------------------------ dynamics
     def dynamics(self, rb, act, ext, act_cmd, cmd, env, gust):
         n, k = self.n_surf, self.n_surf + self.n_tilt

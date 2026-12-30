@@ -73,6 +73,18 @@
    "source": "typical value"
   },
   {
+   "kind": "weight",
+   "name": "Wiring, glue, fittings",
+   "mass": 0.03,
+   "size": [
+    0.1,
+    0.03,
+    0.02
+   ],
+   "data": {},
+   "source": "own estimate: weigh the aircraft and enter what is missing"
+  },
+  {
    "kind": "light",
    "name": "Light, red",
    "mass": 0.001,
@@ -179,7 +191,7 @@
     "fov": 60,
     "aim": 1
    },
-   "source": "not a real part: where the view “Follow” looks from"
+   "source": "not a real part: where the view \u201cFollow\u201d looks from"
   },
   {
    "kind": "thruster",

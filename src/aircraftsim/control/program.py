@@ -134,32 +134,45 @@ def old_choice(aircraft: str) -> dict:
 def compile_cpp(path: Path) -> tuple[Path, str]:
     """The program for a C++ file and the compiler's warnings. Compiled again only when a file
     has changed."""
+    return _compiled(path.stem, path, [path, CPP / "host.cpp"], [CPP / "flight_code.h"])
+
+
+def compile_block(path: Path, name: str, text: str) -> tuple[Path, str]:
+    """The program ``text`` around one function of a file in ``controllers/blocks``."""
+    stem = f"block-{path.stem}-{name}"
+    return _compiled(stem, path, [], [CPP / "flight_code.h"], text)
+
+
+def _compiled(stem: str, path: Path, sources, more, around: str = "") -> tuple[Path, str]:
     compiler = os.environ.get("CXX") or shutil.which("g++") or shutil.which("clang++")
     if not compiler:
         raise CodeError("no C++ compiler found: install g++ (Ubuntu: sudo apt install g++)")
-    sources = [path, CPP / "flight_code.h", CPP / "host.cpp"]
-    beside = sorted(p for p in path.parent.glob("*.h"))
-    state = [p.read_bytes() for p in (*sources, *beside)]
-    key = hashlib.sha1(repr((compiler, CXX_FLAGS, state)).encode()).hexdigest()[:12]
+    beside = sorted(path.parent.glob("*.h"))
+    state = [p.read_bytes() for p in (path, *sources, *more, *beside)]
+    key = hashlib.sha1(repr((compiler, CXX_FLAGS, state, around)).encode()).hexdigest()[:12]
     folder = root() / ".build"
-    exe, notes = folder / f"{path.stem}-{key}", folder / f"{path.stem}-{key}.txt"
+    exe, notes = folder / f"{stem}-{key}", folder / f"{stem}-{key}.txt"
     if exe.is_file() and notes.is_file():
         return exe, notes.read_text(encoding="utf-8")
     folder.mkdir(parents=True, exist_ok=True)
-    part = folder / f"{path.stem}-{key}.{os.getpid()}.part"
-    args = [compiler, *CXX_FLAGS, f"-I{CPP}", str(path), str(CPP / "host.cpp"), "-o", str(part)]
+    part = folder / f"{stem}-{key}.{os.getpid()}.part"
+    if around:
+        sources = [folder / f"{stem}-{key}.cpp"]
+        sources[0].write_text(around, encoding="utf-8")
+    args = [compiler, *CXX_FLAGS, f"-I{CPP}", f"-I{path.resolve().parent}", *map(str, sources),
+            "-o", str(part)]  # fmt: skip
     try:
         r = subprocess.run(args, capture_output=True, text=True, timeout=120)
     except subprocess.TimeoutExpired:
         raise CodeError("the compiler took more than two minutes") from None
-    text = r.stderr.replace(f"{path.parent}/", "")
+    text = r.stderr.replace(f"{path.resolve().parent}/", "").replace(f"{path.parent}/", "")
     if r.returncode:
         part.unlink(missing_ok=True)
         if "undefined reference to `flight_code::program()'" in text:
             text = "FLIGHT_CODE(YourClass, TORQUE, 400) is missing at the end of the file.\n" + text
         raise CodeError(f"it doesn't compile:\n{text[:6000]}")
-    for old in folder.glob(f"{path.stem}-????????????*"):  # of earlier versions of this file
-        if old != part:
+    for old in folder.glob(f"{stem}-????????????*"):  # of earlier versions of this file
+        if not old.name.startswith(f"{stem}-{key}"):
             old.unlink(missing_ok=True)
     notes.write_text(text, encoding="utf-8")
     part.replace(exe)
@@ -167,64 +180,15 @@ def compile_cpp(path: Path) -> tuple[Path, str]:
 
 
 # ------------------------------------------------------------------------------- running
-class Process:
-    """A script or a compiled program that is asked for a command, step by step."""
+class Program:
+    """A program beside the simulation that answers questions, one at a time."""
 
-    def __init__(self, path: Path, changed: dict[str, float] | None = None):
-        self.path, self.kind, self.notes = Path(path), kind_of(Path(path)), ""
-        if self.kind == "cpp":
-            exe, self.notes = compile_cpp(self.path)
-            args = [str(exe.resolve())]
-        else:
-            run = "import sys; from aircraftsim.control.node import main; main(sys.argv[1])"
-            args = [sys.executable, "-c", run, str(self.path.resolve())]
+    def _start(self, args: list[str], folder: Path):
         self._log = tempfile.TemporaryFile()
         self._p = subprocess.Popen(
             args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self._log,
-            cwd=self.path.resolve().parent, bufsize=0,
+            cwd=folder, bufsize=0,
         )  # fmt: skip
-        try:
-            about = json.loads(self._answer(START_LIMIT))
-            if about.get("inputs", N_IN) != N_IN:
-                raise CodeError("flight_code.h doesn't fit this version of the simulator")
-            self.level: str = about["level"]
-            self.rates: list[float] = about["rates"]
-            self.debug: list[str] = about["debug"][:N_DEBUG]
-            self.params: list[dict] = about["params"]
-            for name, value in (changed or {}).items():
-                self.set(name, value)
-        except BaseException:
-            self.close()
-            raise
-
-    def stride(self, physics_hz: float) -> int:
-        """Physics steps between two calls."""
-        return math.gcd(*(divisor(r, physics_hz) for r in self.rates))
-
-    def reset(self, physics_hz: float):
-        self._ask(RESET, [physics_hz], START_LIMIT)
-
-    def step(self, inputs: np.ndarray, limit: float = STEP_LIMIT) -> tuple[np.ndarray, np.ndarray]:
-        """The command and the debug values for one vector of channels."""
-        out = np.frombuffer(self._ask(STEP, inputs, limit), dtype="<f4")
-        if out.size != N_OUT + N_DEBUG:
-            raise CodeError("the answer is damaged")
-        u, debug = out[:N_OUT], out[N_OUT : N_OUT + len(self.debug)]
-        if not np.isfinite(u).all():
-            names = LEVELS[self.level]
-            i = int(np.flatnonzero(~np.isfinite(u))[0])
-            what = names[i] if i < len(names) else f"value {i}"
-            raise CodeError(f"/cmd/{self.level}: {what} is {u[i]}, not a number")
-        return u, debug
-
-    def set(self, name: str, value: float) -> float:
-        for i, p in enumerate(self.params):
-            if p["name"] == name:
-                now = min(max(float(value), p["low"]), p["high"])
-                self._ask(PARAM, [i, now], START_LIMIT)
-                p["now"] = now
-                return now
-        return value  # of an earlier version of the file
 
     def log(self, size: int = 4000) -> str:
         """The end of what the code has printed."""
@@ -281,6 +245,63 @@ class Process:
         last = self.log(500).strip()
         text = f"the program ended: {why.get(code, f'exit code {code}')}"
         return f"{text}\n{last}" if last else text
+
+
+class Process(Program):
+    """A script or a compiled program that is asked for a command, step by step."""
+
+    def __init__(self, path: Path, changed: dict[str, float] | None = None):
+        self.path, self.kind, self.notes = Path(path), kind_of(Path(path)), ""
+        if self.kind == "cpp":
+            exe, self.notes = compile_cpp(self.path)
+            args = [str(exe.resolve())]
+        else:
+            run = "import sys; from aircraftsim.control.node import main; main(sys.argv[1])"
+            args = [sys.executable, "-c", run, str(self.path.resolve())]
+        self._start(args, self.path.resolve().parent)
+        try:
+            about = json.loads(self._answer(START_LIMIT))
+            if about.get("inputs", N_IN) != N_IN:
+                raise CodeError("flight_code.h doesn't fit this version of the simulator")
+            self.level: str = about["level"]
+            self.rates: list[float] = about["rates"]
+            self.debug: list[str] = about["debug"][:N_DEBUG]
+            self.params: list[dict] = about["params"]
+            self.channels: list[str] | None = about.get("channels")  # None: a C++ program
+            for name, value in (changed or {}).items():
+                self.set(name, value)
+        except BaseException:
+            self.close()
+            raise
+
+    def stride(self, physics_hz: float) -> int:
+        """Physics steps between two calls."""
+        return math.gcd(*(divisor(r, physics_hz) for r in self.rates))
+
+    def reset(self, physics_hz: float):
+        self._ask(RESET, [physics_hz], START_LIMIT)
+
+    def step(self, inputs: np.ndarray, limit: float = STEP_LIMIT) -> tuple[np.ndarray, np.ndarray]:
+        """The command and the debug values for one vector of channels."""
+        out = np.frombuffer(self._ask(STEP, inputs, limit), dtype="<f4")
+        if out.size != N_OUT + N_DEBUG:
+            raise CodeError("the answer is damaged")
+        u, debug = out[:N_OUT], out[N_OUT : N_OUT + len(self.debug)]
+        if not np.isfinite(u).all():
+            names = LEVELS[self.level]
+            i = int(np.flatnonzero(~np.isfinite(u))[0])
+            what = names[i] if i < len(names) else f"value {i}"
+            raise CodeError(f"/cmd/{self.level}: {what} is {u[i]}, not a number")
+        return u, debug
+
+    def set(self, name: str, value: float) -> float:
+        for i, p in enumerate(self.params):
+            if p["name"] == name:
+                now = min(max(float(value), p["low"]), p["high"])
+                self._ask(PARAM, [i, now], START_LIMIT)
+                p["now"] = now
+                return now
+        return value  # of an earlier version of the file
 
 
 def load_jax(path: Path):

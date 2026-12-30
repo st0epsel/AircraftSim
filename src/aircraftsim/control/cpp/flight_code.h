@@ -33,6 +33,9 @@ struct Attitude  { float quat[4], euler[3]; };     // w, x, y, z; roll, pitch, y
 struct Position  { float ned[3], height; };        // [m]; above the ground [m]
 struct Velocity  { float ned[3]; };                // [m/s]
 struct Airspeed  { float speed; };                 // [m/s]
+struct Magnetometer { float field[3]; };           // [uT] body axes
+struct Gps       { float ned[3], velocity[3],      // [m], [m/s]
+                         fresh; };                 // 1: a new measurement
 struct Battery   { float charge, voltage, current; };                                // 0..1, V, A
 struct Course    { float active, gate[3], heading, point[3], direction[3]; };
 struct Obstacles { float active, distance, direction[3]; };
@@ -45,6 +48,8 @@ struct Input {
     Position position;
     Velocity velocity;
     Airspeed airspeed;
+    Magnetometer magnetometer;  // the ArduPilot adapters don't fill in these two yet
+    Gps gps;
     Battery battery;
     Course course;        // not on ArduPilot: active = 0
     Obstacles obstacles;  // not on ArduPilot: active = 0

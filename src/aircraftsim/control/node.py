@@ -157,6 +157,7 @@ class Host:
             "level": self.cmd[0].name,
             "rates": [rate for _, rate, *_ in self.script.nodes],
             "debug": [p.name for p in self.debug],
+            "channels": sorted({c for *_, subs, _ in self.script.nodes for c in subs.values()}),
             "params": [
                 {"name": p.name, "value": p.default, "low": p.low, "high": p.high}
                 for p in self.script.params.values()

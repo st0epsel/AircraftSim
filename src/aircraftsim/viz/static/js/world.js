@@ -323,7 +323,7 @@ function buildGate(gd, stripes) {
 }
 
 // Side length and middle [north, east] of a square that holds everything on the map.
-function extent(w) {
+export function extent(w) {
   const pts = [...(w.line || []), ...(w.gates || []).map((g) => g.center), ...(w.obstacles || []).map((o) => o.center || o.base)];
   if (w.runway !== false) pts.push([-60, 0], [740, 0]);
   if (!pts.length) return [1000, [0, 0]];
@@ -352,11 +352,12 @@ export class WorldModel {
     this.group.add(this.model ? buildGround(w, ...extent(w)) : buildGround(w));
     if (w.trees !== false && !this.model) this.group.add(buildTrees(w.clear || [-150, 900, -80, 80]));
     const materials = {};
-    (w.obstacles || []).forEach((o, i) => this.group.add(buildObstacle(o, i, materials)));
+    (w.obstacles || []).forEach((o, i) => { const mesh = buildObstacle(o, i, materials); mesh.userData.thing = { i, gate: false }; this.group.add(mesh); });
     this.flags = (w.flags || []).map(buildFlag);
     const stripes = {};
     for (const role of Object.keys(STRIPES)) stripes[role] = stripeTexture(STRIPES[role]);
     this.gates = (w.gates || []).map((g) => buildGate(g, stripes[g.role] || stripes.gate));
+    this.gates.forEach((g, i) => { g.userData.thing = { i, gate: true }; });
     if ((w.line || []).length > 1) this.group.add(buildCourseLine(w));
     this.race = null;
     this.group.add(...this.flags, ...this.gates);

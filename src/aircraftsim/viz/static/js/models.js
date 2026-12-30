@@ -3,6 +3,7 @@
 // mapped into three.js with FRD_TO_THREE once.
 import * as THREE from "three";
 import { FRD_TO_THREE, partQuat } from "./frames.js";
+import { placedPart } from "./shapes.js";
 import { Hinged, loadCut, loadMesh } from "./meshes.js";
 
 function box(sx, sy, sz, mat, x = 0, y = 0, z = 0) {
@@ -152,11 +153,13 @@ function meshModel(v) {
     all.add(group);
     const turn = (angle) => { group.quaternion.setFromAxisAngle(axis, angle); group.position.copy(at).sub(at.clone().applyQuaternion(group.quaternion)); };
     turn(m.rest);
-    for (const q of m.motors) { const c = new THREE.Mesh(new THREE.CylinderGeometry(q.size[1] / 2, q.size[1] / 2, q.size[0], 20), new THREE.MeshStandardMaterial({ color: "#59626f", roughness: 0.5 })); c.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(...q.axis)); c.position.set(...q.pos); c.castShadow = true; group.add(c); }
+    for (const q of v.parts ? [] : m.motors || []) { // recorded before all components were drawn
+      const c = new THREE.Mesh(new THREE.CylinderGeometry(q.size[1] / 2, q.size[1] / 2, q.size[0], 20), new THREE.MeshStandardMaterial({ color: "#59626f", roughness: 0.5 })); c.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(...q.axis)); c.position.set(...q.pos); c.castShadow = true; group.add(c); }
     return { ...m, group, turn };
   });
   const carrier = (id) => (mounts.find((m) => m.id === id) || { group: all }).group, holds = (i) => (mounts.find((m) => m.bodies.includes(i)) || { group: all }).group;
   const props = (v.props || []).map((p) => { const m = propeller(p.diameter, p.axis); m.position.set(...p.pos); carrier(p.mount).add(m); return Object.assign(m, { motor: p.motor }); });
+  for (const p of v.parts || []) carrier(p.kind === "servo" ? null : p.mount).add(placedPart(p)); // (its servo stays)
   (v.tips || []).forEach((p, i) => {
     const s = 0.008 * (v.span || 1);
     all.add(box(3 * s, s, s, new THREE.MeshBasicMaterial({ color: i ? "#30ff60" : "#ff3030" }), ...p));
@@ -195,9 +198,24 @@ function meshModel(v) {
 
 export const isMultirotor = (visual) => visual.type === "multirotor" || visual.kind === "multirotor"; // hovers, and has no wing
 
+// Free what a model holds on the graphics card. Also when its shapes are still being loaded.
+export function freeModel(model) {
+  const free = () => model.traverse((o) => {
+    if (o.geometry) o.geometry.dispose();
+    for (const m of [o.material || []].flat()) { if (m.map) m.map.dispose(); m.dispose(); }
+  });
+  free();
+  Promise.resolve(model.userData.ready).then(free, () => {});
+}
+
 export function buildVehicle(visual = {}) {
   const make = { multirotor, flying_wing: flyingWing, mesh: meshModel }[visual.type] || fixedWing;
   const inner = make(visual), cg = visual.cg || [0, 0, 0], big = 0.006 * (visual.span || 1);
+  if (visual.type !== "mesh") for (const p of visual.parts || []) { // its motors are part of the simple picture
+    if (p.kind === "motor") continue;
+    const m = placedPart(p);
+    m.position.sub(new THREE.Vector3(...cg)); inner.add(m);
+  }
   for (const l of visual.lights || []) { // seen from afar they need a little size
     const m = box(...l.size.map((v) => Math.max(v, big)), new THREE.MeshBasicMaterial({ color: l.color }), ...l.pos.map((v, i) => v - cg[i]));
     m.quaternion.copy(partQuat(l.rot));

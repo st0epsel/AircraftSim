@@ -27,10 +27,16 @@ from .stl import AXES, UNITS, Mesh
 
 Vec3 = tuple[float, float, float]
 Role = Literal["wing", "tail", "fin", "surface", "fuselage", "wheel", "skid", "pin", "other"]
+# "weight" has no shape: structure, wiring, glue; its size only says how far it is spread.
 # "camera" is the one on board (view "Cockpit"), "chase" the place the view "Follow" looks from.
 PartKind = Literal[
     "battery", "esc", "motor", "thruster", "servo", "receiver", "ballast", "light", "camera",
-    "chase", "tilt",
+    "chase", "tilt", "weight",
+]  # fmt: skip
+#: What can be shown about an aircraft (``aircraft.entry_stats``, ``menu.js``)
+Figure = Literal[
+    "mass", "span", "length", "wing_area", "wing_loading", "aspect_ratio", "cruise_speed",
+    "diagonal", "rotors", "thrust_to_weight", "endurance",
 ]  # fmt: skip
 LIFTING = ("wing", "tail", "fin")
 PROP_GAP = 0.006  # [m] between a motor's case and its propeller
@@ -122,7 +128,7 @@ class Part(Model):
     color: str = Field("", pattern=r"^(#[0-9a-fA-F]{6})?$")  # lights
     source: str = ""
     weighs: bool = True
-    airflow: bool = False  # normally inside the aircraft
+    airflow: bool | None = None  # None: if it sticks out (``airflow.counted``)
     # motors and simple thrust units only
     propeller: Propeller | None = None
     tilt: float = Field(0.0, ge=-180, le=180)  # thrust line, up from straight ahead
@@ -217,14 +223,18 @@ class Route(Model):
     invert: bool = False
 
 
+_DIAGRAM = r"^(ready/(stabilised|direct|code)|(own|example)/[a-z0-9][a-z0-9_-]{0,47})$"
+
+
 class Setup(Model):
     """A control setup (docs/concepts/control-setups.md). It names its controller and holds the
     values of this aircraft; the controller itself is shared."""
 
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9_]{0,47}$")
     title: str = Field(min_length=1, max_length=60)
-    kind: Literal["direct", "stabilised", "code"] = "stabilised"
-    #: stabilised: name of the hover values it starts from (``controllers``); code: "own/<file>"
+    #: Which block diagram: a ready-made one, or a file ("own/<name>", "example/<name>")
+    diagram: str = Field("ready/stabilised", pattern=_DIAGRAM)
+    #: ready/code: "own/<file>"; else: name of the hover values it starts from (``controllers``)
     controller: str = Field("", max_length=120)
     mode: Literal["switch", "acro", "angle"] | None = None  # None: as the controller says
     values: dict[str, float] = {}  # what differs from the controller's own
@@ -232,6 +242,23 @@ class Setup(Model):
     table: dict[str, dict[str, Annotated[float, Field(ge=-180, le=180)]]] = {}
     channels: dict[str, Route] = {}  # function -> channel, where it differs from the usual one
     names: dict[str, Annotated[str, Field(max_length=30)]] = {}  # of the free functions
+
+    @model_validator(mode="before")
+    @classmethod
+    def _once_a_kind(cls, raw):
+        """Until format 4 a setup had one of three kinds. They are the ready-made diagrams now."""
+        if isinstance(raw, dict) and "kind" in raw:
+            raw = dict(raw)
+            kind = raw.pop("kind")
+            if kind != "diagram":
+                raw.setdefault("diagram", f"ready/{kind}")
+        return raw
+
+    @property
+    def kind(self) -> str:
+        """``stabilised``, ``direct``, ``code`` or, for one that was drawn, ``diagram``."""
+        where, _, name = self.diagram.partition("/")
+        return name if where == "ready" else "diagram"
 
 
 class Shell(Model):
@@ -322,10 +349,14 @@ class Spec(Model):
     # 1: lights at the wing tips came by themselves, now they are parts
     # 2: motor and propeller had the same centre
     # 3: aeroplane or quad was a choice, with one set of controller values
-    format: int = 4
+    # 5: components weren't in the airflow unless they were switched on
+    format: int = 6
     name: str
     title: str = Field(min_length=1, max_length=80)
     description: str = Field("", max_length=500)
+    #: Which key figures the overview shows, nothing else; "": as its parts say (``suits``)
+    type: Literal["", "fixed_wing", "hybrid", "drone", "custom"] = ""
+    figures: list[Figure] = Field([], max_length=20)  # for "custom", in this order
     color: str = Field("#d8dde3", pattern=r"^#[0-9a-fA-F]{6}$")
     source: Import = Import()
     bodies: list[Body] = []
@@ -383,6 +414,11 @@ class Spec(Model):
         from .hover import capable
 
         return capable(self)
+
+    @property
+    def suits(self) -> str:
+        """The type that fits its parts."""
+        return ("hybrid" if self.glides else "drone") if self.hovers else "fixed_wing"
 
     @property
     def kind(self) -> str:
@@ -498,6 +534,8 @@ def load(name: str) -> Spec:
     old = raw.get("format", 1)
     if old < 4:
         raw = _setups_apart(raw, name)
+    if old < 6:
+        raw = _found_by_itself(raw)
     spec = Spec.model_validate(raw)
     spec = spec.model_copy(update={"name": name})  # a copied folder keeps working
     if spec.format < 2:
@@ -513,7 +551,23 @@ def load(name: str) -> Spec:
         spec = spec.model_copy(update={"format": 2, "parts": [*spec.parts, *lights]})
     if spec.format < 3:
         spec = _propellers_apart(spec, load_mesh(name), quad)
-    return spec.model_copy(update={"format": 4}) if old < 4 else spec
+    return spec.model_copy(update={"format": 6}) if old < 6 else spec
+
+
+#: Blocks that this program made for the rest of the weight, not things the user put there.
+_REST = re.compile(r"rest\d*")
+
+
+def _found_by_itself(raw: dict) -> dict:
+    """Format 5 to 6: "not in the airflow" was where the switch of a component stood by itself, so
+    it becomes "automatic". What made up for missing weight is only a weight now."""
+    raw = json.loads(json.dumps(raw))
+    for p in raw.get("parts", []):
+        p["airflow"] = p.get("airflow") or None
+        rest = _REST.fullmatch(str(p.get("id"))) or p.get("name") == "Frame and electronics"
+        if p.get("kind") == "ballast" and rest and not p["airflow"]:
+            p["kind"] = "weight"
+    return raw
 
 
 #: What format 3 kept in ``control`` and is now among the values of a setup.
@@ -580,7 +634,7 @@ def _keep_old(path: Path):
     except (OSError, ValueError, AttributeError):
         return
     kept = path.with_name(f"aircraft.format{old}.json")
-    if old < 4 and not kept.exists():
+    if old < 6 and not kept.exists():
         shutil.copyfile(path, kept)
 
 

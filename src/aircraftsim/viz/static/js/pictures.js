@@ -1,7 +1,7 @@
 // Still pictures of aircraft and maps for the start screen, rendered once each.
 import * as THREE from "three";
 import { nedToThree } from "./frames.js";
-import { buildVehicle } from "./models.js";
+import { buildVehicle, freeModel } from "./models.js";
 import { WorldModel } from "./world.js";
 
 const W = 640, H = 400;
@@ -80,13 +80,13 @@ export async function aircraftPicture(visual, aspect = W / H) {
     floor.receiveShadow = true;
     scene.add(sun, sun.target, floor);
     cache.set(key, shoot(scene, camera, w, h));
-    sun.dispose();
+    sun.dispose(); freeModel(model); floor.geometry.dispose(); floor.material.dispose();
   }
   return cache.get(key);
 }
 
 export function worldPicture(world) {
-  const key = `world ${world.name}`;
+  const key = `world ${world.name} ${world.revision || ""}`;
   if (!cache.has(key)) {
     const scene = new THREE.Scene();
     const model = new WorldModel(scene);

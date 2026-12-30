@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from aircraftsim.aircraft import lookup
 from aircraftsim.app.live import LiveSession
 from aircraftsim.sim.gates import Gate, GateDetector
+from aircraftsim.sim.maps import WORLDS
 from aircraftsim.sim.obstacles import ObstacleDetector
 from aircraftsim.sim.race import (
     RaceDetector,
@@ -23,7 +24,7 @@ from aircraftsim.sim.race import (
     is_course,
     quat_from_euler,
 )
-from aircraftsim.sim.worlds import WORLDS, World, make_course
+from aircraftsim.sim.worlds import World, make_course
 from aircraftsim.sources.fdm_source import FDMSource
 from aircraftsim.viz.protocol import ControlFrame, VehicleInfo
 from aircraftsim.viz.recorder import Recorder, load_log, write_batch
@@ -356,7 +357,7 @@ def test_guide_and_bad_ids(tmp_path):
     assert st.trajectories("flat", "flying_wing") == []
     assert st.trajectories("airrace", "jsbsim_c172p")[0]["kind"] == "guide"
     guide = st.load("guide", "gates", "quad_x250")
-    assert guide["visual"]["type"] == "multirotor" and guide["pos"][0] == [60.0, 0.0, -40.0]
+    assert guide["visual"]["kind"] == "multirotor" and guide["pos"][0] == [60.0, 0.0, -40.0]
     outside = ("run/../secret.json", "run/../../secret.json", str(tmp_path / "secret.json"))
     for bad in (
         *outside,

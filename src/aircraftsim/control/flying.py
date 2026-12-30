@@ -20,6 +20,7 @@ SHARE = 0.5  # of the time that may be spent in the code, over a second of fligh
 class FlightCode:
     def __init__(self, ident: str, changed: dict[str, float], physics_hz: float):
         self.ident, self.changed, self.hz = ident, dict(changed), physics_hz
+        self.name = ident  # for the display and the runs
         self.process = self.jax = None
         self.realtime = True  # False: no time limits
         self.load()
@@ -35,8 +36,7 @@ class FlightCode:
         self.level, self.rates, self.names, self.params, self.notes = "", [], [], [], ""
         self.every, self.stamp = 1, None
         try:
-            path = program.path_of(self.ident)
-            self.stamp = path.stat().st_mtime_ns
+            path, self.stamp = program.path_of(self.ident), self._stamp()
             self.kind = program.kind_of(path)
             if self.kind == "jax":
                 c = self.jax = program.load_jax(path)
@@ -52,10 +52,24 @@ class FlightCode:
         except (CodeError, OSError) as e:
             self.error = str(e)
 
+    def _stamp(self):
+        return program.path_of(self.ident).stat().st_mtime_ns
+
+    def outdated(self) -> bool:
+        """A file has changed since it was loaded."""
+        try:
+            return self._stamp() != self.stamp
+        except (KeyError, OSError):
+            return True
+
+    def trouble(self) -> str | None:
+        """What went wrong outside of JAX in the last frame."""
+        return None
+
     def reset(self):
         """Back to the start. A changed or broken program is loaded again."""
         try:
-            stamp = program.path_of(self.ident).stat().st_mtime_ns
+            stamp = self._stamp()
         except (KeyError, OSError):
             stamp = None
         if stamp != self.stamp or self.error is not None:
@@ -124,3 +138,146 @@ class FlightCode:
             "load": round(self._load(), 3),
             "debug": {n: float(v) for n, v in zip(self.names, self.debug, strict=False)},
         }
+
+
+class FlightDiagram(FlightCode):
+    """A block diagram that is chosen for an aircraft. For the simulation it is a controller in
+    JAX; blocks outside of JAX have their own programs."""
+
+    def __init__(self, ident: str, changed: dict[str, float], physics_hz: float, outputs):
+        self.outputs, self.built, self._form = list(outputs), None, None
+        super().__init__(ident, changed, physics_hz)
+        self.name = f"diagram/{ident}"
+
+    @property
+    def realtime(self) -> bool:
+        return self._realtime
+
+    @realtime.setter
+    def realtime(self, on: bool):
+        self._realtime = on
+        self._limits()
+
+    def _limits(self):
+        if self.built is not None and self.built.maker is not None:
+            slow = not getattr(self, "_realtime", False)
+            self.built.maker.limit[0] = program.START_LIMIT if slow else program.STEP_LIMIT
+
+    def _stamp(self):
+        """Of the diagram and of all files its blocks use."""
+        from . import diagram, functions
+
+        path = diagram.path_of(self.ident)
+        out = [path.stat().st_mtime_ns]
+        for b in diagram.read(self.ident)["blocks"]:
+            file = str(b["set"].get("file", ""))
+            try:
+                if b["type"] == "own":
+                    out.append(functions.path_of(file).stat().st_mtime_ns)
+                elif b["type"] == "file":
+                    out.append(program.path_of(file).stat().st_mtime_ns)
+            except (KeyError, OSError, CodeError):
+                out.append(0)
+        return tuple(out)
+
+    def load(self):
+        from . import diagram
+
+        self.kind, self.busy = "diagram", deque(maxlen=60)
+        self.level, self.rates, self.params, self.notes, self.names = "", [], [], "", []
+        self.every, self.debug, self.problems = 1, np.zeros(0), []
+        self.on = self.used = False
+        self.error, self.stamp = None, None
+        try:
+            doc = diagram.read(self.ident)
+            stamp = self._stamp()
+            form = (diagram.form(doc), doc["seed"], stamp[1:])
+            if form != self._form or self.built is None or self.built.diagram is None:
+                self.close()
+                craft = diagram.Aircraft(self.outputs, self.hz)
+                self.built, self._form = diagram.build(doc, craft, self.changed), form
+                self._limits()
+            else:  # only numbers, places or titles: nothing to compile
+                self.built.renumber(doc, self.changed)
+            self.stamp = stamp
+            self.problems = self.built.problems
+            if self.built.diagram is None:
+                p = self.problems[0]
+                node = self.built.nodes.get(p["block"])
+                raise CodeError(f"{node.title if node else p['block'] or 'diagram'}: {p['text']}")
+            d = self.jax = self.built.diagram
+            self.level, self.rates, self.names = d.level, [doc["rate"]], list(d.debug)
+            self.every, self.params = divisor(d.rate, self.hz), self.built.constants()
+            self.notes = "\n".join(self.built.maker.notes)
+            for p in self.params:
+                self._pass_on(p["name"], p["value"])
+        except (KeyError, FileNotFoundError):
+            self.error = "the file is gone"
+        except (CodeError, OSError) as e:
+            self.error = str(e)
+
+    def _pass_on(self, name: str, value: float):
+        """A constant for a file that runs as a program of its own."""
+        block, _, constant = name.partition(".")
+        process = self.built.maker.processes.get(block)
+        if process is not None:
+            process.set(constant, value)
+
+    def set(self, name: str, value: float):
+        """A constant of this aircraft."""
+        self.changed[name] = value
+        if self.jax is None or not any(p["name"] == name for p in self.params):
+            return
+        self.built.put(name, value)
+        self.jax = self.built.diagram
+        try:
+            self._pass_on(name, value)
+        except CodeError as e:
+            self.fail(str(e))
+
+    def engage(self):
+        if self.built is None or self.built.diagram is None:
+            return
+        for o in self.built.maker.outsides:
+            o.error, o.busy = None, 0.0
+        self.on = self.used = True
+
+    def trouble(self) -> str | None:
+        """Called after every frame of 1/60 s."""
+        asked = self.built.maker.outsides
+        self.busy.append(sum(o.busy for o in asked))
+        for o in asked:
+            o.busy = 0.0
+        if error := next((o.error for o in asked if o.error), None):
+            return error
+        if self.realtime and len(self.busy) == self.busy.maxlen and self._load() > SHARE:
+            return "too slow: its programs need more than half of the time"
+        return None
+
+    def _load(self) -> float:
+        return float(np.mean(self.busy)) * 60.0 if self.busy else 0.0
+
+    def close(self):
+        if self.built is not None:
+            self.built.close()
+        self.built = self.process = self.jax = None
+
+    def about(self) -> dict:
+        return super().about() | {"id": f"diagram/{self.ident}", "problems": self.problems}
+
+    def flag(self) -> dict:
+        shown = {n.removeprefix("scope:"): float(v)
+                 for n, v in zip(self.names, self.debug, strict=False)
+                 if n.startswith("scope:")}  # fmt: skip
+        return super().flag() | {"id": f"diagram/{self.ident}", "debug": shown}
+
+    def wires(self) -> dict:
+        """block -> output -> its numbers now, for the canvas."""
+        out: dict = {}
+        if self.built is None or self.built.diagram is None or not len(self.debug):
+            return out
+        at = 0
+        for b, o, n in self.built.diagram.plan.wires:
+            out.setdefault(b, {})[o] = [float(f"{x:.4g}") for x in self.debug[at : at + n]]
+            at += n
+        return out

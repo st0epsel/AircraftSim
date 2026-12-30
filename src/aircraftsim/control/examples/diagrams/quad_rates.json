@@ -1,0 +1,349 @@
+{
+ "format": 1,
+ "title": "Quad, rates (Acro)",
+ "rate": 480.0,
+ "seed": 0,
+ "blocks": [
+  {
+   "id": "remote",
+   "type": "rc",
+   "title": "",
+   "at": [
+    40.0,
+    60.0
+   ],
+   "set": {
+    "reading": "true"
+   },
+   "values": {}
+  },
+  {
+   "id": "imu",
+   "type": "imu",
+   "title": "",
+   "at": [
+    40.0,
+    360.0
+   ],
+   "set": {
+    "reading": "noisy"
+   },
+   "values": {}
+  },
+  {
+   "id": "sticks",
+   "type": "join",
+   "title": "Roll and pitch",
+   "at": [
+    260.0,
+    60.0
+   ],
+   "set": {
+    "count": 2
+   },
+   "values": {}
+  },
+  {
+   "id": "max_rate",
+   "type": "gain",
+   "title": "Rate at full stick",
+   "at": [
+    440.0,
+    60.0
+   ],
+   "set": {},
+   "values": {
+    "gain": 6.98
+   }
+  },
+  {
+   "id": "max_yaw",
+   "type": "gain",
+   "title": "Yaw rate at full stick",
+   "at": [
+    440.0,
+    170.0
+   ],
+   "set": {},
+   "values": {
+    "gain": 6.98
+   }
+  },
+  {
+   "id": "gyro",
+   "type": "split",
+   "title": "Gyro",
+   "at": [
+    260.0,
+    360.0
+   ],
+   "set": {
+    "count": 3
+   },
+   "values": {}
+  },
+  {
+   "id": "rates",
+   "type": "join",
+   "title": "Measured",
+   "at": [
+    440.0,
+    300.0
+   ],
+   "set": {
+    "count": 2
+   },
+   "values": {}
+  },
+  {
+   "id": "idle",
+   "type": "constant",
+   "title": "Idle throttle",
+   "at": [
+    260.0,
+    230.0
+   ],
+   "set": {},
+   "values": {
+    "value": 0.03
+   }
+  },
+  {
+   "id": "ground",
+   "type": "compare",
+   "title": "On the ground",
+   "at": [
+    440.0,
+    420.0
+   ],
+   "set": {
+    "test": "<"
+   },
+   "values": {}
+  },
+  {
+   "id": "pid",
+   "type": "pid",
+   "title": "Roll and pitch rate",
+   "at": [
+    680.0,
+    80.0
+   ],
+   "set": {},
+   "values": {
+    "kp": 0.1,
+    "ki": 0.15,
+    "kd": 0.001,
+    "tau": 0.00265,
+    "i_limit": 0.075,
+    "limit": 1.0
+   }
+  },
+  {
+   "id": "pid_yaw",
+   "type": "pid",
+   "title": "Yaw rate",
+   "at": [
+    680.0,
+    320.0
+   ],
+   "set": {},
+   "values": {
+    "kp": 0.6,
+    "ki": 0.15,
+    "kd": 0.0,
+    "tau": 0.00265,
+    "i_limit": 0.075,
+    "limit": 1.0
+   }
+  },
+  {
+   "id": "parts",
+   "type": "split",
+   "title": "Parts",
+   "at": [
+    900.0,
+    80.0
+   ],
+   "set": {
+    "count": 2
+   },
+   "values": {}
+  },
+  {
+   "id": "torque",
+   "type": "out_torque",
+   "title": "",
+   "at": [
+    1080.0,
+    120.0
+   ],
+   "set": {},
+   "values": {}
+  },
+  {
+   "id": "error",
+   "type": "sum",
+   "title": "Rate error",
+   "at": [
+    680.0,
+    520.0
+   ],
+   "set": {
+    "signs": "+-"
+   },
+   "values": {}
+  },
+  {
+   "id": "scope",
+   "type": "scope",
+   "title": "error",
+   "at": [
+    900.0,
+    520.0
+   ],
+   "set": {},
+   "values": {}
+  }
+ ],
+ "lines": [
+  [
+   "remote",
+   "roll",
+   "sticks",
+   "1"
+  ],
+  [
+   "remote",
+   "pitch",
+   "sticks",
+   "2"
+  ],
+  [
+   "sticks",
+   "out",
+   "max_rate",
+   "x"
+  ],
+  [
+   "remote",
+   "yaw",
+   "max_yaw",
+   "x"
+  ],
+  [
+   "imu",
+   "gyro",
+   "gyro",
+   "x"
+  ],
+  [
+   "gyro",
+   "1",
+   "rates",
+   "1"
+  ],
+  [
+   "gyro",
+   "2",
+   "rates",
+   "2"
+  ],
+  [
+   "remote",
+   "throttle",
+   "ground",
+   "a"
+  ],
+  [
+   "idle",
+   "out",
+   "ground",
+   "b"
+  ],
+  [
+   "max_rate",
+   "out",
+   "pid",
+   "target"
+  ],
+  [
+   "rates",
+   "out",
+   "pid",
+   "value"
+  ],
+  [
+   "ground",
+   "out",
+   "pid",
+   "reset"
+  ],
+  [
+   "max_yaw",
+   "out",
+   "pid_yaw",
+   "target"
+  ],
+  [
+   "gyro",
+   "3",
+   "pid_yaw",
+   "value"
+  ],
+  [
+   "ground",
+   "out",
+   "pid_yaw",
+   "reset"
+  ],
+  [
+   "pid",
+   "out",
+   "parts",
+   "x"
+  ],
+  [
+   "parts",
+   "1",
+   "torque",
+   "roll"
+  ],
+  [
+   "parts",
+   "2",
+   "torque",
+   "pitch"
+  ],
+  [
+   "pid_yaw",
+   "out",
+   "torque",
+   "yaw"
+  ],
+  [
+   "remote",
+   "throttle",
+   "torque",
+   "throttle"
+  ],
+  [
+   "max_rate",
+   "out",
+   "error",
+   "a"
+  ],
+  [
+   "rates",
+   "out",
+   "error",
+   "b"
+  ],
+  [
+   "error",
+   "out",
+   "scope",
+   "x"
+  ]
+ ]
+}

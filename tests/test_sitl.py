@@ -47,10 +47,11 @@ def test_motor_numbers():
     assert motor_order(v) == ([1, 4, 2, 3], 1)  # ours: front right, rear right, rear left, ...
     import dataclasses
 
-    r = dataclasses.replace(v, rotor_spin=-v.rotor_spin)
+    turning = lambda s: dataclasses.replace(v, prop=dataclasses.replace(v.prop, spin=s))
+    r = turning(-v.prop.spin)
     assert motor_order(r) == ([2, 1, 3, 4], 18)
     with pytest.raises(ValueError):
-        motor_order(dataclasses.replace(v, rotor_spin=abs(v.rotor_spin)))
+        motor_order(turning(abs(v.prop.spin)))
 
 
 def test_quad_stands_climbs_and_turns(quad):
@@ -114,7 +115,7 @@ def test_aeroplane_over_the_network(tmp_path):
             client.sendto(packet(i, [1600, 1650, 1500, 1500]), server.getsockname())
             got = json.loads(client.recv(4096))
         assert got["imu"]["gyro"][0] > 0.1 and got["imu"]["gyro"][1] > 0.02
-        assert got["airspeed"] == pytest.approx(25, abs=2) and "battery" not in got
+        assert got["airspeed"] == pytest.approx(25, abs=2) and got["battery"]["voltage"] > 5
     finally:
         client.close()
         server.close()

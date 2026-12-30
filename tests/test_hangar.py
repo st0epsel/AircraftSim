@@ -1,11 +1,12 @@
 """Own aircraft: import, masses, sections, estimate, build (docs/concepts/aircraft-editor.md)."""
 
+import gzip
 import json
 
 import numpy as np
 import pytest
 
-from aircraftsim.hangar import build, mass, parts, spec, stl
+from aircraftsim.hangar import airflow, build, estimate, mass, parts, spec, stl
 from aircraftsim.hangar.surfaces import (
     CHORD_GRID,
     Flap,
@@ -368,11 +369,12 @@ def test_own_propeller(hangar):
 def test_folder(hangar):
     s = models.quad()
     spec.save(s)
-    assert spec.names() == ["quad"] and spec.load("quad") == s
+    own = lambda: sorted(set(spec.names()) - set(spec.shipped_names()))
+    assert own() == ["quad"] and spec.load("quad") == s
     d = spec.duplicate("quad", "Test quad")
     assert d.name != "quad" and spec.load(d.name).parts == s.parts
     spec.delete(d.name)
-    assert spec.names() == ["quad"]
+    assert own() == ["quad"]
     for bad in ("../quad", "", "a/b", ".", "Quad"):
         with pytest.raises(KeyError):
             spec.folder(bad)
@@ -411,15 +413,15 @@ def test_older_files_keep_the_motor_and_move_the_propeller(hangar):
     (folder / "aircraft.json").write_text(json.dumps(old))
     new = spec.load("wing")
     rear, nose = new.of("motor")
-    assert new.format == 4 and rear.propeller.side == "behind" and nose.propeller.side == "front"
+    assert new.format == 6 and rear.propeller.side == "behind" and nose.propeller.side == "front"
     assert rear.pos == s.parts[2].pos
 
 
 def test_what_counts():
-    from aircraftsim.hangar import airflow, estimate
-
     s, mesh = models.wing()
-    even = lambda: estimate.symmetric(estimate.lifting_surfaces(s, mesh), s)
+    even = lambda: estimate.symmetric(estimate.lifting_surfaces(s, mesh), s, mesh)
+    for p in s.parts:
+        p.airflow = False  # (by themselves: the next test)
     base, shape = build.total_mass(s, mesh).mass, estimate.fingerprint(s, mesh)
     rx, motor = s.parts[3], s.parts[2]
     rx.weighs = False
@@ -446,6 +448,138 @@ def test_what_counts():
     moving = s.surfaces[0].body
     s.bodies[moving].airflow = False  # has no effect: it moves as a control surface
     assert pod not in airflow.bodies(s) and moving in airflow.bodies(s)
+
+
+def _part(s, id):
+    return next(p for p in s.parts if p.id == id)
+
+
+def _box(x, y, z, half):
+    p = spec.Part(id="b", kind="ballast", name="b", pos=(x, y, z), size=[2 * h for h in half])
+    return airflow.part_solid(p)
+
+
+def test_inside_or_outside():
+    """Against a box, a turned one, and one whose skin has a hole."""
+    rng = np.random.default_rng(1)
+    q = rng.uniform(-1.5, 1.5, (4000, 3))
+    tri = _box(0, 0, 0, (1.0, 0.7, 0.4))
+    want = (np.abs(q) < [1.0, 0.7, 0.4]).all(1)
+    assert np.array_equal(airflow.inside(q, tri), want)
+    turn = np.linalg.qr(rng.normal(size=(3, 3)))[0]
+    turn[0] *= np.sign(np.linalg.det(turn))
+    assert np.array_equal(airflow.inside(q @ turn.T, tri @ turn.T), want)
+    # A hole only fools the rays that go through it.
+    assert np.mean(airflow.inside(q @ turn.T, (tri @ turn.T)[1:]) != want) < 0.02
+
+
+def test_what_sticks_out_counts_by_itself():
+    s, mesh = models.wing()
+    pod = next(i for i, b in enumerate(s.bodies) if b.role == "fuselage")
+    v = mesh.body(pod)[0]
+    low, high = v.min(0), v.max(0)
+    mid = 0.5 * (low + high)
+    s.parts = []
+
+    def put(id, pos, size=(0.02, 0.02, 0.02), kind="servo", **kw):
+        p = spec.Part(id=id, kind=kind, name=id, pos=tuple(pos), size=size, **kw)
+        s.parts.append(p)
+        return p
+
+    put("in", mid)
+    put("half", (mid[0], 0, low[2]))
+    put("far", (mid[0], 0, low[2] - 0.2), airflow=False)
+    put("forced", mid, airflow=True)
+    put("wiring", (mid[0], 0, low[2] - 0.2), kind="weight")
+    known, here = airflow.shares(s, mesh), airflow.counted(s, mesh)
+    assert known["in"] == 0 and known["far"] == 1 and "wiring" not in known
+    assert 0.3 < known["half"] < 0.8
+    assert set(here) == {"half", "forced"}
+    why = {x["id"]: x["why"] for x in airflow.left_out(s, mesh)}
+    assert why == {"in": "inside", "far": "switched off",
+                   "wiring": "weight only, it has no shape"}  # fmt: skip
+    # A shape that isn't new isn't a change of the aircraft; one that sticks out is.
+    now = estimate.fingerprint(s, mesh)
+    _part(s, "in").pos = tuple(mid + [0.01, 0, 0])
+    assert estimate.fingerprint(s, mesh) == now
+    _part(s, "half").pos = (mid[0], 0, low[2] - 0.01)
+    assert estimate.fingerprint(s, mesh) != now
+    # Without a model there is nothing it could be in.
+    assert airflow.shares(s, None)["in"] == 1
+
+
+def test_twins_are_decided_alike():
+    s, mesh = models.wing()
+    wing = next(i for i, b in enumerate(s.bodies) if b.role == "wing")
+    v = mesh.body(wing)[0]
+    x = float(np.median(v[np.abs(v[:, 1]) < 0.4][:, 0]))
+    found, split = set(), 0
+    for z in np.linspace(v[:, 2].min() - 0.03, v[:, 2].max() + 0.03, 40):
+        s.parts = [spec.Part(id=i, kind="servo", name=i, pos=(x, y, z), size=(0.02, 0.012, 0.02))
+                   for i, y in (("l", -0.3), ("r", 0.302))]  # fmt: skip
+        share, here = airflow.shares(s, mesh), airflow.counted(s, mesh)
+        assert len(here) in (0, 2) and airflow.even(s, mesh)
+        split += (share["l"] > airflow.SHARE) != (share["r"] > airflow.SHARE)
+        found.add(len(here))
+    assert 2 in found
+
+
+def test_the_tunnel_view_is_what_the_mesher_gets(hangar):
+    from aircraftsim.hangar.tunnel import sweep
+
+    s, mesh = models.wing()
+    spec.save(s)
+    mesh.save(spec.folder(s.name) / "mesh.npz")
+    raw = gzip.decompress(sweep.air(s.name, "medium"))
+    n = int(np.frombuffer(raw[:4], "<u4")[0])
+    head, data = json.loads(raw[4 : 4 + n]), raw[4 + n :]
+    arrays = {
+        k: np.frombuffer(data, "<f4", size, at) for k, (_, at, size) in head["arrays"].items()
+    }
+    want = sweep.triangles(s, spec.load_mesh(s.name))
+    got = np.concatenate([arrays["skin"], arrays["parts"]]).reshape(-1, 3, 3)
+    np.testing.assert_allclose(got, want, atol=1e-6)
+    np.testing.assert_array_equal(sweep._body(s, spec.load_mesh(s.name)).tri, want)
+    assert head["parts"] and {p["id"] for p in head["parts"]} <= {p.id for p in s.parts}
+    drawn = build.visual(s, mesh, np.zeros(3))["parts"]  # flight draws every one with a shape
+    assert len(drawn) == sum(p.kind not in ("light", "chase", "weight") for p in s.parts)
+
+
+def test_format_5_becomes_6(hangar):
+    s, mesh = models.wing()
+    rest = spec.Part(id="rest", kind="weight", name="Structure", mass=0.1, size=(0.3, 0.2, 0.1))
+    lead = spec.Part(id="lead1", kind="ballast", name="Lead", mass=0.05)
+    s = s.model_copy(update={"parts": [*s.parts, rest, lead]})
+    spec.save(s)
+    mesh.save(spec.folder("wing") / "mesh.npz")
+    before = build.total_mass(s, mesh)
+    path = spec.folder("wing") / "aircraft.json"
+    old = json.loads(path.read_text()) | {"format": 5}
+    for p in old["parts"]:
+        p["airflow"] = p["id"] == "lead1"
+        p["kind"] = "ballast" if p["id"] == "rest" else p["kind"]
+    path.write_text(json.dumps(old))
+    new = spec.load("wing")
+    assert _part(new, "rest").kind == "weight" and _part(new, "lead1").kind == "ballast"
+    assert _part(new, "lead1").airflow is True
+    assert all(p.airflow is None for p in new.parts if p.id != "lead1")
+    after = build.total_mass(new, mesh)
+    np.testing.assert_allclose(after.inertia, before.inertia)
+    np.testing.assert_allclose(after.center, before.center)
+    spec.save(new)
+    assert json.loads((path.parent / "aircraft.format5.json").read_text())["format"] == 5
+
+
+def test_given_values_dont_depend_on_components():
+    """Tables from measurements or literature are for the whole aircraft."""
+    s, mesh = models.wing()
+    fan = spec.Part(id="x", kind="camera", name="x", pos=(-0.1, 0, -0.3))
+    more = s.model_copy(update={"parts": [*s.parts, fan]})
+    mine = {"source": "estimate", "fingerprint": estimate.fingerprint(s, mesh)}
+    assert not estimate.outdated(mine, s, mesh) and estimate.outdated(mine, more, mesh)
+    given = mine | {"basis": "published",
+                    "fingerprint": estimate.fingerprint(s, mesh, parts=False)}  # fmt: skip
+    assert not estimate.outdated(given, s, mesh) and not estimate.outdated(given, more, mesh)
 
 
 @pytest.mark.parametrize("kind", ["motor", "battery"])

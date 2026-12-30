@@ -9,5 +9,6 @@ dist/
 logs/
 /hangar/
 /controllers/
+/maps/
 *.rrd
 .ipynb_checkpoints/

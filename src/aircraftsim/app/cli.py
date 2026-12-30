@@ -6,9 +6,11 @@ import argparse
 import contextlib
 import logging
 import os
+import threading
 from pathlib import Path
 
-from ..sim.worlds import DEFAULT_WORLD, WORLDS
+from ..sim.maps import WORLDS
+from ..sim.worlds import DEFAULT_WORLD
 
 CACHE = 500e6  # bytes of compiled code to keep on disk
 
@@ -17,7 +19,18 @@ def _serve(app, host: str, port: int):
     import uvicorn
 
     print(f"\n  AircraftSim viewer: http://localhost:{port}   (Windows browser works for WSL)\n")
-    uvicorn.run(app, host=host, port=port, log_level="warning")
+    print("  Stop it with Quit on the start screen, or Ctrl + C here.\n")
+    config = uvicorn.Config(
+        app, host=host, port=port, log_level="warning", timeout_graceful_shutdown=2
+    )
+    server = uvicorn.Server(config)
+    app.state.stop = lambda: setattr(server, "should_exit", True)
+    server.run()
+    print("\n  AircraftSim is closed.\n", flush=True)
+    # An aircraft may still be compiling in the background. Nobody needs it any more, and
+    # Python can't end such a thread: everything is saved, so leave at once.
+    if any(t.name.startswith("load ") for t in threading.enumerate()):
+        os._exit(0)
 
 
 def _keep_compiled():
@@ -84,7 +97,7 @@ def main(argv=None):
         "--spawn",
         help="air, runway, ground, launch, gate or floor (default: gate, quads floor; else air)",
     )
-    fly.add_argument("--world", default=DEFAULT_WORLD, choices=list(WORLDS))
+    fly.add_argument("--world", default=DEFAULT_WORLD, help="name of a map")
     fly.add_argument(
         "--host", default="127.0.0.1", help="use 0.0.0.0 to allow other machines / WSL NAT"
     )
@@ -112,7 +125,7 @@ def main(argv=None):
 
     sitl = sub.add_parser("sitl", help="ArduPilot's real firmware flies the simulated aircraft")
     sitl.add_argument("--vehicle", default="quad_x250")
-    sitl.add_argument("--world", default="flat", choices=list(WORLDS))
+    sitl.add_argument("--world", default="flat", help="name of a map")
     sitl.add_argument("--spawn", help="default: on the ground")
     sitl.add_argument("--motors", help="ArduPilot's motor number of each rotor, e.g. 1,4,2,3")
     sitl.add_argument("--host", default="127.0.0.1", help="address of the viewer")
@@ -126,7 +139,16 @@ def main(argv=None):
     for q in (fly, view, listing, tunnel, sitl):
         q.add_argument("--hangar", help="folder of your own aircraft (default: hangar)")
 
+    for q in (fly, view, sitl):
+        q.add_argument("--maps", help="folder of your own maps (default: maps)")
+
     args = p.parse_args(argv)
+    if getattr(args, "maps", None):
+        from ..sim.maps import set_root as set_maps
+
+        set_maps(args.maps)
+    if getattr(args, "world", None) and args.world not in WORLDS:
+        p.error(f"no map “{args.world}”; there are: {', '.join(WORLDS)}")
     if args.hangar:
         from ..hangar.spec import set_root
 

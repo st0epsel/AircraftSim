@@ -16,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 from jax.test_util import check_grads
 
-from aircraftsim.aircraft import lookup, quad_x250
+from aircraftsim.aircraft import REGISTRY, lookup, quad_x250
 from aircraftsim.app.live import LiveSession
 from aircraftsim.control import program
 from aircraftsim.control.channels import FIELDS, N_FRAME, N_IN, N_OUT, SLICES, unpack
@@ -33,8 +33,8 @@ from aircraftsim.control.program import EXAMPLES, CodeError, Process
 from aircraftsim.fdm.types import Command, Environment
 from aircraftsim.fdm.vehicle import step
 from aircraftsim.hangar import setups
+from aircraftsim.sim.maps import WORLDS
 from aircraftsim.sim.surroundings import Surroundings
-from aircraftsim.sim.worlds import WORLDS
 from aircraftsim.sources.fdm_source import FDMSource
 from aircraftsim.viz.protocol import ControlFrame
 from aircraftsim.viz.server import create_app
@@ -138,7 +138,7 @@ def test_torque_stays_within_the_range_of_the_rotors():
 
 
 def test_levels_on_an_aeroplane():
-    v = lookup("aerosonde").build()
+    v = REGISTRY["aerosonde"].build()  # the model in Python; ``Airframe``: test_airframe.py
     cmd = Command.make(trim=(0.0, 0.1, 0.0))
     u = jnp.zeros(N_OUT).at[:4].set(jnp.array([0.3, 0.2, -0.1, 0.6]))
     sticks = Command(sticks=u[:4], mode=jnp.zeros(()), trim=cmd.trim, aux=cmd.aux)

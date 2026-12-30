@@ -77,6 +77,7 @@
         <button id="menu-controls" class="menu-button">Controls</button>
         <button id="menu-setups" class="menu-button" title="Direct, stabilised or your own code; channels and constants">Control setups</button>
         <button id="menu-settings" class="menu-button">⚙ Settings</button>
+        <button id="menu-quit" class="menu-button" title="Ends the program on the computer it runs on">Quit</button>
       </div>
     </div>
     <div id="menu-ghosts-page" class="menu-page hidden">
@@ -87,11 +88,11 @@
       <table id="ghost-table"></table>
     </div>
     <div id="menu-aircraft" class="menu-page hidden">
-      <div class="menu-head"><button class="menu-button back">← Back</button><h2>Choose an aircraft</h2><button class="menu-button" id="menu-controllers" title="Values that several hovering aircraft share, with step responses">Hover controllers</button><span class="warn" id="menu-message" role="status"></span></div>
+      <div class="menu-head"><button class="menu-button back">← Back</button><h2>Choose an aircraft</h2><div id="aircraft-types" class="segments" role="group" aria-label="Type"></div><button class="menu-button" id="menu-controllers" title="Values that several hovering aircraft share, with step responses">Hover controllers</button><span class="warn" id="menu-message" role="status"></span></div>
       <div class="option-grid" id="aircraft-grid"></div>
     </div>
     <div id="menu-map" class="menu-page hidden">
-      <div class="menu-head"><button class="menu-button back">← Back</button><h2>Choose a map</h2></div>
+      <div class="menu-head"><button class="menu-button back">← Back</button><h2>Choose a map</h2><span class="warn" id="map-message" role="status"></span></div>
       <div class="option-grid wide" id="map-grid"></div>
       <h2>Start</h2>
       <div class="start-row" id="spawn-row"></div>
@@ -312,6 +313,11 @@
   </div>
 </dialog>
 
+
+<div id="closed" class="hidden" role="status">
+  <h2>AircraftSim is closed</h2>
+  <p>You can close this tab. After the next <code>aircraftsim fly</code> this page comes back by itself.</p>
+</div>
 
 <dialog id="new-aircraft">
   <h2>New aircraft</h2>

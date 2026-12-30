@@ -1,10 +1,12 @@
 # Worlds and obstacles
 
-Code: [sim/worlds.py](../../src/aircraftsim/sim/worlds.py) (the worlds), [sim/obstacles.py](../../src/aircraftsim/sim/obstacles.py) (shapes and strike detection), [sim/gates.py](../../src/aircraftsim/sim/gates.py) (gates), [app/live.py](../../src/aircraftsim/app/live.py) (selection), [world.js](../../src/aircraftsim/viz/static/js/world.js) (drawing).
+Code: [sim/worlds.py](../../src/aircraftsim/sim/worlds.py) (what a world is), [sim/maps.py](../../src/aircraftsim/sim/maps.py) (the worlds, from [map files](maps.md)), [sim/obstacles.py](../../src/aircraftsim/sim/obstacles.py) (shapes and strike detection), [sim/gates.py](../../src/aircraftsim/sim/gates.py) (gates), [app/live.py](../../src/aircraftsim/app/live.py) (selection), [world.js](../../src/aircraftsim/viz/static/js/world.js) (drawing).
 
 A **world** is what surrounds the aircraft: obstacles, [gates](gates.md), decoration and the place where the RC pilot stands. It belongs to the game layer. The physics core knows only the flat ground, the wind and the turbulence (`Environment`), so the same aircraft flies identically in every world.
 
 ## 1. The worlds
+
+Every world is a [map file](maps.md) that you can change and copy, and you can make your own. These come with the program:
 
 | World | Contents | Course made for |
 |---|---|---|
@@ -87,7 +89,8 @@ Two limits to keep in mind:
 |---|---|---|
 | Eight worlds, selectable in the viewer and with `--world` | done | terrain that is not flat: **open** |
 | Building, flagpole and gate frames raise the crash flag | done (`sim/obstacles.py`, tested) | physical collision: later |
-| Seven race courses, checked with the computed line | done, provisional positions | courses from a file or an editor: **open** |
+| Seven race courses, checked with the computed line | done, provisional positions | — |
+| Worlds and courses from files, own ones | done ([maps](maps.md)) | — |
 | Trees | decoration only | could become cylinders |
 | Terrain heightfield in `Environment` | not built | section 4 |
 | Signed distances as training costs | not built | section 4 |

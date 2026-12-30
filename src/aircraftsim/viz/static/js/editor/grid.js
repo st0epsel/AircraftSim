@@ -10,6 +10,7 @@ const $ = (id) => document.getElementById(id);
 const AXES = [["y", "Along", "Plane along the aircraft, seen from the side", "mm to the right", 1], ["x", "Across", "Plane across the aircraft, seen from the front", "mm behind the nose", -1], ["z", "Level", "Horizontal plane, seen from above", "mm above the nose", -1]];
 // What is refined, and why: name in the file, text, colour
 const FOUND = [["front0", "front, narrow angle", "#ff7a1a"], ["front1", "front, wide angle", "#ffc27a"], ["rear0", "rear", "#b07cff"], ["rear1", "rear, wide angle", "#d9c2ff"], ["trail", "trailing edges", "#3ddc84"], ["thin", "thin places", "#ffe14d"], ["ends", "ends of control surfaces", "#38d6e8"], ["stall", "where the flow may separate", "#ff5d8f"]];
+const AIR = { skin: "#aeb6c2", parts: "#ffb02e" };
 const PLANES = { x: "#ff8f6b", y: "#7ee787", z: "#8fb8ff" }; // outline and handle of each plane
 // Where a plane is, in words: below zero it is on the other side.
 const OTHER = { "to the right": "to the left", "behind the nose": "ahead of the nose", "above the nose": "below the nose" };
@@ -38,6 +39,7 @@ export class GridModel {
   }
   show(d) {
     this.clear(); this.shown = d;
+    if (d.head.air) return this._air(d);
     if (d.head.box) return this._sketch(d);
     const { get, head } = d, pos = get("skin.pos"), g = new THREE.BufferGeometry(), e = new THREE.BufferGeometry();
     this.finest = head.report.levels.length - 1;
@@ -122,6 +124,15 @@ export class GridModel {
     this.group.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: "#aeb6c2", side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 })));
     this._found(get, false);
   }
+  // Exactly what the mesher gets. The skin lets the components inside of it shine through.
+  _air({ get }) {
+    for (const [name, color, opacity] of [["parts", AIR.parts, 1], ["skin", AIR.skin, 0.55]]) {
+      const pos = get(name), g = new THREE.BufferGeometry();
+      if (!pos.length) continue;
+      g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.computeVertexNormals();
+      this.group.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide, transparent: opacity < 1, opacity, depthWrite: opacity === 1 })));
+    }
+  }
   plane(axis, pos, level) {
     const old = this.planes[axis], seen = old ? old.visible : axis === "y";
     if (old) { this.group.remove(old); old.children[0].geometry.dispose(); old.children[0].material.dispose(); }
@@ -134,6 +145,8 @@ export class GridModel {
     group.visible = seen; this.planes[axis] = group; this.group.add(group);
   }
 }
+
+export const airButton = (ed) => button("What the wind tunnel gets", () => ed.showGrid(ed.gridPanel.point === "air" ? null : "air"), { title: "Exactly the shapes that the mesher and the quick estimate get, and what is left out" });
 
 // ------------------------------------------------------------------------- the mesh on the stage
 export class GridPanel {
@@ -180,10 +193,34 @@ export class GridPanel {
       const d = await load(`${ed.name}/sketch?mesh=${ed.tunnel.mesh}&turn=${deflect.map(([i, v]) => `${i}=${v}`).join(",")}`), { box, base } = d.head;
       if (n !== this.wanted || !ed.doc) return;
       this.point = "sketch"; ed.view.showGrid(d); ed.view.setAir(box, false);
-      $("ed-grid").classList.remove("hidden"); $("ed-grid").classList.add("sketch");
+      $("ed-grid").classList.remove("hidden", "air"); $("ed-grid").classList.add("sketch");
       $("gr-title").textContent = "What will be refined";
       $("gr-values").textContent = `Not a mesh yet. Box of air ${air(box)}, global cells of ${mm(base)}`;
       this._mark(true);
+    } catch (e) { if (n === this.wanted) ed._status(e.message, true); }
+  }
+  // What the wind tunnel gets, before any setting of the mesh.
+  async air() {
+    const { ed } = this, n = ++this.wanted;
+    try {
+      const d = await load(`${ed.name}/air?mesh=${ed.tunnel.mesh}`), { head } = d;
+      if (n !== this.wanted || !ed.doc) return;
+      this.point = "air"; ed.view.showGrid(d); ed.view.setAir(null);
+      $("ed-grid").classList.remove("hidden", "sketch"); $("ed-grid").classList.add("air");
+      $("gr-title").textContent = "What the wind tunnel gets";
+      $("gr-values").textContent = head.half ? "Left and right are alike: half of it is computed" : "Left and right differ, so all of it has to be computed. That takes about twice as long";
+      const key = (text, color) => { const i = h("i", {}); i.style.background = color; return h("span", {}, i, text); };
+      $("gr-found-key").replaceChildren(key("bodies", AIR.skin), key("components", AIR.parts));
+      const line = (title, items) => items.length ? h("div", { class: "gr-list" }, h("b", { text: title }), h("span", { text: items.join(" · ") })) : null;
+      const why = new Map();
+      for (const x of head.left_out) why.set(x.why, [...(why.get(x.why) || []), x.name]);
+      const small = head.parts.filter((x) => x.small);
+      $("gr-facts").replaceChildren(...[
+        line("Components in it", head.parts.map((x) => `${x.name} (${Math.round(100 * x.share)} % sticks out)`)),
+        ...[...why].map(([reason, names]) => line(`Left out, ${reason}`, names)),
+        line("Bodies left out", head.bodies),
+        small.length ? h("div", { class: "gr-list warn" }, h("b", { text: "Too small for this mesh" }), h("span", { text: `${small.map((x) => x.name).join(" · ")}: thinner than two cells of ${mm(1000 * head.cell)}, so only roughly there` })) : null,
+      ].filter(Boolean));
     } catch (e) { if (n === this.wanted) ed._status(e.message, true); }
   }
   async _move(axis, v) {
@@ -216,7 +253,7 @@ export class GridPanel {
       for (const [axis] of AXES) { this.rows[axis].on.checked = axis === "y"; this.rows[axis].from = head.at[axis]; this._write(axis, head.at[axis]); }
       ed.view.setAir(r.domain, head.half, AXES.map(([axis]) => ({ el: this.rows[axis].tag, of: ed.view.grid.grips[axis] })));
       $("gr-skin").checked = true;
-      $("ed-grid").classList.remove("hidden", "sketch");
+      $("ed-grid").classList.remove("hidden", "sketch", "air");
       this._mark(false);
       $("gr-title").textContent = `Mesh: ${head.mesh.startsWith("own") ? "your settings" : head.mesh}`;
       $("gr-values").textContent = [`${many(r.cells)} cells`, head.half && "half the aircraft, the other half is its mirror image", r.domain && `box of air ${air(r.domain, head.half)}`].filter(Boolean).join(" · ");

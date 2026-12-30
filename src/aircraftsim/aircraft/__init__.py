@@ -43,6 +43,11 @@ class AircraftEntry:
         return self.extra.get("glides", self.kind != "multirotor")
 
 
+def suits(e: AircraftEntry) -> str:
+    """The type that fits what it can do; which one it is shown as is up to the user."""
+    return ("hybrid" if e.glides else "drone") if e.hovers else "fixed_wing"
+
+
 def _registry() -> dict[str, AircraftEntry]:
     from . import aerosonde
 
@@ -188,8 +193,11 @@ def stats(name: str) -> dict:
 
 @lru_cache(maxsize=64)
 def entry_stats(e: AircraftEntry) -> dict:
+    """All key figures that exist for this aircraft (SI units)."""
     v = e.build()
     out = {"mass": float(v.mass)}
+    if hasattr(v, "top"):  # in the editor's format: with a full battery, standing still
+        out["thrust_to_weight"] = float(v.top.sum()) / (out["mass"] * 9.80665)
     if e.hovers:
         own = hasattr(v, "lift")  # an aircraft in the editor's format
         rotors = int(round(float(v.lift.sum()))) if own else v.n_act

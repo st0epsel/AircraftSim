@@ -1,0 +1,59 @@
+{
+  "$schema": "./map.schema.json",
+  "format": 1,
+  "title": "Alpine valley",
+  "description": "Up a river valley: through the pines, under a viaduct and a cable car, then over the dam to the lake.",
+  "ground": "grass",
+  "runway": false,
+  "trees": false,
+  "made_for": ["aerosonde", "flying_wing", "ultra_stick", "racing_wing", "pylon_racer", "quad_x250", "quad_x250_acro", "quad_x250_angle"],
+  "gate_size": [9, 6],
+  "pilot": [20, -12, 1.7],
+  "picture": {"from": [240, 158, 30], "to": [350, 238, 16]},
+
+  "gates": [
+    {"at": [0, 0, 14], "heading": 0},
+    {"at": [140, 40, 9], "heading": 40},
+    {"at": [230, 150, 16], "heading": 52},
+    {"at": [365, 240, 10], "heading": 10},
+    {"at": [505, 205, 15], "heading": 335},
+    {"at": [640, 135, 10], "heading": 345},
+    {"at": [775, 160, 20], "heading": 35},
+    {"at": [870, 260, 33], "heading": 45},
+    {"at": [1000, 330, 22], "heading": 10}
+  ],
+
+  "areas": [
+    {"ground": "water", "strip": {"left": 7, "right": 7, "winding": 7, "before": 300, "stop_before": 240}, "note": "the river"},
+    {"ground": "sand", "outline": [[-9, 0], [-9.67, 1.75], [-11.5, 3.03], [-14, 3.5], [-16.5, 3.03], [-18.33, 1.75], [-19, 0], [-18.33, -1.75], [-16.5, -3.03], [-14, -3.5], [-11.5, -3.03], [-9.67, -1.75]], "note": "gravel for the start on the floor"}
+  ],
+
+  "objects": [
+    {"type": "walls", "name": "mountain", "distance": 32, "thickness": 30, "step": 22, "heights": [48, 92], "look": "mountain", "seed": 5},
+    {"type": "forest", "spacing": 7, "density": 0.75, "distance": [21, 30], "heights": [10, 19], "radius": 1.7, "stop_before": 260, "seed": 21},
+    {"type": "cylinder", "name": "tall pine", "at": {"between": [0, 1], "share": 0.55, "right": 9.5}, "radius": 1.9, "height": 27, "look": "pine"},
+    {"type": "cylinder", "name": "tall pine", "at": {"between": [1, 2], "share": 0.5, "right": -9.5}, "radius": 1.9, "height": 27, "look": "pine"},
+    {"type": "cylinder", "name": "tall pine", "at": {"between": [4, 5], "share": 0.5, "right": 9.5}, "radius": 1.9, "height": 27, "look": "pine"},
+    {"type": "cylinder", "name": "tall pine", "at": {"between": [5, 6], "share": 0.45, "right": -10}, "radius": 1.9, "height": 27, "look": "pine"},
+    {"type": "box", "name": "viaduct", "at": {"between": [2, 3], "share": 0.55}, "size": [7, 76, 5], "bottom": 29, "look": "viaduct"},
+    {"type": "box", "name": "viaduct pier", "at": {"between": [2, 3], "share": 0.55, "right": -22}, "size": [5, 5, 29], "look": "viaduct"},
+    {"type": "box", "name": "viaduct pier", "at": {"between": [2, 3], "share": 0.55, "right": 22}, "size": [5, 5, 29], "look": "viaduct"},
+    {"type": "box", "name": "cable", "at": {"between": [4, 5], "share": 0.4}, "size": [0.15, 78, 0.15], "bottom": 35.925, "look": "cable"},
+    {"type": "box", "name": "cable car", "at": {"between": [4, 5], "share": 0.4, "right": -7}, "size": [3, 5, 3.2], "bottom": 30.4, "look": "cabin"},
+    {"type": "box", "name": "cable car", "at": {"between": [4, 5], "share": 0.4, "right": -7}, "size": [0.2, 0.3, 2.4], "bottom": 33.6, "look": "cable"},
+    {"type": "box", "name": "dam", "at": {"between": [6, 7], "share": 0.72}, "size": [6, 78, 18], "look": "dam"},
+    {"type": "box", "name": "lake", "at": [852.4549, 241.04], "size": [30, 70, 14], "heading": 48.9494, "look": "lake"},
+    {"type": "box", "name": "lake", "at": [867.2042, 257.1651], "size": [30, 70, 14], "heading": 45.6917, "look": "lake"},
+    {"type": "box", "name": "lake", "at": [883.0665, 272.2636], "size": [30, 70, 14], "heading": 41.2426, "look": "lake"},
+    {"type": "box", "name": "lake", "at": [899.9765, 285.9801], "size": [30, 70, 14], "heading": 36.604, "look": "lake"},
+    {"type": "box", "name": "lake", "at": [917.8652, 298.1888], "size": [30, 70, 14], "heading": 31.7638, "look": "lake"},
+    {"type": "box", "name": "lake", "at": [936.674, 308.7748], "size": [30, 70, 14], "heading": 26.7127, "look": "lake"},
+    {"type": "box", "name": "lake", "at": [956.3445, 317.6228], "size": [30, 70, 14], "heading": 21.4529, "look": "lake"},
+    {"type": "box", "name": "lake", "at": [976.8181, 324.6178], "size": [30, 70, 14], "heading": 16.0005, "look": "lake"},
+    {"type": "box", "name": "lake", "at": [998.0362, 329.6446], "size": [30, 70, 14], "heading": 10.3874, "look": "lake"},
+    {"type": "box", "name": "lake", "at": [1019.6523, 333.5109], "size": [30, 70, 14], "heading": 10.1292, "look": "lake"},
+    {"type": "box", "name": "lake", "at": [1041.2698, 337.373], "size": [30, 70, 14], "heading": 10.1292, "look": "lake"},
+    {"type": "box", "name": "lake", "at": [1062.8873, 341.235], "size": [30, 70, 14], "heading": 10.1292, "look": "lake"},
+    {"type": "box", "name": "lake", "at": [1084.5048, 345.097], "size": [30, 70, 14], "heading": 10.1292, "look": "lake"}
+  ]
+}

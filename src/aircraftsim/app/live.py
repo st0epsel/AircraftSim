@@ -13,14 +13,15 @@ from collections import deque
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
-from ..aircraft import entries, entry_stats, lookup, stats
+from ..aircraft import entries, entry_stats, lookup, stats, suits
 from ..hangar import setups
 from ..sim.crash import CrashDetector
 from ..sim.gates import GateDetector
+from ..sim.maps import WORLDS
 from ..sim.obstacles import ObstacleDetector
 from ..sim.race import RaceDetector
 from ..sim.surroundings import Surroundings
-from ..sim.worlds import DEFAULT_WORLD, WORLDS
+from ..sim.worlds import DEFAULT_WORLD
 from ..viz.protocol import ControlFrame
 from ..viz.recorder import Recorder
 from ..viz.runs import RunStore
@@ -81,6 +82,7 @@ class LiveSession:
         self.loading: str | None = None  # the aircraft being loaded, while another one may fly
         self._choice = 0  # counts the choices of an aircraft: only the newest one counts
         self._lock = threading.Lock()
+        self._greeting = threading.Lock()  # taken after _lock, never before it
 
     # ---------------------------------------------------------------- sources
     @staticmethod
@@ -105,6 +107,9 @@ class LiveSession:
             "visual": e.visual,
             "description": e.description,
             "stats": entry_stats(e),
+            "suits": suits(e),
+            "type": e.extra.get("type", ""),
+            "figures": list(e.extra.get("figures", ())),
         }
 
     def available(self) -> list[dict]:
@@ -204,7 +209,8 @@ class LiveSession:
         """The setups the fly menu can choose from, and the one that flies."""
         book = getattr(self.source, "book", None)
         listed = [
-            {"id": s.id, "title": s.title, "kind": s.kind, "controller": s.controller,
+            {"id": s.id, "title": s.title, "kind": s.kind,
+             "controller": s.controller if s.kind != "diagram" else f"diagram/{s.diagram}",
              "channels": {k: r.model_dump() for k, r in s.channels.items()}, "names": s.names}
             for s in (book.setups if book else [])
         ]  # fmt: skip
@@ -243,7 +249,7 @@ class LiveSession:
                 return
             failed = {"failed": name, "reason": str(e)}
             self.loading = None
-        self._pending.append(self.hello() | failed)
+        self._greet(failed)
 
     def select(self, name: str, spawn: str | None = None):
         """Load an aircraft and wait for it."""
@@ -290,6 +296,10 @@ class LiveSession:
             return self._reset_locked(spawn)
 
     def _reset_locked(self, spawn: str | None = None):
+        world = WORLDS.get(self.world.name)
+        edited = world is not None and world is not self.world
+        if edited:  # its file was changed: a new flight begins on the new version
+            self.world, self.surroundings = world, Surroundings(world)
         spawn, offered = spawn or self.spawn, self.spawns()
         if spawn not in offered:
             spawn = offered[0]
@@ -319,7 +329,7 @@ class LiveSession:
             floor, standing = self.spawn == "floor", self.spawn in ("gate", "floor")
             start = "floor" if floor else "gate"
             code = self.code_of(self.vehicle_name)
-            by = code.ident if code is not None else None
+            by = code.name if code is not None else None
             best = self.runs.best(self.world.name, self.vehicle_name, start, by)
             self.race = RaceDetector(
                 self.world.gates, standing, best, laps=self.world.laps, floor=floor
@@ -329,6 +339,8 @@ class LiveSession:
         self._new_recorder()
         self.last_frame = frame
         self._event(f"reset {self.vehicle_name} ({self.spawn})")
+        if edited:
+            self._greet()
         return frame
 
     def _new_recorder(self, t0: float = 0.0):
@@ -369,17 +381,23 @@ class LiveSession:
 
     def set_world(self, name: str):
         """Switch the world and reset. Unknown names are ignored."""
-        if name not in WORLDS:
+        if (world := WORLDS.get(name)) is None:
             log.warning("unknown world %r", name)
             return
         with self._lock:
-            self.world = WORLDS[name]
+            self.world = world
             self.surroundings = Surroundings(self.world)
             if self.source is not None:
                 # A course starts in its start gate, unless the aircraft does not fit.
                 self._reset_locked(self.spawns()[0] if self.world.course else None)
 
     # --------------------------------------------------------------- messages
+    def _greet(self, more: dict | None = None):
+        """Queue a ``hello``. In one piece: the aircraft that is loaded in the background sends
+        one, too, and the last one in the queue has to be the newest."""
+        with self._greeting:
+            self._pending.append(self.hello() | (more or {}))
+
     def hello(self) -> dict:
         return {
             "type": "hello",
@@ -410,7 +428,7 @@ class LiveSession:
             self.choose(msg["name"], msg.get("spawn"))
         elif typ == "world":
             self.set_world(msg["name"])
-            self._pending.append(self.hello())
+            self._greet()
         elif typ == "setup":
             self.fly_setup(str(msg.get("id", "")))
         elif typ == "release":  # the pilot let go (start screen, countdown): HOLD at once
@@ -420,7 +438,7 @@ class LiveSession:
             if self.source is not None:
                 self._apply_battery(self.source)
         elif typ == "hangar":  # own aircraft were changed: new menus for everybody
-            self._pending.append(self.hello())
+            self._greet()
         elif typ == "pause":
             self.paused = bool(msg.get("value", not self.paused))
         elif typ == "record":
@@ -542,7 +560,7 @@ class LiveSession:
             }
             code = getattr(self.source, "code", None)
             if code is not None and code.used:
-                meta["code"] = code.ident
+                meta["code"] = code.name
             try:
                 path = self.runs.save(meta, self._run)
             except OSError as e:  # a full disk must not stop the flight

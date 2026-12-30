@@ -15,7 +15,7 @@ from ..fdm.models.airframe import all_aux
 from ..fdm.rotations import euler_from_quat, quat_to_dcm
 from ..fdm.types import Command, Environment, SimState
 from ..fdm.vehicle import Vehicle, advance, air_data, step
-from .channels import N_FRAME, N_IN, N_OUT, Inputs, unpack
+from .channels import EARTH_FIELD, N_FRAME, N_IN, N_OUT, Inputs, unpack
 from .node import divisor
 
 Array = jax.Array
@@ -45,6 +45,7 @@ class JaxController(eqx.Module):
     level: ClassVar[str] = "torque"
     rate: ClassVar[float] = 100.0
     debug: ClassVar[tuple] = ()
+    outside: ClassVar[bool] = False  # it asks programs outside of JAX
 
     def init(self):
         return ()
@@ -52,12 +53,19 @@ class JaxController(eqx.Module):
     def __call__(self, memory, inputs: Inputs, dt):  # pragma: no cover - abstract
         raise NotImplementedError
 
+    def fly(self, memory, inputs: Inputs, dt, plant):
+        """What the closed loop calls. ``plant``: (vehicle, env, state, pilot's command), only for
+        diagrams with the built-in controller in them."""
+        return self(memory, inputs, dt)
+
 
 def observe(state: SimState, sensed: Sensed, cmd: Command, env: Environment, dt, frame) -> Array:
     """The channels as one vector. ``frame``: the part of the game layer (course, obstacles)."""
     rb = state.rb
     ad = air_data(rb, env, state.gust)
     aux = all_aux(cmd.aux)
+    r_bn = quat_to_dcm(rb.quat)
+    vel = r_bn @ rb.vel
     v = jnp.concatenate(
         [
             jnp.stack([state.t, jnp.asarray(dt, state.t.dtype)]),
@@ -70,8 +78,12 @@ def observe(state: SimState, sensed: Sensed, cmd: Command, env: Environment, dt,
             euler_from_quat(rb.quat),
             rb.pos,
             ad.height_agl[None],
-            quat_to_dcm(rb.quat) @ rb.vel,
+            vel,
             ad.airspeed[None],
+            r_bn.T @ jnp.asarray(EARTH_FIELD, vel.dtype),
+            rb.pos,
+            vel,
+            jnp.ones(1, vel.dtype),
             sensed.battery,
             frame,
         ]
@@ -122,10 +134,24 @@ def closed_step(vehicle, env, controller, every: int, dt, frame, carry, x, lock=
     k, cmd, key = x
     v = observe(s, sensed, cmd, env, every * dt, frame)
     due = k % every == 0
-    new_mem, new_u, *more = controller(mem, unpack(v), every * dt)
-    new_debug = jnp.stack([jnp.asarray(d, debug.dtype) for d in more[0]]) if more else debug
-    pick = lambda a, b: jnp.where(due, a, b)
-    mem, u, debug = jax.tree.map(pick, (new_mem, padded(new_u), new_debug), (mem, u, debug))
+
+    def ask(old):
+        new_mem, new_u, *more = controller.fly(
+            old[0], unpack(v), every * dt, (vehicle, env, s, cmd)
+        )
+        if not more:
+            new_debug = debug
+        elif isinstance(more[0], jax.Array):
+            new_debug = more[0].astype(debug.dtype)
+        else:
+            new_debug = jnp.stack([jnp.asarray(d, debug.dtype) for d in more[0]])
+        return new_mem, padded(new_u), new_debug
+
+    old = (mem, u, debug)
+    if controller.outside:  # programs outside of JAX may only be asked when it is their turn
+        mem, u, debug = jax.lax.cond(due, ask, lambda old: old, old)
+    else:
+        mem, u, debug = jax.tree.map(lambda a, b: jnp.where(due, a, b), ask(old), old)
     s, sensed, out = commanded_step(vehicle, env, s, cmd, u, controller.level, key, dt, lock)
     return (s, sensed, mem, u, debug), (v, u, out)
 

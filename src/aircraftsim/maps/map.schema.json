@@ -1,0 +1,1551 @@
+{
+ "$schema": "http://json-schema.org/draft-07/schema#",
+ "$defs": {
+  "AreaEntry": {
+   "additionalProperties": false,
+   "description": "Ground of another kind: only a colour. Later ones lie on top.",
+   "properties": {
+    "note": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Your own remark; the program ignores it.",
+     "title": "Note"
+    },
+    "ground": {
+     "enum": [
+      "grass",
+      "sand",
+      "concrete",
+      "water"
+     ],
+     "title": "Ground",
+     "type": "string"
+    },
+    "outline": {
+     "anyOf": [
+      {
+       "items": {
+        "maxItems": 2,
+        "minItems": 2,
+        "prefixItems": [
+         {
+          "maximum": 20000,
+          "minimum": -20000,
+          "type": "number"
+         },
+         {
+          "maximum": 20000,
+          "minimum": -20000,
+          "type": "number"
+         }
+        ],
+        "type": "array"
+       },
+       "maxItems": 5000,
+       "minItems": 3,
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Outline"
+    },
+    "strip": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/Strip"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    }
+   },
+   "required": [
+    "ground"
+   ],
+   "title": "AreaEntry",
+   "type": "object"
+  },
+  "BlocksEntry": {
+   "additionalProperties": false,
+   "description": "Blocks of a city: towers, and groups of four houses.",
+   "properties": {
+    "note": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Your own remark; the program ignores it.",
+     "title": "Note"
+    },
+    "type": {
+     "const": "blocks",
+     "title": "Type",
+     "type": "string"
+    },
+    "at": {
+     "description": "Middle of the block in the south-west: north, east [m].",
+     "maxItems": 2,
+     "minItems": 2,
+     "prefixItems": [
+      {
+       "maximum": 20000,
+       "minimum": -20000,
+       "type": "number"
+      },
+      {
+       "maximum": 20000,
+       "minimum": -20000,
+       "type": "number"
+      }
+     ],
+     "title": "At",
+     "type": "array"
+    },
+    "rows": {
+     "description": "Blocks to the north.",
+     "maximum": 50,
+     "minimum": 1,
+     "title": "Rows",
+     "type": "integer"
+    },
+    "columns": {
+     "description": "Blocks to the east.",
+     "maximum": 50,
+     "minimum": 1,
+     "title": "Columns",
+     "type": "integer"
+    },
+    "spacing": {
+     "default": 100.0,
+     "maximum": 2000,
+     "minimum": 70,
+     "title": "Spacing",
+     "type": "number"
+    },
+    "houses": {
+     "default": 0.3,
+     "description": "Share of blocks with houses in place of a tower.",
+     "maximum": 1,
+     "minimum": 0,
+     "title": "Houses",
+     "type": "number"
+    },
+    "tower_heights": {
+     "default": [
+      40.0,
+      120.0
+     ],
+     "description": "Smallest and largest value, chosen at random.",
+     "maxItems": 2,
+     "minItems": 2,
+     "prefixItems": [
+      {
+       "exclusiveMinimum": 0,
+       "maximum": 5000,
+       "type": "number"
+      },
+      {
+       "exclusiveMinimum": 0,
+       "maximum": 5000,
+       "type": "number"
+      }
+     ],
+     "title": "Tower Heights",
+     "type": "array"
+    },
+    "tower_widths": {
+     "default": [
+      46.0,
+      60.0
+     ],
+     "description": "Smallest and largest value, chosen at random.",
+     "maxItems": 2,
+     "minItems": 2,
+     "prefixItems": [
+      {
+       "exclusiveMinimum": 0,
+       "maximum": 5000,
+       "type": "number"
+      },
+      {
+       "exclusiveMinimum": 0,
+       "maximum": 5000,
+       "type": "number"
+      }
+     ],
+     "title": "Tower Widths",
+     "type": "array"
+    },
+    "house_heights": {
+     "default": [
+      12.0,
+      30.0
+     ],
+     "description": "Smallest and largest value, chosen at random.",
+     "maxItems": 2,
+     "minItems": 2,
+     "prefixItems": [
+      {
+       "exclusiveMinimum": 0,
+       "maximum": 5000,
+       "type": "number"
+      },
+      {
+       "exclusiveMinimum": 0,
+       "maximum": 5000,
+       "type": "number"
+      }
+     ],
+     "title": "House Heights",
+     "type": "array"
+    },
+    "seed": {
+     "default": 1,
+     "description": "Another number gives another arrangement.",
+     "exclusiveMaximum": 4294967296,
+     "minimum": 0,
+     "title": "Seed",
+     "type": "integer"
+    }
+   },
+   "required": [
+    "type",
+    "at",
+    "rows",
+    "columns"
+   ],
+   "title": "BlocksEntry",
+   "type": "object"
+  },
+  "BoxEntry": {
+   "additionalProperties": false,
+   "properties": {
+    "note": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Your own remark; the program ignores it.",
+     "title": "Note"
+    },
+    "type": {
+     "const": "box",
+     "title": "Type",
+     "type": "string"
+    },
+    "name": {
+     "anyOf": [
+      {
+       "maxLength": 60,
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "For the message after a strike.",
+     "title": "Name"
+    },
+    "at": {
+     "description": "[north, east] in metres, or a place on the course.",
+     "oneOf": [
+      {
+       "maxItems": 2,
+       "minItems": 2,
+       "prefixItems": [
+        {
+         "maximum": 20000,
+         "minimum": -20000,
+         "type": "number"
+        },
+        {
+         "maximum": 20000,
+         "minimum": -20000,
+         "type": "number"
+        }
+       ],
+       "type": "array"
+      },
+      {
+       "$ref": "#/$defs/OnCourse"
+      }
+     ],
+     "title": "At"
+    },
+    "size": {
+     "description": "Along the heading, across, up [m].",
+     "maxItems": 3,
+     "minItems": 3,
+     "prefixItems": [
+      {
+       "exclusiveMinimum": 0,
+       "maximum": 5000,
+       "type": "number"
+      },
+      {
+       "exclusiveMinimum": 0,
+       "maximum": 5000,
+       "type": "number"
+      },
+      {
+       "exclusiveMinimum": 0,
+       "maximum": 5000,
+       "type": "number"
+      }
+     ],
+     "title": "Size",
+     "type": "array"
+    },
+    "heading": {
+     "default": 0.0,
+     "description": "Degrees clockwise from north; on the course: from the way of flight.",
+     "maximum": 360,
+     "minimum": -360,
+     "title": "Heading",
+     "type": "number"
+    },
+    "bottom": {
+     "default": 0.0,
+     "description": "Height of the lower side above the ground [m].",
+     "maximum": 5000,
+     "minimum": 0,
+     "title": "Bottom",
+     "type": "number"
+    },
+    "look": {
+     "default": "wall",
+     "enum": [
+      "wall",
+      "roof",
+      "pole",
+      "bridge",
+      "arch",
+      "beam",
+      "pillar",
+      "hull",
+      "deckhouse",
+      "cable",
+      "cabin",
+      "lake",
+      "rock",
+      "tower",
+      "house",
+      "shelf",
+      "cliff",
+      "stack",
+      "mountain",
+      "viaduct",
+      "dam",
+      "lighthouse",
+      "pylon"
+     ],
+     "title": "Look",
+     "type": "string"
+    }
+   },
+   "required": [
+    "type",
+    "at",
+    "size"
+   ],
+   "title": "BoxEntry",
+   "type": "object"
+  },
+  "BuildingEntry": {
+   "additionalProperties": false,
+   "description": "A hut with a door and a window towards the left of its heading, and a window behind.",
+   "properties": {
+    "note": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Your own remark; the program ignores it.",
+     "title": "Note"
+    },
+    "type": {
+     "const": "building",
+     "title": "Type",
+     "type": "string"
+    },
+    "at": {
+     "description": "[north, east] in metres, or a place on the course.",
+     "oneOf": [
+      {
+       "maxItems": 2,
+       "minItems": 2,
+       "prefixItems": [
+        {
+         "maximum": 20000,
+         "minimum": -20000,
+         "type": "number"
+        },
+        {
+         "maximum": 20000,
+         "minimum": -20000,
+         "type": "number"
+        }
+       ],
+       "type": "array"
+      },
+      {
+       "$ref": "#/$defs/OnCourse"
+      }
+     ],
+     "title": "At"
+    },
+    "size": {
+     "default": [
+      6.0,
+      4.0,
+      3.0
+     ],
+     "description": "Along the heading, across, up [m].",
+     "maxItems": 3,
+     "minItems": 3,
+     "prefixItems": [
+      {
+       "maximum": 200,
+       "minimum": 5.5,
+       "type": "number"
+      },
+      {
+       "maximum": 200,
+       "minimum": 2,
+       "type": "number"
+      },
+      {
+       "maximum": 200,
+       "minimum": 2.3,
+       "type": "number"
+      }
+     ],
+     "title": "Size",
+     "type": "array"
+    },
+    "heading": {
+     "default": 0.0,
+     "description": "Degrees clockwise from north; on the course: from the way of flight.",
+     "maximum": 360,
+     "minimum": -360,
+     "title": "Heading",
+     "type": "number"
+    }
+   },
+   "required": [
+    "type",
+    "at"
+   ],
+   "title": "BuildingEntry",
+   "type": "object"
+  },
+  "CylinderEntry": {
+   "additionalProperties": false,
+   "properties": {
+    "note": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Your own remark; the program ignores it.",
+     "title": "Note"
+    },
+    "type": {
+     "const": "cylinder",
+     "title": "Type",
+     "type": "string"
+    },
+    "name": {
+     "anyOf": [
+      {
+       "maxLength": 60,
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "For the message after a strike.",
+     "title": "Name"
+    },
+    "at": {
+     "description": "[north, east] in metres, or a place on the course.",
+     "oneOf": [
+      {
+       "maxItems": 2,
+       "minItems": 2,
+       "prefixItems": [
+        {
+         "maximum": 20000,
+         "minimum": -20000,
+         "type": "number"
+        },
+        {
+         "maximum": 20000,
+         "minimum": -20000,
+         "type": "number"
+        }
+       ],
+       "type": "array"
+      },
+      {
+       "$ref": "#/$defs/OnCourse"
+      }
+     ],
+     "title": "At"
+    },
+    "radius": {
+     "exclusiveMinimum": 0,
+     "maximum": 5000,
+     "title": "Radius",
+     "type": "number"
+    },
+    "height": {
+     "exclusiveMinimum": 0,
+     "maximum": 5000,
+     "title": "Height",
+     "type": "number"
+    },
+    "bottom": {
+     "default": 0.0,
+     "description": "Height of the lower side above the ground [m].",
+     "maximum": 5000,
+     "minimum": 0,
+     "title": "Bottom",
+     "type": "number"
+    },
+    "look": {
+     "default": "pole",
+     "enum": [
+      "wall",
+      "roof",
+      "pole",
+      "bridge",
+      "arch",
+      "beam",
+      "pillar",
+      "hull",
+      "deckhouse",
+      "cable",
+      "cabin",
+      "lake",
+      "rock",
+      "tower",
+      "house",
+      "shelf",
+      "cliff",
+      "stack",
+      "mountain",
+      "viaduct",
+      "dam",
+      "lighthouse",
+      "pylon",
+      "pine"
+     ],
+     "title": "Look",
+     "type": "string"
+    }
+   },
+   "required": [
+    "type",
+    "at",
+    "radius",
+    "height"
+   ],
+   "title": "CylinderEntry",
+   "type": "object"
+  },
+  "FlagEntry": {
+   "additionalProperties": false,
+   "description": "Decoration, can't be hit.",
+   "properties": {
+    "note": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Your own remark; the program ignores it.",
+     "title": "Note"
+    },
+    "type": {
+     "const": "flag",
+     "title": "Type",
+     "type": "string"
+    },
+    "at": {
+     "description": "[north, east] in metres, or a place on the course.",
+     "oneOf": [
+      {
+       "maxItems": 2,
+       "minItems": 2,
+       "prefixItems": [
+        {
+         "maximum": 20000,
+         "minimum": -20000,
+         "type": "number"
+        },
+        {
+         "maximum": 20000,
+         "minimum": -20000,
+         "type": "number"
+        }
+       ],
+       "type": "array"
+      },
+      {
+       "$ref": "#/$defs/OnCourse"
+      }
+     ],
+     "title": "At"
+    },
+    "top": {
+     "description": "Height of its upper edge [m].",
+     "exclusiveMinimum": 0,
+     "maximum": 5000,
+     "title": "Top",
+     "type": "number"
+    },
+    "size": {
+     "default": 2.0,
+     "exclusiveMinimum": 0,
+     "maximum": 5000,
+     "title": "Size",
+     "type": "number"
+    },
+    "heading": {
+     "default": 0.0,
+     "description": "Degrees clockwise from north; on the course: from the way of flight.",
+     "maximum": 360,
+     "minimum": -360,
+     "title": "Heading",
+     "type": "number"
+    },
+    "design": {
+     "const": "ch",
+     "default": "ch",
+     "title": "Design",
+     "type": "string"
+    }
+   },
+   "required": [
+    "type",
+    "at",
+    "top"
+   ],
+   "title": "FlagEntry",
+   "type": "object"
+  },
+  "ForestEntry": {
+   "additionalProperties": false,
+   "description": "Pines beside the course line.",
+   "properties": {
+    "note": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Your own remark; the program ignores it.",
+     "title": "Note"
+    },
+    "from": {
+     "anyOf": [
+      {
+       "exclusiveMaximum": 200,
+       "minimum": 0,
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "First gate, 0: start.",
+     "title": "From"
+    },
+    "to": {
+     "anyOf": [
+      {
+       "exclusiveMaximum": 200,
+       "minimum": 0,
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Last gate.",
+     "title": "To"
+    },
+    "sides": {
+     "default": [
+      "left",
+      "right"
+     ],
+     "items": {
+      "enum": [
+       "left",
+       "right"
+      ],
+      "type": "string"
+     },
+     "maxItems": 2,
+     "minItems": 1,
+     "title": "Sides",
+     "type": "array"
+    },
+    "keep_clear": {
+     "default": 0.0,
+     "description": "Leave out what is nearer than this to the whole course [m].",
+     "maximum": 1000,
+     "minimum": 0,
+     "title": "Keep Clear",
+     "type": "number"
+    },
+    "seed": {
+     "default": 1,
+     "description": "Another number gives another arrangement.",
+     "exclusiveMaximum": 4294967296,
+     "minimum": 0,
+     "title": "Seed",
+     "type": "integer"
+    },
+    "type": {
+     "const": "forest",
+     "title": "Type",
+     "type": "string"
+    },
+    "spacing": {
+     "default": 7,
+     "maximum": 1000,
+     "minimum": 2,
+     "title": "Spacing",
+     "type": "integer"
+    },
+    "density": {
+     "default": 0.75,
+     "maximum": 1,
+     "minimum": 0,
+     "title": "Density",
+     "type": "number"
+    },
+    "distance": {
+     "default": [
+      21.0,
+      30.0
+     ],
+     "description": "Smallest and largest value, chosen at random.",
+     "maxItems": 2,
+     "minItems": 2,
+     "prefixItems": [
+      {
+       "exclusiveMinimum": 0,
+       "maximum": 5000,
+       "type": "number"
+      },
+      {
+       "exclusiveMinimum": 0,
+       "maximum": 5000,
+       "type": "number"
+      }
+     ],
+     "title": "Distance",
+     "type": "array"
+    },
+    "heights": {
+     "default": [
+      10.0,
+      19.0
+     ],
+     "description": "Smallest and largest value, chosen at random.",
+     "maxItems": 2,
+     "minItems": 2,
+     "prefixItems": [
+      {
+       "exclusiveMinimum": 0,
+       "maximum": 5000,
+       "type": "number"
+      },
+      {
+       "exclusiveMinimum": 0,
+       "maximum": 5000,
+       "type": "number"
+      }
+     ],
+     "title": "Heights",
+     "type": "array"
+    },
+    "radius": {
+     "default": 1.7,
+     "exclusiveMinimum": 0,
+     "maximum": 5000,
+     "title": "Radius",
+     "type": "number"
+    },
+    "stop_before": {
+     "default": 0,
+     "description": "Ends this many metres before the last gate.",
+     "maximum": 20000,
+     "minimum": 0,
+     "title": "Stop Before",
+     "type": "integer"
+    }
+   },
+   "required": [
+    "type"
+   ],
+   "title": "ForestEntry",
+   "type": "object"
+  },
+  "GateEntry": {
+   "additionalProperties": false,
+   "properties": {
+    "note": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Your own remark; the program ignores it.",
+     "title": "Note"
+    },
+    "at": {
+     "description": "North, east, up [m]: the middle of the opening.",
+     "maxItems": 3,
+     "minItems": 3,
+     "prefixItems": [
+      {
+       "maximum": 20000,
+       "minimum": -20000,
+       "type": "number"
+      },
+      {
+       "maximum": 20000,
+       "minimum": -20000,
+       "type": "number"
+      },
+      {
+       "maximum": 5000,
+       "minimum": 0,
+       "type": "number"
+      }
+     ],
+     "title": "At",
+     "type": "array"
+    },
+    "heading": {
+     "description": "Direction of flight, degrees from north.",
+     "maximum": 360,
+     "minimum": -360,
+     "title": "Heading",
+     "type": "number"
+    },
+    "size": {
+     "anyOf": [
+      {
+       "maxItems": 2,
+       "minItems": 2,
+       "prefixItems": [
+        {
+         "exclusiveMinimum": 0,
+         "maximum": 5000,
+         "type": "number"
+        },
+        {
+         "exclusiveMinimum": 0,
+         "maximum": 5000,
+         "type": "number"
+        }
+       ],
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Opening: width, height [m].",
+     "title": "Size"
+    }
+   },
+   "required": [
+    "at",
+    "heading"
+   ],
+   "title": "GateEntry",
+   "type": "object"
+  },
+  "OnCourse": {
+   "additionalProperties": false,
+   "description": "A place on the course line between two gates.",
+   "properties": {
+    "note": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Your own remark; the program ignores it.",
+     "title": "Note"
+    },
+    "between": {
+     "description": "Two gates; 0 is the start.",
+     "maxItems": 2,
+     "minItems": 2,
+     "prefixItems": [
+      {
+       "exclusiveMaximum": 200,
+       "minimum": 0,
+       "type": "integer"
+      },
+      {
+       "exclusiveMaximum": 200,
+       "minimum": 0,
+       "type": "integer"
+      }
+     ],
+     "title": "Between",
+     "type": "array"
+    },
+    "share": {
+     "default": 0.5,
+     "description": "0: at the first gate, 1: at the second one.",
+     "maximum": 1,
+     "minimum": 0,
+     "title": "Share",
+     "type": "number"
+    },
+    "right": {
+     "default": 0.0,
+     "description": "Metres to the right of the line, negative: left.",
+     "maximum": 20000,
+     "minimum": -20000,
+     "title": "Right",
+     "type": "number"
+    },
+    "ahead": {
+     "default": 0.0,
+     "description": "Metres ahead in the direction of flight.",
+     "maximum": 20000,
+     "minimum": -20000,
+     "title": "Ahead",
+     "type": "number"
+    }
+   },
+   "required": [
+    "between"
+   ],
+   "title": "OnCourse",
+   "type": "object"
+  },
+  "Picture": {
+   "additionalProperties": false,
+   "properties": {
+    "from": {
+     "description": "Camera: north, east, up [m].",
+     "maxItems": 3,
+     "minItems": 3,
+     "prefixItems": [
+      {
+       "maximum": 20000,
+       "minimum": -20000,
+       "type": "number"
+      },
+      {
+       "maximum": 20000,
+       "minimum": -20000,
+       "type": "number"
+      },
+      {
+       "maximum": 5000,
+       "minimum": 0,
+       "type": "number"
+      }
+     ],
+     "title": "From",
+     "type": "array"
+    },
+    "to": {
+     "description": "What it looks at.",
+     "maxItems": 3,
+     "minItems": 3,
+     "prefixItems": [
+      {
+       "maximum": 20000,
+       "minimum": -20000,
+       "type": "number"
+      },
+      {
+       "maximum": 20000,
+       "minimum": -20000,
+       "type": "number"
+      },
+      {
+       "maximum": 5000,
+       "minimum": 0,
+       "type": "number"
+      }
+     ],
+     "title": "To",
+     "type": "array"
+    }
+   },
+   "required": [
+    "from",
+    "to"
+   ],
+   "title": "Picture",
+   "type": "object"
+  },
+  "Strip": {
+   "additionalProperties": false,
+   "description": "Along the course line, for example a river.",
+   "properties": {
+    "left": {
+     "description": "Metres to the left of the line.",
+     "maximum": 20000,
+     "minimum": -20000,
+     "title": "Left",
+     "type": "number"
+    },
+    "right": {
+     "description": "Metres to the right of the line.",
+     "maximum": 20000,
+     "minimum": -20000,
+     "title": "Right",
+     "type": "number"
+    },
+    "winding": {
+     "default": 0.0,
+     "description": "Sideways [m].",
+     "maximum": 1000,
+     "minimum": 0,
+     "title": "Winding",
+     "type": "number"
+    },
+    "before": {
+     "default": 0,
+     "maximum": 5000,
+     "minimum": 0,
+     "title": "Before",
+     "type": "integer"
+    },
+    "stop_before": {
+     "default": 0,
+     "maximum": 20000,
+     "minimum": 0,
+     "title": "Stop Before",
+     "type": "integer"
+    }
+   },
+   "required": [
+    "left",
+    "right"
+   ],
+   "title": "Strip",
+   "type": "object"
+  },
+  "WallsEntry": {
+   "additionalProperties": false,
+   "description": "Pieces of wall beside the course line.",
+   "properties": {
+    "note": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Your own remark; the program ignores it.",
+     "title": "Note"
+    },
+    "from": {
+     "anyOf": [
+      {
+       "exclusiveMaximum": 200,
+       "minimum": 0,
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "First gate, 0: start.",
+     "title": "From"
+    },
+    "to": {
+     "anyOf": [
+      {
+       "exclusiveMaximum": 200,
+       "minimum": 0,
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Last gate.",
+     "title": "To"
+    },
+    "sides": {
+     "default": [
+      "left",
+      "right"
+     ],
+     "items": {
+      "enum": [
+       "left",
+       "right"
+      ],
+      "type": "string"
+     },
+     "maxItems": 2,
+     "minItems": 1,
+     "title": "Sides",
+     "type": "array"
+    },
+    "keep_clear": {
+     "default": 0.0,
+     "description": "Leave out what is nearer than this to the whole course [m].",
+     "maximum": 1000,
+     "minimum": 0,
+     "title": "Keep Clear",
+     "type": "number"
+    },
+    "seed": {
+     "default": 1,
+     "description": "Another number gives another arrangement.",
+     "exclusiveMaximum": 4294967296,
+     "minimum": 0,
+     "title": "Seed",
+     "type": "integer"
+    },
+    "type": {
+     "const": "walls",
+     "title": "Type",
+     "type": "string"
+    },
+    "name": {
+     "anyOf": [
+      {
+       "maxLength": 60,
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Name"
+    },
+    "distance": {
+     "description": "From the line to the wall [m].",
+     "exclusiveMinimum": 0,
+     "maximum": 5000,
+     "title": "Distance",
+     "type": "number"
+    },
+    "thickness": {
+     "default": 16.0,
+     "exclusiveMinimum": 0,
+     "maximum": 5000,
+     "title": "Thickness",
+     "type": "number"
+    },
+    "step": {
+     "default": 17.0,
+     "description": "Piece length [m].",
+     "maximum": 1000,
+     "minimum": 3,
+     "title": "Step",
+     "type": "number"
+    },
+    "heights": {
+     "description": "Smallest and largest value, chosen at random.",
+     "maxItems": 2,
+     "minItems": 2,
+     "prefixItems": [
+      {
+       "exclusiveMinimum": 0,
+       "maximum": 5000,
+       "type": "number"
+      },
+      {
+       "exclusiveMinimum": 0,
+       "maximum": 5000,
+       "type": "number"
+      }
+     ],
+     "title": "Heights",
+     "type": "array"
+    },
+    "before": {
+     "default": 60,
+     "description": "Longer at the start.",
+     "maximum": 2000,
+     "minimum": 0,
+     "title": "Before",
+     "type": "integer"
+    },
+    "after": {
+     "default": 90,
+     "description": "Longer at the end.",
+     "maximum": 2000,
+     "minimum": 0,
+     "title": "After",
+     "type": "integer"
+    },
+    "look": {
+     "default": "rock",
+     "enum": [
+      "wall",
+      "roof",
+      "pole",
+      "bridge",
+      "arch",
+      "beam",
+      "pillar",
+      "hull",
+      "deckhouse",
+      "cable",
+      "cabin",
+      "lake",
+      "rock",
+      "tower",
+      "house",
+      "shelf",
+      "cliff",
+      "stack",
+      "mountain",
+      "viaduct",
+      "dam",
+      "lighthouse",
+      "pylon"
+     ],
+     "title": "Look",
+     "type": "string"
+    }
+   },
+   "required": [
+    "type",
+    "distance",
+    "heights"
+   ],
+   "title": "WallsEntry",
+   "type": "object"
+  }
+ },
+ "additionalProperties": false,
+ "description": "A map of AircraftSim. Positions are metres north, east, up; directions are degrees.",
+ "properties": {
+  "note": {
+   "anyOf": [
+    {
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "description": "Your own remark; the program ignores it.",
+   "title": "Note"
+  },
+  "$schema": {
+   "anyOf": [
+    {
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "$Schema"
+  },
+  "format": {
+   "const": 1,
+   "title": "Format",
+   "type": "integer"
+  },
+  "title": {
+   "maxLength": 60,
+   "minLength": 1,
+   "title": "Title",
+   "type": "string"
+  },
+  "description": {
+   "default": "",
+   "maxLength": 400,
+   "title": "Description",
+   "type": "string"
+  },
+  "ground": {
+   "default": "grass",
+   "enum": [
+    "grass",
+    "sand",
+    "concrete",
+    "water"
+   ],
+   "title": "Ground",
+   "type": "string"
+  },
+  "runway": {
+   "default": true,
+   "description": "800 x 30 m, from the origin to the north.",
+   "title": "Runway",
+   "type": "boolean"
+  },
+  "trees": {
+   "default": true,
+   "description": "Scattered trees, only decoration.",
+   "title": "Trees",
+   "type": "boolean"
+  },
+  "gate_size": {
+   "default": [
+    8.0,
+    5.0
+   ],
+   "description": "Width, height [m].",
+   "maxItems": 2,
+   "minItems": 2,
+   "prefixItems": [
+    {
+     "exclusiveMinimum": 0,
+     "maximum": 5000,
+     "type": "number"
+    },
+    {
+     "exclusiveMinimum": 0,
+     "maximum": 5000,
+     "type": "number"
+    }
+   ],
+   "title": "Gate Size",
+   "type": "array"
+  },
+  "gates": {
+   "default": [],
+   "description": "In order. The first is the start, the last the end.",
+   "items": {
+    "$ref": "#/$defs/GateEntry"
+   },
+   "maxItems": 200,
+   "title": "Gates",
+   "type": "array"
+  },
+  "laps": {
+   "default": 0,
+   "description": "> 0: a loop, flown n times.",
+   "maximum": 100,
+   "minimum": 0,
+   "title": "Laps",
+   "type": "integer"
+  },
+  "made_for": {
+   "default": [],
+   "description": "Names of aircraft.",
+   "items": {
+    "type": "string"
+   },
+   "maxItems": 100,
+   "title": "Made For",
+   "type": "array"
+  },
+  "objects": {
+   "default": [],
+   "items": {
+    "discriminator": {
+     "mapping": {
+      "blocks": "#/$defs/BlocksEntry",
+      "box": "#/$defs/BoxEntry",
+      "building": "#/$defs/BuildingEntry",
+      "cylinder": "#/$defs/CylinderEntry",
+      "flag": "#/$defs/FlagEntry",
+      "forest": "#/$defs/ForestEntry",
+      "walls": "#/$defs/WallsEntry"
+     },
+     "propertyName": "type"
+    },
+    "oneOf": [
+     {
+      "$ref": "#/$defs/BoxEntry"
+     },
+     {
+      "$ref": "#/$defs/CylinderEntry"
+     },
+     {
+      "$ref": "#/$defs/FlagEntry"
+     },
+     {
+      "$ref": "#/$defs/BuildingEntry"
+     },
+     {
+      "$ref": "#/$defs/WallsEntry"
+     },
+     {
+      "$ref": "#/$defs/ForestEntry"
+     },
+     {
+      "$ref": "#/$defs/BlocksEntry"
+     }
+    ]
+   },
+   "maxItems": 3000,
+   "title": "Objects",
+   "type": "array"
+  },
+  "areas": {
+   "default": [],
+   "items": {
+    "$ref": "#/$defs/AreaEntry"
+   },
+   "maxItems": 100,
+   "title": "Areas",
+   "type": "array"
+  },
+  "pilot": {
+   "default": [
+    60.0,
+    -40.0,
+    1.7
+   ],
+   "description": "Eyes of the RC pilot.",
+   "maxItems": 3,
+   "minItems": 3,
+   "prefixItems": [
+    {
+     "maximum": 20000,
+     "minimum": -20000,
+     "type": "number"
+    },
+    {
+     "maximum": 20000,
+     "minimum": -20000,
+     "type": "number"
+    },
+    {
+     "maximum": 5000,
+     "minimum": 0,
+     "type": "number"
+    }
+   ],
+   "title": "Pilot",
+   "type": "array"
+  },
+  "picture": {
+   "anyOf": [
+    {
+     "$ref": "#/$defs/Picture"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "description": "Camera of the picture in the menu."
+  },
+  "tree_free": {
+   "anyOf": [
+    {
+     "maxItems": 4,
+     "minItems": 4,
+     "prefixItems": [
+      {
+       "maximum": 20000,
+       "minimum": -20000,
+       "type": "number"
+      },
+      {
+       "maximum": 20000,
+       "minimum": -20000,
+       "type": "number"
+      },
+      {
+       "maximum": 20000,
+       "minimum": -20000,
+       "type": "number"
+      },
+      {
+       "maximum": 20000,
+       "minimum": -20000,
+       "type": "number"
+      }
+     ],
+     "type": "array"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "description": "No trees between: north from, to, east from, to.",
+   "title": "Tree Free"
+  }
+ },
+ "required": [
+  "format",
+  "title"
+ ],
+ "title": "AircraftSim map",
+ "type": "object"
+}

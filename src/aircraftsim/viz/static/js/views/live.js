@@ -3,7 +3,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/OrbitControls";
 import { aimAt, frdQuatToThree, nedToThree, partQuat } from "../frames.js";
-import { buildVehicle, isMultirotor } from "../models.js";
+import { buildVehicle, freeModel, isMultirotor } from "../models.js";
 import { WorldModel } from "../world.js";
 import { GhostLayer } from "../ghosts.js";
 import { Motion, Smooth, eulerOf } from "./motion.js";
@@ -70,6 +70,7 @@ export class LiveView {
 
   setVehicle(visual) {
     this.scene.remove(this.vehicle);
+    freeModel(this.vehicle);
     this.vehicle = buildVehicle(visual || {});
     this.size = this.vehicle.userData.size || 2;
     this.isMultirotor = isMultirotor(visual || {});

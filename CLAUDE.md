@@ -31,9 +31,11 @@ Differentiable JAX flight simulator (wings, multirotors and aircraft that are bo
 
 - `src/aircraftsim/hangar/` is offline code (NumPy and SciPy are fine); `hangar/build.py` turns a spec into an `Airframe` (`fdm/models/airframe.py`), the one model for all editor aircraft; there is no aeroplane/quad type, abilities (`hovers`, `glides`) follow from the parts. File formats: outline §5.1.
 - Who turns sticks into outputs is a *control setup* (`hangar/setups.py`, `docs/concepts/control-setups.md`). Switching or tuning one must never compile again: it only exchanges the `Law` pytree. `FixedWing` and `Multirotor` remain for the Python-written aircraft and as references in tests.
+- Every control setup is a block diagram (`control/diagram.py`, `docs/concepts/block-diagrams.md`; format 5: `Setup.diagram`). `ready/...` ones run the fast built-in paths, `own/...` are files in `controllers/diagrams/`. New sensor blocks start noisy. The state filter (Kalman) is left to the user: only offer the template.
 - `src/aircraftsim/control/` is flight code: `channels.py` and `cpp/flight_code.h` must have the same layout (tested); `loop.py` runs inside `jit`. The Python files `node.py` and `channels.py` start without JAX.
 - All aircraft that fly are in the editor's format and on `Airframe`; no special treatment for those that come with the program (`aircraft/shipped/`). `spec.take()` makes a version in `hangar/` before the first change. `REGISTRY` (Python versions) is a reference for tests; run `tools/make_editable.py` again after changing one.
-- The top-level folders `hangar/` (own aircraft) and `controllers/` (own flight code) are the user's and git-ignored, so git can't restore them. Don't delete or overwrite anything there unless asked.
+- Maps are JSON files (`sim/maps.py`, `docs/concepts/maps.md`): shipped ones in `src/aircraftsim/maps/`, the user's in `maps/`. The program writes to a user's map only on new, copy, revert and reset. After changing a model in `sim/maps.py`, write `maps.schema()` to `src/aircraftsim/maps/map.schema.json` (tested). Changing gates of a shipped map makes stored runs invalid.
+- The top-level folders `hangar/` (own aircraft), `controllers/` (own flight code) and `maps/` (own maps) are the user's and git-ignored, so git can't restore them. Don't delete or overwrite anything there unless asked.
 - The viewer (`viz/static/`) is plain ES modules with no build step; three.js is vendored so it works offline. Messages and routes: outline §8.1; keep it in step with `viz/protocol.py`.
 
 ## Workflow

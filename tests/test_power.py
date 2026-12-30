@@ -178,3 +178,15 @@ def test_simple_thrust_is_linear_in_the_throttle():
     np.testing.assert_allclose(g.T1, [0.5, 0.5], atol=1e-3)
     many = jax.vmap(end)(jnp.linspace(0, 1, 3))
     np.testing.assert_allclose(many[:, 0], [1, 5, 9], atol=1e-3)
+
+
+def test_gradients_when_the_propeller_turns_the_motor():
+    """In fast flight with little throttle no current flows: exactly 0 in float32."""
+    from aircraftsim.aircraft import lookup
+
+    drive = lookup("aerosonde").build().prop
+    x, va = jnp.array([519.0, 0.9]), jnp.array([24.0])
+    assert float(drive.supply(x, jnp.array([0.3]))[1][0]) == 0.0
+    f = lambda x, u: jnp.sum(drive.dynamics(x, va, u, jnp.float32(1.2))[0])
+    for g in jax.grad(f, argnums=(0, 1))(x, jnp.array([0.3])):
+        assert jnp.isfinite(g).all()

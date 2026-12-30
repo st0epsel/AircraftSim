@@ -1,0 +1,36 @@
+{
+  "$schema": "./map.schema.json",
+  "format": 1,
+  "title": "Canyon",
+  "description": "A winding gorge with rock bridges to duck under and needles to dodge.",
+  "ground": "sand",
+  "runway": false,
+  "trees": false,
+  "made_for": ["aerosonde", "flying_wing", "ultra_stick", "racing_wing", "pylon_racer", "quad_x250", "quad_x250_acro", "quad_x250_angle"],
+  "gate_size": [9, 6],
+  "pilot": [40, -10, 1.7],
+  "picture": {"from": [95, 6, 26], "to": [180, 72, 13]},
+
+  "gates": [
+    {"at": [0, 0, 18], "heading": 0},
+    {"at": [130, 25, 12], "heading": 30},
+    {"at": [225, 130, 22], "heading": 70},
+    {"at": [215, 265, 10], "heading": 110},
+    {"at": [225, 400, 18], "heading": 60},
+    {"at": [345, 470, 26], "heading": 0},
+    {"at": [470, 420, 12], "heading": 320},
+    {"at": [560, 330, 20], "heading": 330},
+    {"at": [690, 300, 24], "heading": 0}
+  ],
+
+  "objects": [
+    {"type": "walls", "name": "rock wall", "distance": 19, "thickness": 16, "step": 17, "heights": [34, 58], "look": "rock", "seed": 3},
+    {"type": "box", "name": "rock bridge", "at": {"between": [1, 2], "share": 0.5}, "size": [9, 42, 8], "bottom": 27, "look": "rock"},
+    {"type": "box", "name": "rock bridge", "at": {"between": [4, 5], "share": 0.55}, "size": [9, 42, 8], "bottom": 32, "look": "rock"},
+    {"type": "box", "name": "rock bridge", "at": {"between": [6, 7], "share": 0.5}, "size": [14, 42, 8], "bottom": 26, "look": "rock"},
+    {"type": "cylinder", "name": "rock needle", "at": {"between": [2, 3], "share": 0.5, "right": 9}, "radius": 2.6, "height": 34, "look": "rock"},
+    {"type": "cylinder", "name": "rock needle", "at": {"between": [3, 4], "share": 0.45, "right": -9}, "radius": 2.6, "height": 30, "look": "rock"},
+    {"type": "cylinder", "name": "rock needle", "at": {"between": [5, 6], "share": 0.5, "right": 8.5}, "radius": 2.6, "height": 36, "look": "rock"},
+    {"type": "cylinder", "name": "rock needle", "at": {"between": [7, 8], "share": 0.5, "right": -8.5}, "radius": 2.6, "height": 40, "look": "rock"}
+  ]
+}

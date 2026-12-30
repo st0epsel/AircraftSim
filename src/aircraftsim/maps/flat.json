@@ -1,0 +1,19 @@
+{
+  "$schema": "./map.schema.json",
+  "format": 1,
+  "title": "Flat field",
+  "description": "Grass field with a runway. A small building and a flagpole show the scale. No race.",
+  "ground": "grass",
+  "runway": true,
+  "trees": true,
+  "made_for": [],
+  "pilot": [60, -40, 1.7],
+  "picture": {"from": [22, 20, 5], "to": [58, 26, 3.4]},
+  "tree_free": [-150, 900, -80, 360],
+
+  "objects": [
+    {"type": "building", "at": [60, 32]},
+    {"type": "cylinder", "name": "flagpole", "at": [50, 21], "radius": 0.05, "height": 8, "look": "pole"},
+    {"type": "flag", "at": [50, 21], "top": 7.8, "size": 2, "heading": 150}
+  ]
+}

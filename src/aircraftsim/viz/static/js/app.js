@@ -31,6 +31,7 @@ const menu = new Menu({
   world: (name) => link.send({ type: "world", name }),
   spawn: (name) => { $("spawn").value = name; menu.setSpawn(name); doReset(); },
   fly: () => toStart(),
+  flySoon: () => { if (menu.loading) flyNext = true; else toStart(); }, // when the aircraft is there
   settings: () => openWindow("settings"),
   controls: () => openWindow("controls"),
   ghosts: () => ghosts.refresh(), // new runs may have been stored
@@ -38,6 +39,7 @@ const menu = new Menu({
   edit: (name, step) => openEditor(name, step),
   controllers: () => openControllers(hello && hello.current),
   refresh: () => link.send({ type: "hangar" }),
+  closed: () => { $("closed").classList.remove("hidden"); link.on("open", () => location.reload()); }, // started again
 });
 const editor = new Editor(input, {
   controls: () => openWindow("controls"),
@@ -80,7 +82,7 @@ function showSetups(m) {
   const before = `${flown.aircraft} ${flown.setup}`;
   flown = { aircraft: m.aircraft || (hello && hello.current), setups: m.setups || [], setup: m.setup || "" };
   const now = active(), sel = $("sel-setup");
-  ghosts.code = now && now.kind === "code" ? now.controller : null; // its runs are ranked separately
+  ghosts.code = now && ["code", "diagram"].includes(now.kind) ? now.controller : null; // its runs are ranked separately
   sel.replaceChildren(...flown.setups.map((s) => new Option(s.title, s.id)));
   sel.value = flown.setup;
   $("lbl-setup").classList.toggle("hidden", !flown.setups.length);
@@ -307,8 +309,9 @@ link.on("hello", (m) => {
     openAnalyze();
   }
   if (m.world) {
-    if (!shownWorld || shownWorld !== m.world.name) live.setWorld(m.world);
-    shownWorld = m.world.name;
+    const world = `${m.world.name} ${m.world.revision}`; // a map whose file was edited is another one
+    if (shownWorld !== world) live.setWorld(m.world);
+    shownWorld = world;
     menu.update(m, $("spawn").value);
     $("ghosts-world").textContent = m.world.title;
     showSetups({ aircraft: m.current, setups: m.setups, setup: m.setup });
@@ -316,7 +319,7 @@ link.on("hello", (m) => {
     if (m.info) ghosts.refresh(m.world.name, m.current, $("spawn").value);
     if (phase === "menu") analyze.card(m.world);
   }
-  if (arrived && flyNext) { flyNext = false; toStart(); }
+  if (flyNext && m.info && !menu.loading) { flyNext = false; toStart(); }
   resetDisplays();
 });
 link.on("setups", (m) => { if (hello && m.aircraft === hello.current) showSetups(m); });
@@ -440,7 +443,11 @@ function updateHUD(c) {
 
 // ---------------------------------------------------------------- main loop
 let tPrev = performance.now();
+const covered = () => document.querySelector("#map-page:not(.hidden), #diagram:not(.hidden), #closed:not(.hidden)"); // a page of its own on top
 function loop(now) {
+  requestAnimationFrame(loop);
+  // Only a flight needs more than 60 pictures a second: spares the graphics card on fast screens.
+  if (now - tPrev < 13 && tab !== "live") return;
   const dt = Math.min(0.1, (now - tPrev) / 1000);
   tPrev = now;
   routes();
@@ -448,14 +455,14 @@ function loop(now) {
   if (phase === "flying") link.send({ type: "controls", ...c, seq: seq++ });
   $("st-input").textContent = input.label();
   $("st-input").className = input.pad ? "pill good" : "pill";
-  if (tab === "live") { live.render(dt, now); if (lastFrame) updateHUD(c); }
+  if (covered()) { /* nothing below it can be seen */ }
+  else if (tab === "live") { live.render(dt, now); if (lastFrame) updateHUD(c); }
   else if (tab === "home") { if (hello) { live.render(dt, now); analyze.mini.render(); } }
   else if (tab === "analyze") analyze.render(dt);
   else if (tab === "editor") editor.frame(dt, c);
   if (phase === "ready" || phase === "paused") { if (tab === "live" && !windowOpen()) startWindow.update(c.sticks[3]); }
   else if (phase === "over" && tab === "live" && !windowOpen()) results.update(c.sticks[3]);
   if (controls.isOpen) controls.update(c);
-  requestAnimationFrame(loop);
 }
 setPhase("menu");
 window.aircraftsim = { editor, designer, link, input, live, analyze, settings, keys, controls, menu, constants, fpv, ghosts, results, phase: () => phase }; // for the console

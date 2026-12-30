@@ -16,6 +16,7 @@ POST   /api/hangar/{name}/surface          suggest a control surface {body} or {
 GET/POST/DELETE /api/hangar/{name}/job     progress of, start, stop a computation
 GET    /api/hangar/{name}/tunnel           points of a wind-tunnel sweep {mesh, full}: plan, results
 GET    /api/hangar/{name}/flow/{point}     picture of the flow at one point
+GET    /api/hangar/{name}/air              exactly the shapes that the wind tunnel gets
 GET    /api/parts                          catalogue
 GET    /api/parts/uiuc                     names of all propellers in the UIUC database
 POST   /api/parts/uiuc/{name}              download one of them
@@ -46,7 +47,18 @@ from fastapi.responses import Response
 from pydantic import ValidationError
 
 from ..aircraft import lookup
-from ..hangar import build, controllers, hover, importer, jobs, parts, ranges, setups, tuning
+from ..hangar import (
+    airflow,
+    build,
+    controllers,
+    hover,
+    importer,
+    jobs,
+    parts,
+    ranges,
+    setups,
+    tuning,
+)
 from ..hangar import spec as store
 from ..hangar.mass import body_properties
 from ..hangar.stl import Mesh, render_buffers
@@ -73,7 +85,14 @@ def guarded(fn):
         try:
             return fn(*args, **kw)
         except KeyError as e:
-            raise HTTPException(404, f"not found: {e.args[0] if e.args else ''}") from e
+            what = e.args[0] if e.args else ""
+            if fn.__name__ in ("write", "all_aircraft") and what != kw.get("name"):
+                # Nothing that was asked for is missing: a fault in the program.
+                log.exception("%s", fn.__name__)
+                raise HTTPException(
+                    500, f"fault in the program (KeyError: {what}); more in its terminal"
+                ) from e
+            raise HTTPException(404, f"not found: {what}") from e
         except ValueError as e:  # with ValidationError, BuildError, EstimateError
             raise HTTPException(422, readable(e)) from e
         except OSError as e:
@@ -250,6 +269,10 @@ def state(name: str, spec=None) -> dict:
         "motors": _motor_moves(name, spec),
         "outputs": setups.outputs(spec),
         "tilts": _tilt_angles(spec),
+        "airflow": {
+            "shares": airflow.shares(spec, mesh),
+            "counted": [*airflow.counted(spec, mesh)],
+        },
         "hovers": spec.hovers,
         "glides": spec.glides,
         "tips": importer.tips(mesh).round(5).tolist() if mesh is not None else [],
@@ -263,7 +286,8 @@ def _summary(name: str, version: tuple) -> dict:
         e = lookup(name)
         return {"name": name, "title": e.title, "kind": e.kind, "hovers": e.hovers,
                 "glides": e.glides, "ready": True, "visual": e.visual, "problems": [],
-                "damaged": False, "description": e.description}  # fmt: skip
+                "damaged": False, "description": e.description,
+                "type": e.extra.get("type", "")}  # fmt: skip
     except (ValueError, KeyError, OSError):
         pass
     try:
@@ -272,8 +296,12 @@ def _summary(name: str, version: tuple) -> dict:
         why = [f"aircraft.json can't be read: {readable(e)}"]
         return {"name": name, "title": name, "kind": "fixed_wing", "ready": False,
                 "damaged": True, "visual": None, "problems": why}  # fmt: skip
-    report = build.report(spec, mesh)
     visual = None
+    try:
+        report = build.report(spec, mesh)
+    except Exception as e:  # noqa: BLE001 - one aircraft must not take the whole list along
+        log.exception("%s can't be checked", name)
+        report = {"ready": False, "problems": [f"Fault in the program: {type(e).__name__}: {e}"]}
     try:
         if mesh is not None or spec.hovers:
             visual = build.visual(spec, mesh, np.array(report.get("cg", (0.0, 0.0, 0.0))))
@@ -282,7 +310,7 @@ def _summary(name: str, version: tuple) -> dict:
     return {"name": name, "title": spec.title, "kind": spec.kind, "hovers": spec.hovers,
             "glides": spec.glides, "ready": report["ready"],
             "visual": visual, "problems": report["problems"], "damaged": False,
-            "description": spec.description}  # fmt: skip
+            "description": spec.description, "type": spec.type}  # fmt: skip
 
 
 @lru_cache(maxsize=8)
@@ -457,6 +485,14 @@ def create_router(session=None) -> APIRouter:
         deflect = {i: max(-60.0, min(60.0, float(d))) for i, d in found}
         headers = {"Content-Encoding": "gzip", "Cache-Control": "no-cache"}
         data = sweep.sketch(name, mesh, deflect)
+        return Response(data, media_type="application/octet-stream", headers=headers)
+
+    @api.get("/hangar/{name}/air")
+    @guarded
+    def air(name: str, mesh: str = "medium"):
+        """Exactly the triangles that the mesher gets, skin and components apart."""
+        headers = {"Content-Encoding": "gzip", "Cache-Control": "no-cache"}
+        data = sweep.air(name, mesh)
         return Response(data, media_type="application/octet-stream", headers=headers)
 
     @api.get("/hangar/{name}/plane/{picture}/{axis}")

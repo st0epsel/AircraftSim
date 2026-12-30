@@ -83,7 +83,7 @@ def test_gentle_drop_is_a_touchdown_hard_drop_a_crash():
 def test_quad_landing_on_its_back_is_a_structure_strike():
     ev, _, det = _drop("quad_x250", 0.3, euler=(np.pi, 0.0, 0.0))
     assert det.crash is not None and det.crash["reason"] == "structure_strike"
-    assert det.crash["point"].startswith("frame top")
+    assert det.crash["point"].startswith("top")
 
 
 def test_peaks_do_not_change_the_dynamics():

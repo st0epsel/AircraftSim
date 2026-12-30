@@ -2,6 +2,7 @@
 // panel is a step of the editor, a window for any aircraft, and (small) the constants of the setup
 // that flies. Concept: docs/concepts/control-setups.md.
 import { api } from "./api.js";
+import { openDiagram } from "./diagram.js";
 import { button, h, section } from "./editor/forms.js";
 import { FUNCTIONS } from "./gamepad.js";
 
@@ -9,12 +10,13 @@ export const KINDS = {
   direct: ["Direct", "The sticks move the outputs."],
   stabilised: ["Stabilised", "The built-in controller flies, with your values."],
   code: ["Code", "A file of yours flies: Python, JAX or C++."],
+  diagram: ["Own diagram", "A block diagram that you draw."],
 };
 const LANGUAGES = { python: "Python", jax: "JAX", cpp: "C++" };
 const LEVELS = { sticks: "sticks (the built-in controller still flies)", torque: "torque and throttle (as ArduPilot's mixer)", actuators: "motors and surfaces directly" };
 const MODES = { acro: [["switch", "Acro and Angle, by the switch"], ["acro", "Acro only"], ["angle", "Angle only"]], manual: [["switch", "Manual and Stabilised, by the switch"], ["angle", "Stabilised only"], ["acro", "Manual only"]] };
 const ALWAYS = ["roll", "pitch", "yaw", "throttle"]; // columns of the table that are always there
-export const fileName = (id) => (id || "").replace(/^\w+\//, "");
+export const fileName = (id) => (id || "").replace(/^(diagram\/)?\w+\//, "");
 const same = (a, b) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
 const show = (v) => +Number(v).toPrecision(6);
 // A number that counts when it is finished (Enter, or leaving the field): it may be flying.
@@ -100,18 +102,39 @@ export class SetupsPanel {
   // ---------------------------------------------------------------------------- the list
   _list(p) {
     const add = (kind) => {
-      if (kind === "code") { this.choosing = !this.choosing; return this.render(); }
+      if (kind === "code" || kind === "diagram") { this.choosing = this.choosing === kind ? null : kind; return this.render(); }
       return this._send("", { method: "POST", json: { title: KINDS[kind][0], kind }, render: true });
     };
-    const file = (f) => h("button", { type: "button", class: "ct-design", onclick: () => { this.choosing = false; this._send("", { method: "POST", json: { title: f.name.replace(/\.\w+$/, ""), kind: "code", controller: f.id }, render: true, note: "Loading and compiling …" }); } },
+    const file = (f) => h("button", { type: "button", class: "ct-design", onclick: () => { this.choosing = null; this._send("", { method: "POST", json: { title: f.name.replace(/\.\w+$/, ""), kind: "code", controller: f.id }, render: true, note: "Loading and compiling …" }); } },
       h("b", { text: `${f.name} · ${LANGUAGES[f.kind]}` }), h("small", { text: f.text }));
     return section(null,
       h("p", { class: "hint", text: "Who turns the sticks into movements of this aircraft. In flight you change between them in the bar at the top, or with a switch of the transmitter." }),
       h("div", { class: "ed-list" }, ...p.setups.map((s) => h("div", { class: `ed-item part${s.id === this.setup.id ? " active" : ""}`, onclick: () => this.choose(s.id) },
-        h("b", { text: s.title }), h("span", { text: [KINDS[s.kind][0], s.id === p.default && "default"].filter(Boolean).join(" · ") })))),
+        h("b", { text: s.title }), h("span", { text: [KINDS[s.kind][0], s.id === p.default && "default", this._mark(s)].filter(Boolean).join(" · ") })))),
       h("div", { class: "ed-adds" }, ...Object.entries(KINDS).map(([k, [name, text]]) => button(`+ ${name}`, () => add(k), { title: text, disabled: this.locked }))),
-      this.choosing ? h("div", { class: "su-files" }, h("p", { class: "hint", text: `Files in ${p.folder}. Write them in VS Code or PyCharm. They run with all your rights on the simulator's computer: read code from others before you choose it.` }),
+      this.choosing === "diagram" ? h("div", { class: "su-files" }, ...[{ id: "new", title: "New one", text: "It starts as the built-in controller. Change it on the canvas." }, ...p.diagrams.map((d) => ({ ...d, text: d.own ? "Yours. All setups with it share one file." : "Example" }))].map((d) => h("button", { type: "button", class: "ct-design", onclick: () => { this.choosing = null; this._send("", { method: "POST", json: { title: d.id === "new" ? "My diagram" : d.title, diagram: d.id }, render: true, note: "Loading and compiling …" }); } }, h("b", { text: d.title }), h("small", { text: d.text })))) : null,
+      this.choosing === "code" ? h("div", { class: "su-files" }, h("p", { class: "hint", text: `Files in ${p.folder}. Write them in VS Code or PyCharm. They run with all your rights on the simulator's computer: read code from others before you choose it.` }),
         ...[[true, "Yours"], [false, "Examples"]].flatMap(([own, title]) => { const l = p.files.filter((f) => f.own === own); return l.length ? [h("h4", { text: title }), ...l.map(file)] : []; })) : null);
+  }
+
+  // The canvas. Afterwards the setup may have another diagram and other constants.
+  _canvas(s) { openDiagram(this.aircraft, s.id, () => { this.marks = null; if (this.aircraft) this.open(this.aircraft, s.id); if (this.on.changed) this.on.changed(); }); }
+  // "differentiable" or not. The simulator tries it out, one setup after the other.
+  _mark(s) {
+    const { aircraft } = this;
+    if (this.locked || this.page.problem) return "";
+    if (!this.marks || this.marks.aircraft !== aircraft) {
+      const marks = (this.marks = { aircraft });
+      (async () => {
+        for (const { id } of this.page.setups) {
+          try { marks[id] = await api(`/diagrams/${encodeURIComponent(aircraft)}/${id}/gradients`, { method: "POST", json: {} }); } catch { marks[id] = { yes: null }; }
+          if (this.marks !== marks) return;
+          if (this.box.isConnected && !this.box.contains(document.activeElement)) this.render();
+        }
+      })();
+    }
+    const m = this.marks[s.id];
+    return !m || m.yes === null ? "" : m.yes ? "differentiable" : "not differentiable";
   }
 
   // ------------------------------------------------------------------------ one of them
@@ -126,9 +149,10 @@ export class SetupsPanel {
     const files = p.files.map((f) => [f.id, `${f.name} (${f.own ? LANGUAGES[f.kind] : "example"})`]);
     if (s.kind === "code" && !p.files.some((f) => f.id === s.controller)) files.unshift([s.controller, `${fileName(s.controller)} (gone)`]);
     return section(s.title, line("Name", name), h("p", { class: "hint", text: KINDS[s.kind][1] }),
+      h("div", { class: "btnrow" }, button("Open the diagram", () => this._canvas(s), { class: "ed-button go", title: "Blocks and lines: see how it works, and change it" })),
       s.kind === "code" ? line("File", picker(files, s.controller, (v) => this._send(`/${s.id}`, { json: { controller: v }, render: true, note: "Loading and compiling …" }), { disabled: this.locked })) : null,
-      s.kind === "stabilised" && p.hovers ? line("Starts from", picker([["", "Standard values"], ...p.designs.map((d) => [d.name, d.title])], s.controller, (v) => this._put({ controller: v }, true), { disabled: this.locked }), "Values that several aircraft share. Below you change them for this aircraft only") : null,
-      s.kind === "stabilised" ? line("Flies in", picker([["", "as the values say"], ...MODES[p.hovers ? "acro" : "manual"]].slice(p.hovers ? 0 : 1), s.mode || (p.hovers ? "" : "switch"), (v) => this._put({ mode: v || null }, true), { disabled: this.locked })) : null,
+      (s.kind === "stabilised" || s.kind === "diagram" && s.table_used === "surfaces") && p.hovers ? line("Starts from", picker([["", "Standard values"], ...p.designs.map((d) => [d.name, d.title])], s.controller, (v) => this._put({ controller: v }, true), { disabled: this.locked }), "Values that several aircraft share. Below you change them for this aircraft only") : null,
+      s.kind === "stabilised" || s.kind === "diagram" && s.table_used === "surfaces" ? line("Flies in", picker([["", "as the values say"], ...MODES[p.hovers ? "acro" : "manual"]].slice(p.hovers ? 0 : 1), s.mode || (p.hovers ? "" : "switch"), (v) => this._put({ mode: v || null }, true), { disabled: this.locked })) : null,
       h("div", { class: "btnrow" },
         s.id === p.default ? null : button("Use as default", () => this._send(`/${s.id}/default`, { method: "POST", json: {}, render: true }), { disabled: this.locked }),
         button("Copy", () => this._send("", { method: "POST", json: { from: s.id }, render: true }), { disabled: this.locked }), erase,
@@ -136,7 +160,11 @@ export class SetupsPanel {
   }
   // What the file says about itself, and what went wrong.
   _state(s) {
-    if (s.kind !== "code") return [];
+    if (s.kind !== "code" && s.kind !== "diagram") return [];
+    if (this.small) return [h("div", { class: "btnrow" }, button("Open the diagram", () => this._canvas(s))), ...this._report(s)];
+    return this._report(s);
+  }
+  _report(s) {
     const a = s.about, out = [];
     if (!this.small) {
       const file = this.page.files.find((f) => f.id === s.controller);
@@ -174,7 +202,7 @@ export class SetupsPanel {
         parts.push(h("div", { class: "su-three" }, h("span", { text: title }), ...three.map((x) => { done.add(x.name); return input(x, x.title); }), h("small", { text: c.unit })));
       } else parts.push(h("label", { class: "ed-row" }, h("span", { text: c.title }), input(c, c.title), h("small", { text: c.unit })));
     }
-    if (!parts.length) return s.about && s.about.error ? null : h("p", { class: "hint", text: s.kind === "code" ? "The file declares no constants. In the code: gain = param(\"gain\", 1.0, low=0, high=5)." : this.page.problem });
+    if (!parts.length) return s.about && s.about.error ? null : h("p", { class: "hint", text: s.kind === "diagram" ? "The diagram has no constants." : s.kind === "code" ? "The file declares no constants. In the code: gain = param(\"gain\", 1.0, low=0, high=5)." : this.page.problem });
     for (const f of this.fields) f();
     return section("Constants", h("p", { class: "hint", text: "For this aircraft only. A change flies at once. Bold: different from the controller's own value." }), ...parts);
   }
@@ -182,8 +210,8 @@ export class SetupsPanel {
   // ------------------------------------------------------------------------------- table
   _named(f) { return (this.setup.names || {})[f] || (FUNCTIONS[f] || ["", f])[1]; }
   _table(p, s) {
-    if (s.kind === "code") return null;
-    const surfaces = s.kind === "stabilised", rows = p.outputs.filter((o) => !surfaces || o.kind === "surface");
+    if (!s.table_used) return null;
+    const surfaces = s.table_used === "surfaces", rows = p.outputs.filter((o) => !surfaces || o.kind === "surface");
     if (!rows.length) return null;
     const own = (o, f) => ((this.setup.table || {})[o.id] || {})[f], usual = (o, f) => (this.page.table[o.id] || {})[f] || 0;
     const used = (f) => ALWAYS.includes(f) || rows.some((o) => own(o, f) !== undefined || usual(o, f)) || (this.more || []).includes(f);
@@ -212,7 +240,7 @@ export class SetupsPanel {
   _channels(p, s) {
     const { input } = this, rows = [], set = (f, m) => { const channels = { ...this.setup.channels }; if (m) channels[f] = m; else delete channels[f]; return this._put({ channels }); };
     for (const [f, [group]] of Object.entries(FUNCTIONS)) {
-      if (group === "shortcuts" || (f === "transition" && !(p.hovers && p.glides) && s.kind !== "direct") || (f === "code" && s.kind !== "code")) continue;
+      if (group === "shortcuts" || (f === "transition" && !(p.hovers && p.glides) && s.kind !== "direct") || (f === "code" && s.kind !== "code" && s.kind !== "diagram")) continue;
       const free = group === "free", own = () => this.setup.channels[f], bar = h("i", {});
       const title = free ? h("input", { type: "text", maxLength: 30, placeholder: this._named(f), value: (s.names || {})[f] || "", list: "aux-names", disabled: this.locked, "aria-label": `Name of ${FUNCTIONS[f][1]}`, onchange: () => { const names = { ...this.setup.names }; if (title.value.trim()) names[f] = title.value.trim(); else delete names[f]; this._put({ names }, true); } }) : h("span", { text: FUNCTIONS[f][1] });
       const select = h("select", { disabled: this.locked, "aria-label": `Channel of ${this._named(f)}` }), reverse = h("input", { type: "checkbox", disabled: this.locked, "aria-label": "Reverse" });

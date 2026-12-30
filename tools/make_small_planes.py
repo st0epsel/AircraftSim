@@ -260,7 +260,7 @@ def winged_quad():
         part("rx", "receiver", "with antennas", (-0.45, 0, 0.0)),
         part("s1", "servo", "HS-65", (-0.45, -0.5, -0.06)),
         part("s2", "servo", "HS-65", (-0.45, 0.5, -0.06)),
-        part("s3", "servo", "HS-65", (-0.99, -0.05, 0.0)),
+        part("s3", "servo", "HS-65", (-0.99, 0.0, 0.0)),
         part("s4", "servo", "HS-65", (-1.0, -y0, 0.0)),
         part("s5", "servo", "HS-65", (-1.0, y0, 0.0)),
         camera("fpv", "19 mm", (-0.03, 0, -0.03)),
@@ -604,7 +604,8 @@ def make(name: str) -> tuple[spec.Spec, dict, dict]:
     s = s.model_copy(update={"parts": [*s.parts, *importer.tip_lights(s, mesh)]})
     spec.save(s)
     mesh.save(spec.folder(name) / "mesh.npz")
-    plain = estimate.run(name)
+    # (Published values hold for the whole aircraft, with everything that sticks out.)
+    plain = estimate.run(name, parts="published" not in p)
 
     # The battery, and what is missing to the total weight, put the centre of gravity in place.
     rest = p["total"] - build.total_mass(s, mesh).mass
@@ -629,7 +630,7 @@ def make(name: str) -> tuple[spec.Spec, dict, dict]:
             "data": {}, "source": "what is missing to the total weight"}  # fmt: skip
     items = [q.model_copy(update={"pos": at}) if q is batt else q for q in s.parts]
     if rest > 1e-3:
-        items.append(importer.new_part("rest", "ballast", more, at))
+        items.append(importer.new_part("rest", "weight", more, at))
     s = s.model_copy(update={"parts": items})
     aero = plain
     if "published" in p:

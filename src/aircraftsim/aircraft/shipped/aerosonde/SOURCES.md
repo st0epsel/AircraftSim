@@ -14,9 +14,9 @@ Written by `tools/make_editable.py` from the same aircraft in Python, which stay
 | Inertia Jx [kg m²] | 0.8244 | 0.8244 |
 | Inertia Jy [kg m²] | 1.135 | 1.135 |
 | Inertia Jz [kg m²] | 1.759 | 1.759 |
-| Angle of attack in level flight at 25 m/s [°] | 3.14 | 3.14 |
-| Throttle at 25 m/s [%] | 78.09 | 78.05 |
-| Angle of attack in level flight at 21 m/s [°] | 5.302 | 5.301 |
-| Throttle at 21 m/s [%] | 67.5 | 67.46 |
-| Angle of attack in level flight at 28 m/s [°] | 2.161 | 2.161 |
-| Throttle at 28 m/s [%] | 85.39 | 85.31 |
+| Angle of attack in level flight at 25 m/s [°] | 3.14 | 3.047 |
+| Throttle at 25 m/s [%] | 78.09 | 78.09 |
+| Angle of attack in level flight at 21 m/s [°] | 5.302 | 5.142 |
+| Throttle at 21 m/s [%] | 67.5 | 67.59 |
+| Angle of attack in level flight at 28 m/s [°] | 2.161 | 2.098 |
+| Throttle at 28 m/s [%] | 85.39 | 85.32 |

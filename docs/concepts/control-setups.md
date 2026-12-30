@@ -25,13 +25,16 @@ A motor's thrust is not set directly. The duty gives a voltage, the voltage a cu
 
 ## 3. Setups
 
-An aircraft has a list of **control setups**, one of them the default. A setup says who turns the sticks into outputs:
+An aircraft has a list of **control setups**, one of them the default. A setup says who turns the sticks into outputs. Each one is a [block diagram](block-diagrams.md): one of three ready-made ones, or one of your own.
 
-| Kind | Outputs come from |
+| Diagram | Outputs come from |
 |---|---|
-| **Direct** | a table: every stick function against every output |
-| **Stabilised** | the built-in controller (section 5), then the same table for the surfaces |
-| **Code** | a file of yours in `controllers/` ([signal channels](signal-channels.md)) |
+| **Direct** (ready-made) | a table: every stick function against every output |
+| **Stabilised** (ready-made) | the built-in controller (section 5), then the same table for the surfaces |
+| **Code** (ready-made) | a file of yours in `controllers/` ([signal channels](signal-channels.md)) |
+| **Your own** | whatever you draw, also with the built-in controller, the table and files as blocks |
+
+An aircraft can have any number of each, for example a gentle and an aggressive direct one.
 
 **Controllers are shared, values belong to the aircraft.** A setup stores which controller it uses, the values that differ from the controller's own, the changed cells of the table, and the routing of the transmitter's channels. One file can so fly many aircraft with different values, and changing the file changes all of them. Copying an aircraft copies its setups.
 
@@ -87,7 +90,7 @@ Left out: the shift of the centre of gravity, and the changed airflow around the
 | Concept | Code today | Target / open |
 |---|---|---|
 | One model with any number of motors, wing optional | done for all aircraft (tested against both old models) | the versions in Python keep the old models, as a reference for tests |
-| Setups: direct, stabilised, code; values and routing per aircraft | done (tested) | — |
+| Setups as diagrams, three of them ready-made; values and routing per aircraft | done (tested) | — |
 | Hover, transition and wing flight | done (tested with a winged quad and a tiltrotor) | controller for aircraft that stand on their tail: open |
 | ArduPilot's QuadPlane | done; both examples flown with the real firmware on the PC | on a flight controller: open |
 | Tilt mounts | done (tested) | moving centre of gravity: open |

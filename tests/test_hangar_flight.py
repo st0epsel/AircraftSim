@@ -222,6 +222,7 @@ def test_simple_thrust_unit(hangar):
 def test_moving_weight_needs_no_new_aerodynamics(hangar):
     s = spec.load("wing")
     before = build.report(s, spec.load_mesh("wing"))
+    s.parts[0].airflow = False  # (it would stick out there)
     s.parts[0].pos = (-0.02, 0, 0.09)
     after = build.report(s, spec.load_mesh("wing"))
     moved = after["cg"][0] - before["cg"][0]

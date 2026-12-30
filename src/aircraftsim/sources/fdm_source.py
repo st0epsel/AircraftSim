@@ -15,7 +15,7 @@ import numpy as np
 
 from ..aircraft import AircraftEntry
 from ..control.channels import N_FRAME, N_OUT
-from ..control.flying import FlightCode
+from ..control.flying import FlightCode, FlightDiagram
 from ..control.loop import closed_step, commanded_step, felt, observe
 from ..control.program import CodeError
 from ..fdm.models.airframe import FUNCTIONS, N_AUX, Airframe
@@ -27,6 +27,7 @@ from ..fdm.vehicle import substeps
 from ..hangar import setups
 from ..sim.crash import contact_peaks, contact_report
 from ..viz.protocol import ControlFrame, VehicleInfo, frame_from_outputs
+from .outside import OutsideFlight
 
 
 def _tunables(v) -> list:
@@ -103,6 +104,7 @@ class FDMSource:
             lambda p, s, sensed, c, dt_, frame: observe(s, sensed, c, env_, dt_, frame)
         )
         self._closed = eqx.filter_jit(self._jax_frame)
+        self._outside: dict[int, OutsideFlight] = {}  # for diagrams with programs outside of it
 
     # ----------------------------------------------------------- control setups
     def set_book(self, book: setups.Book, ident: str | None = None):
@@ -110,16 +112,27 @@ class FDMSource:
         the default. Own code is loaded, compiled and tried once here, so that nothing has to wait
         when the setup is changed in flight. Values may change in flight, too."""
         self.book = book
-        wanted = {s.id: s for s in book.setups if s.kind == "code"}
+        wanted = {s.id: s for s in book.setups if s.kind in ("code", "diagram")}
+        file = lambda s: s.controller if s.kind == "code" else s.diagram
         for k in [k for k in self.codes if k not in wanted or
-                  self.codes[k].ident != wanted[k].controller]:  # fmt: skip
+                  self.codes[k].ident != file(wanted[k])]:  # fmt: skip
             self.codes.pop(k).close()
         for k, s in wanted.items():
             if k not in self.codes:
-                self.codes[k] = FlightCode(s.controller, s.values, 1.0 / self.dt)
+                self.codes[k] = self._load_code(s)
                 self._warm_code(self.codes[k])
                 continue
             code = self.codes[k]
+            if s.kind == "diagram" and code.outdated():  # it was changed on the canvas
+                flies, code.changed = code.on, dict(s.values)
+                same = code.jax is not None and code.jax.plan
+                code.load()
+                if code.jax is not None and code.jax.plan is same:
+                    code.on = code.used = flies  # only numbers: it flies on
+                else:
+                    self._sensed = None if code is self.code else self._sensed
+                    self._warm_code(code)
+                continue
             for name in {*code.changed, *s.values}:
                 start = next((p["value"] for p in code.params if p["name"] == name), None)
                 value = s.values.get(name, start)
@@ -127,6 +140,12 @@ class FDMSource:
                     code.set(name, value)
             code.changed = dict(s.values)
         self.fly_setup(ident or self.setup)
+
+    def _load_code(self, s) -> FlightCode:
+        if s.kind == "code":
+            return FlightCode(s.controller, s.values, 1.0 / self.dt)
+        names = [o["name"] for o in self.outputs]
+        return FlightDiagram(s.diagram, s.values, 1.0 / self.dt, names)
 
     def fly_setup(self, ident: str) -> str:
         """Change over to another control setup, also in flight. Unknown: the default one."""
@@ -290,14 +309,20 @@ class FDMSource:
         c = self.code
         before = self.state
         try:
-            carry, out = self._closed(
-                c.jax, c.every, self.tune, self.state, self._sensed, self._memory, self._u,
-                self._debug, jnp.asarray(self._k % c.every), cmd,
-                jnp.asarray(self.surroundings), lock, key,
-            )  # fmt: skip
+            if c.jax.outside:
+                carry, out = self._fly_outside(c, cmd, key)
+            else:
+                carry, out = self._closed(
+                    c.jax, c.every, self.tune, self.state, self._sensed, self._memory, self._u,
+                    self._debug, jnp.asarray(self._k % c.every), cmd,
+                    jnp.asarray(self.surroundings), lock, key,
+                )  # fmt: skip
+            new_u = np.asarray(carry[3])  # waits for programs outside of JAX
+            if text := c.trouble():
+                raise CodeError(text)
             self.state, self._sensed, self._memory, self._u, self._debug = carry
-            u, c.debug = np.asarray(self._u), np.asarray(self._debug)
-            if not np.isfinite(u).all():
+            c.debug = np.asarray(self._debug)
+            if not np.isfinite(new_u).all():
                 raise CodeError("the command is not a number")
         except Exception as e:  # noqa: BLE001 - whatever the controller does while it is traced
             c.fail(str(e) if isinstance(e, CodeError) else f"{type(e).__name__}: {e}"[:2000])
@@ -305,6 +330,17 @@ class FDMSource:
             self.state, out = self._step(self.tune, before, cmd, key)
         self._k += self.n_sub
         return out
+
+    def _fly_outside(self, c: FlightDiagram, cmd, key):
+        now = (self.state, self._sensed, self._memory, self._u, self._debug)
+        given = (eqx.filter(c.jax, eqx.is_array), self.tune, cmd, jnp.asarray(self.surroundings),
+                 key)  # fmt: skip
+        flight = self._outside.get(id(c.jax.plan))
+        if flight is None:
+            alive = {id(getattr(x.jax, "plan", None)) for x in self.codes.values()}
+            self._outside = {k: v for k, v in self._outside.items() if k in alive}
+            flight = self._outside[id(c.jax.plan)] = OutsideFlight(self, c, now, given)
+        return flight.frame(c, now, given, self._k, self.n_sub)
 
     def set_endless(self, endless: bool):
         """A battery that never empties. The voltage still sags under load."""

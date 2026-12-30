@@ -109,9 +109,9 @@ def notes(surfaces: list[Lifting]) -> list[str]:
     return out
 
 
-def symmetric(surfaces: list[Lifting], spec: Spec) -> bool:
+def symmetric(surfaces: list[Lifting], spec: Spec, mesh: Mesh) -> bool:
     """Left and right are alike (within what a CAD export makes of a mirrored part)."""
-    if not airflow.even(spec):
+    if not airflow.even(spec, mesh):
         return False
     for s in surfaces:
         if s.span == "y":
@@ -383,9 +383,10 @@ def bodies_load(spec: Spec, mesh: Mesh, v: np.ndarray, ref: np.ndarray, speed: f
     """Fuselages (slender-body theory, cross-flow, friction) and everything else that is only
     in the way, over q = 1/2."""
     out = np.zeros((len(v), 6))
-    for tri in airflow.solids(spec):
+    here = airflow.counted(spec, mesh)
+    for i, tri in airflow.solids(spec, mesh).items():
         p = tri.reshape(-1, 3)
-        f = -0.5 * v * np.abs(v) * silhouettes(tri, 60)[0]
+        f = -0.5 * v * np.abs(v) * silhouettes(tri, 60)[0] * here.get(i, 1.0)
         out += np.concatenate([f, np.cross((p.min(0) + p.max(0)) / 2 - ref, f)], axis=1)
     for i in airflow.bodies(spec):
         b = spec.bodies[i]
@@ -429,8 +430,9 @@ def cruise_speed(mass: float, area: float) -> float:
     return float(np.sqrt(2 * mass * G0 / (RHO * area * 0.4)))
 
 
-def fingerprint(spec: Spec, mesh: Mesh, solids: bool = False) -> str:
+def fingerprint(spec: Spec, mesh: Mesh, solids: bool = False, parts: bool = True) -> str:
     """Changes when the shape or a control surface changes, not with weights or components inside.
+    ``parts``: with the components that stick out; without, only with those switched on.
     ``solids``: also with the way drawn surfaces are cut out, which only the wind tunnel sees. The
     part before the dot stays the same then."""
     import hashlib
@@ -438,18 +440,26 @@ def fingerprint(spec: Spec, mesh: Mesh, solids: bool = False) -> str:
     h = hashlib.sha1(mesh.verts.astype(np.float32).tobytes())
     h.update(json.dumps([b.role for b in spec.bodies]).encode())
     h.update(json.dumps([(s.id, s.body, s.wing, s.hinge) for s in spec.surfaces]).encode())
-    if more := airflow.choices(spec):
+    if more := airflow.choices(spec, mesh, parts):
         h.update(json.dumps(more).encode())
     drawn = [(s.id, s.gap) for s in spec.surfaces if s.body is None]
     more = hashlib.sha1(json.dumps(drawn).encode()).hexdigest()[:6]
     return h.hexdigest()[:16] + (f".{more}" if solids and drawn else "")
 
 
+def outdated(aero: dict, spec: Spec, mesh: Mesh) -> bool:
+    """Doesn't this table belong to the shape any more? Values that came with an aircraft, from
+    measurements or literature, hold for all of it: components don't change them."""
+    tunnel = aero["source"] == "tunnel"
+    given = not tunnel and ("basis" in aero or "drag_area" in aero)
+    return aero["fingerprint"] != fingerprint(spec, mesh, solids=tunnel, parts=not given)
+
+
 def estimate(spec: Spec, mesh: Mesh, speed: float, progress=lambda share, text: None) -> dict:
     """The complete aerodynamic table (format: ``build.sweep_aero``)."""
     progress(0.05, "cutting the wings into sections")
     surfaces = lifting_surfaces(spec, mesh)
-    even = symmetric(surfaces, spec)
+    even = symmetric(surfaces, spec, mesh)
     if even:
         surfaces = even_out(surfaces)
     r = reference(surfaces)
@@ -556,13 +566,16 @@ def _mirrored(tables: np.ndarray, flaps: list[Flap]) -> np.ndarray:
     return out
 
 
-def run(name: str, progress=lambda share, text: None) -> dict:
-    """Estimate an aircraft of the hangar and store the result."""
+def run(name: str, progress=lambda share, text: None, parts: bool = True) -> dict:
+    """Estimate an aircraft of the hangar and store the result. ``parts``: with the components that
+    stick out; without for tables that get values from elsewhere (``outdated``)."""
     from .build import total_mass
 
     spec, mesh = store.load(name), store.load_mesh(name)
     if mesh is None:
         raise EstimateError("import a model first")
+    if not parts:
+        spec = airflow.bare(spec)
     area = reference(lifting_surfaces(spec, mesh))["S"]
     speed = spec.cruise_speed or cruise_speed(max(total_mass(spec, mesh).mass, 0.05), area)
     out = estimate(spec, mesh, speed, progress)

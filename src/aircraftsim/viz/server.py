@@ -7,6 +7,7 @@ GET  /api/logs/{name}   one of them as {meta, episodes:[{t, pos, quat}]} (decima
 GET  /api/trajectories  ghosts and lines available for a world and aircraft
 GET  /api/trajectory    one of them, by id
      /api/code          the user's flight code, see code_api.py
+     /api/maps          the map editor, see maps_api.py
      /api/hangar, /api/parts   the aircraft editor (``hangar_api.py``)
 """
 
@@ -20,12 +21,14 @@ import logging
 import re
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
-from ..sim.worlds import WORLDS
+from ..sim.maps import WORLDS
+from .diagrams_api import diagrams_router
 from .hangar_api import create_router
+from .maps_api import maps_router
 from .runs import RunStore
 from .setups_api import setups_router
 
@@ -93,10 +96,25 @@ def create_app(session=None, log_dir: str | Path = "logs") -> FastAPI:
     hangar = create_router(session)
     app.include_router(hangar)
     app.include_router(setups_router(session))
+    app.include_router(diagrams_router(session))
+    app.include_router(maps_router(session))
 
     @app.get("/")
     async def index():
         return HTMLResponse(page(), headers={"Cache-Control": "no-cache"})
+
+    @app.post("/api/quit")
+    async def leave(request: Request, sure: bool = False):
+        """End the program. While something is computed, only if the user is sure."""
+        if request.headers.get("x-aircraftsim") is None:  # another site
+            raise HTTPException(403, "missing header X-AircraftSim")
+        stop = getattr(app.state, "stop", None)
+        if stop is None:
+            raise HTTPException(409, "this server can't be stopped from here")
+        if (busy := hangar.jobs.running()) and not sure:
+            return {"closing": False, "running": busy}
+        stop()
+        return {"closing": True}
 
     @app.get("/api/logs")
     def logs():  # sync, like all that read files: they run in a worker thread

@@ -30,12 +30,14 @@ SI units and radians. World axes are north, east, down (NED); body axes are forw
 | `/position` | `ned` (3), `height` | place [m]; height above the ground [m] |
 | `/velocity` | `ned` (3) | [m/s] |
 | `/airspeed` | `speed` | true airspeed [m/s] |
+| `/magnetometer` | `field` (3) | the Earth's magnetic field in body axes [µT] |
+| `/gps` | `ned` (3), `velocity` (3), `fresh` | place [m] and velocity [m/s], NED; 1 if this is a new measurement. Not filled in by the ArduPilot adapters yet |
 | `/battery` | `charge`, `voltage`, `current` | 0..1, V, A. All zero for an aircraft without a battery model |
 | `/course` | `active`, `gate` (3), `heading` | 1 if the world has a course; centre of the next gate [m, NED]; its direction of passage [rad] |
 | | `point` (3), `direction` (3) | nearest point on the course line [m, NED] and the unit vector along the line there |
 | `/obstacles` | `active`, `distance`, `direction` (3) | 1 if the world has obstacles; distance from the centre of gravity to the nearest surface [m]; unit vector to it, NED. The ground doesn't count |
 
-**These are exact values.** Real sensors are noisy, biased and late. A controller that flies here can still fail on the aircraft for that reason; see the Status table. `/position`, `/velocity` and `/attitude` are what an estimator (ArduPilot's EKF) would deliver, not raw sensors. `/course` and `/obstacles` are updated once per frame (60 Hz) and don't exist on ArduPilot.
+**These are exact values.** Real sensors are noisy, biased and late. A controller that flies here can still fail on the aircraft for that reason. In a [block diagram](block-diagrams.md#5-sensors) every channel can be read with noise, also by a file with flight code. `/position`, `/velocity` and `/attitude` are what an estimator (ArduPilot's EKF) would deliver, not raw sensors. `/course` and `/obstacles` are updated once per frame (60 Hz) and don't exist on ArduPilot.
 
 ## 3. The commands
 
@@ -100,7 +102,8 @@ ROS 2 isn't used: it is a large installation, and its messages arrive when they 
 | Channels, three command levels, fixed rates | done (tested) | — |
 | Python, JAX and C++ flight code; takeover, time limits | done (tested) | Windows: Python and C++ scripts need Linux, macOS or WSL |
 | Training in the closed loop, export of a network to C++ | done for a small network (tested) | training in the viewer: not planned |
-| Sensor noise, bias, delay and rates; varied aircraft in training | — | **open, next**. In JAX, so that it can be part of the training. Before any flight with a real aircraft |
+| Sensor noise, bias, delay and rates | done in [block diagrams](block-diagrams.md#5-sensors), in JAX, also for training (tested) | — |
+| Varied aircraft in training | — | **open, next**. Before any flight with a real aircraft |
 | ArduPilot adapters for Copter and Plane | `control/cpp/ardupilot/`: compiled for the PC and flown in ArduPilot's firmware of 29 December 2026 against our quad (`quad_angle.cpp`) and Aerosonde (`wing_hold.cpp`), switched on and off in flight | built for a flight controller board, and flown on hardware: **open** |
 | ArduPilot SITL with our physics | `aircraftsim sitl` (tested with a simulated client; tried with the firmware as above) | — |
 | ROS 2 bridge | — | possible later |

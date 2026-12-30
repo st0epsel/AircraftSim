@@ -6,19 +6,15 @@ import { TransformControls } from "three/TransformControls";
 import { FRD_TO_THREE, aimAt, partQuat, partRot } from "../frames.js";
 import { Hinged } from "../meshes.js";
 import { propeller } from "../models.js";
+import { KIND_COLOR, partMesh, thrustAxis } from "../shapes.js";
 import { FlowModel } from "./flow.js";
 import { GridModel } from "./grid.js";
 
-const KIND_COLOR = { battery: "#e8b13a", esc: "#3fa66b", motor: "#59626f", tilt: "#d6589a", thruster: "#e0703a", servo: "#4a7fd6", receiver: "#9b6fd0", ballast: "#a3a9b3", light: "#ffffff", camera: "#20242c", chase: "#7a5cff" };
 const CAMERAS = ["camera", "chase"];
 const ROLE_COLOR = { surface: "#e8622c", wheel: "#4a4f58", skid: "#4a4f58", pin: "#d0a53f" };
 const SELECTED = new THREE.Color("#4ea1ff");
 const VIEWS = { "3d": [0.75, 0.5, -1], front: [0, 0, -1], side: [1, 0, 0], top: [0, 1, 0.0001] };
 
-export const thrustAxis = (p) => {
-  const t = (p.tilt * Math.PI) / 180, y = (p.toe * Math.PI) / 180;
-  return [Math.cos(t) * Math.cos(y), Math.cos(t) * Math.sin(y), -Math.sin(t)];
-};
 const PROP_GAP = 0.006; // as in hangar/spec.py
 // Distance of the propeller from the middle of its motor, along the thrust: negative if behind.
 export const propAt = (p) => (p.propeller.side === "behind" ? -1 : 1) * (p.propeller.offset ?? p.size[0] / 2 + PROP_GAP);
@@ -246,19 +242,18 @@ export class EditorView {
       if (DRIVES.includes(p.kind)) {
         const axis = thrustAxis(p);
         g.userData.axis = axis;
-        body = new THREE.Mesh(new THREE.CylinderGeometry(p.size[1] / 2, p.size[1] / 2, p.size[0], 24), mat);
-        body.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(...axis));
+        body = partMesh(p, mat);
         if (p.propeller) { const prop = propeller(p.propeller.diameter, axis, "#9fc6ff"); prop.userData.show(0, 1, 0); prop.userData.sel = { type: "prop", id: p.id }; prop.position.set(...axis).multiplyScalar(propAt(p)); this.props.set(p.id, prop); g.add(prop); }
         const arrow = new THREE.ArrowHelper(new THREE.Vector3(...axis), new THREE.Vector3(...axis).multiplyScalar(p.propeller ? propAt(p) : 0), Math.max(0.06, (p.propeller ? p.propeller.diameter : 0.1) * 0.6), "#7ee787", 0.02, 0.012);
         arrow.traverse((o) => { o.raycast = () => {}; });
         g.add(arrow);
-      } else if (p.kind === "tilt") { // a pin along its axis
-        const axis = unit(p.turns), long = Math.max(...p.size);
-        body = new THREE.Mesh(new THREE.CylinderGeometry(0.22 * long, 0.22 * long, 1.6 * long, 20), mat);
-        body.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(...axis));
-      } else body = new THREE.Mesh(new THREE.BoxGeometry(...p.size), mat);
-      body.userData = { base: mat.color.clone(), glow: p.kind === "light" ? new THREE.Color(color) : null };
-      g.add(body);
+      } else if (p.kind === "weight") { // no shape; while it is selected: how far it is spread
+        const spread = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(...p.size)), new THREE.LineDashedMaterial({ color: "#f5c542", dashSize: 0.01, gapSize: 0.008 }));
+        spread.computeLineDistances(); spread.raycast = () => {}; spread.visible = false;
+        g.userData.spread = spread; g.add(spread);
+      } else body = partMesh(p, mat);
+      if (body) body.userData = { base: mat.color.clone(), glow: p.kind === "light" ? new THREE.Color(color) : null };
+      if (body) g.add(body);
       if (CAMERAS.includes(p.kind)) g.add(sight(p));
       g.position.set(...p.pos);
       if (!DRIVES.includes(p.kind) && p.kind !== "tilt") g.quaternion.copy(partQuat(this._rot(p)));
@@ -469,6 +464,7 @@ export class EditorView {
     for (const g of this._each()) {
       const on = same(g.userData.sel);
       if (on) target = g;
+      if (g.userData.spread) { g.userData.spread.visible = on; }
       for (const o of g.children) if (o.userData.base) { const glow = o.userData.glow; o.material.emissive.copy(on ? SELECTED : glow || SELECTED).multiplyScalar(on ? 0.45 : glow ? 1 : 0); }
     }
     for (const [id, prop] of this.props) prop.children[0].material.color.set(sel && sel.type === "prop" && sel.id === id ? "#ffd166" : "#9fc6ff");

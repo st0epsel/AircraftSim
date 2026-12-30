@@ -58,7 +58,7 @@ def cuts(spec: Spec, mesh: Mesh) -> dict[int, solids.Cut]:
             drawn.setdefault(i, []).append(s)
     if not drawn:
         return {}
-    key = estimate.fingerprint(spec, mesh, solids=True)
+    key = estimate.fingerprint(spec, mesh, solids=True, parts=False)
     if key not in _cuts:
         while len(_cuts) > 3:
             _cuts.pop(next(iter(_cuts)))
@@ -72,8 +72,9 @@ def cuts(spec: Spec, mesh: Mesh) -> dict[int, solids.Cut]:
 _cuts: dict[str, dict[int, solids.Cut]] = {}
 
 
-def triangles(spec: Spec, mesh: Mesh, deflect=(), tilt: float | None = None) -> np.ndarray:
-    """All bodies with some control surfaces deflected, and tilt mounts at an angle [deg]."""
+def pieces(spec: Spec, mesh: Mesh, deflect=(), tilt: float | None = None) -> tuple[list, dict]:
+    """All bodies with some control surfaces deflected, and tilt mounts at an angle [deg]; and the
+    components in the airflow, by their id."""
     deg, parts = dict(deflect), []
     own = {s.body: s for s in spec.surfaces if s.body is not None and deg.get(s.id)}
     try:
@@ -85,12 +86,18 @@ def triangles(spec: Spec, mesh: Mesh, deflect=(), tilt: float | None = None) -> 
             if i in own:
                 tri = rotate(tri, own[i].hinge, np.radians(deg[own[i].id]))
             parts.append(airflow.on_mount(spec, spec.bodies[i], tri, tilt))
-        parts += airflow.solids(spec, tilt)
     except solids.SolidError as e:
         raise SolverError(str(e)) from None
-    if not parts:
+    out = airflow.solids(spec, mesh, tilt)
+    if not parts and not out:
         raise SolverError("nothing is in the airflow")
-    return np.concatenate(parts)
+    return parts, out
+
+
+def triangles(spec: Spec, mesh: Mesh, deflect=(), tilt: float | None = None) -> np.ndarray:
+    """What the mesher gets: ``pieces`` together."""
+    skin, parts = pieces(spec, mesh, deflect, tilt)
+    return np.concatenate([*skin, *parts.values()])
 
 
 def side_faces(spec: Spec, tri: np.ndarray) -> tuple[np.ndarray, float]:
@@ -305,7 +312,7 @@ def _grid(spec: Spec, mesh: Mesh, size: str) -> Grid:
 def _even(spec: Spec, mesh: Mesh) -> bool:
     if not spec.glides:
         return airflow.mirrored(triangles(spec, mesh))
-    return estimate.symmetric(estimate.lifting_surfaces(spec, mesh), spec)
+    return estimate.symmetric(estimate.lifting_surfaces(spec, mesh), spec, mesh)
 
 
 def _settings(spec: Spec, mesh: Mesh, size: str, solver: str) -> dict:
@@ -403,8 +410,7 @@ def _setup(name: str, spec: Spec, mesh: Mesh, say) -> Setup:
                "point": [0.0, 0.0, 0.0]}  # fmt: skip
         return Setup(name, spec, mesh, None, _even(spec, mesh), ref, ())
     est = store.load_aero(name, "estimate")
-    outdated = est is None or est["fingerprint"] != estimate.fingerprint(spec, mesh)
-    if outdated or "laminar" not in est:
+    if est is None or estimate.outdated(est, spec, mesh) or "laminar" not in est:
         say(progress=0.0, text="Quick estimate first: damping and control surfaces")
         est = estimate.run(name)
     edges = tuple(s.le for s in estimate.lifting_surfaces(spec, mesh))
@@ -792,6 +798,24 @@ def sketch(name: str, size: str, deflect: dict | None = None) -> bytes:
         tri = triangles(spec, mesh, turn)
         body = grids.Body(tri, body.chord, *side_faces(spec, tri), *_wind(spec))
     return grids.sketch(grid, body)
+
+
+def air(name: str, size: str) -> bytes:
+    """What the wind tunnel gets, and what it doesn't."""
+    spec, mesh = store.load(name), store.load_mesh(name)
+    if mesh is None:
+        raise SolverError("import a model first")
+    skin, parts = pieces(spec, mesh)
+    cell = _grid(spec, mesh, size).surface / 1000
+    known, names = airflow.counted(spec, mesh), {p.id: p for p in spec.parts}
+    there = [{"id": i, "name": names[i].name, "share": round(known[i], 3),
+              "small": min(names[i].size) < 2 * cell} for i in parts if i in names]  # fmt: skip
+    flat = lambda t: np.concatenate(t).astype(np.float32) if t else np.zeros((0, 3, 3), np.float32)
+    head = {"air": True, "parts": there, "left_out": airflow.left_out(spec, mesh), "cell": cell,
+            "bodies": [b.name for i, b in enumerate(spec.bodies)
+                       if i not in airflow.bodies(spec) or b.role == "pin"],
+            "half": _even(spec, mesh)}  # fmt: skip
+    return grids.pack(head, {"skin": flat(skin), "parts": flat(list(parts.values()))})
 
 
 def plane(name: str, picture: str, axis: str, at: float) -> bytes:

@@ -55,7 +55,7 @@ def test_older_files_are_converted(folders):
     assert json.loads(path.read_text())["format"] == 3  # reading alone changes nothing
     setups.save(name, book)
     now = json.loads(path.read_text())
-    assert now["format"] == 4 and now["setup"] == book.first.id
+    assert now["format"] == 5 and now["setup"] == book.first.id
 
 
 def test_copies_take_their_setups_along():

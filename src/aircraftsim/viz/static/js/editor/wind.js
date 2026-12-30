@@ -3,7 +3,7 @@
 import { COLORS, legend, lineChart, table } from "./chart.js";
 import { experimentRows } from "./experiments.js";
 import { button, h, section } from "./forms.js";
-import { lookInside, meshForecast, meshSettings } from "./grid.js";
+import { airButton, lookInside, meshForecast, meshSettings } from "./grid.js";
 import { convergence, jobNote, ownTest, runningPoints, tunnelMap, turned } from "./tunnel.js";
 
 const SIZES = [["coarse", "Coarse: quick, for a first look"], ["medium", "Medium"], ["fine", "Fine: needs 8 GB of memory"], ["own", "Own settings"]];
@@ -53,7 +53,7 @@ function meshPart(ed, f) {
   return section("1 · Mesh",
     h("p", { class: "hint", text: "The air around the aircraft is divided into small cells. How fine they are decides about the result and the time. Every deflection is a shape of its own and gets its own mesh." }),
     f.row("Mesh", sel), meshSettings(ed, f), meshForecast(ed, f),
-    f.row("Shape", shape), note, h("div", { class: "btnrow" }, preview, build), job);
+    f.row("Shape", shape), note, h("div", { class: "btnrow" }, airButton(ed), preview, build), job);
 }
 
 // ----------------------------------------------------------------------------- 2 the points

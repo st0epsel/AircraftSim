@@ -70,7 +70,7 @@ def control_setups(hovers: bool, values: dict) -> list:
 
 def with_rest(s, mesh, mass, center, inertia):
     k = rest_block(build.total_mass(s, mesh), mass, np.asarray(center), np.asarray(inertia))
-    part = spec.Part(id="rest", kind="ballast", name="Structure and equipment", source="what is"
+    part = spec.Part(id="rest", kind="weight", name="Structure and equipment", source="what is"
                      " missing to weight, balance and inertia of the original", **k)  # fmt: skip
     return s.model_copy(update={"parts": [*s.parts, part]})
 
@@ -404,7 +404,7 @@ def make_plane(name: str):
     print(f"   bodies at {share:.0%} of their first weight")
     spec.save(s)
     mesh.save(spec.folder(name) / "mesh.npz")
-    plain = estimate.run(name)
+    plain = estimate.run(name, parts=False)
     if wing_only:  # an elevon is half an aileron and half an elevator
         aero = elevons(v, plain, s, cg, p["cruise"])
     else:
@@ -521,7 +521,7 @@ def make_quad(name: str):
     e = REGISTRY[name]
     v = e.build()
     s = importer.sample_quad(name, e.title)
-    parts = [p for p in s.parts if p.id != "ballast1"]
+    parts = [p for p in s.parts if p.id != "rest"]
     design = "" if name == controllers.DEFAULT else name
     s = s.model_copy(update={"parts": parts, "description": e.description, "setup": "stabilised",
                              "color": e.visual["color"],
@@ -535,7 +535,7 @@ def make_quad(name: str):
     spec.save(s)
     mesh.save(spec.folder(name) / "mesh.npz")
     aero = {"source": "estimate", "drag_area": np.asarray(v.cd_area, float).round(5).tolist(),
-            "fingerprint": estimate.fingerprint(s, mesh)}  # fmt: skip
+            "fingerprint": estimate.fingerprint(s, mesh, parts=False)}  # fmt: skip
     (spec.folder(name) / "aero_estimate.json").write_text(json.dumps(aero))
     return s, v, [
         ("Weight, balance, inertia, size", "the built-in quad"),

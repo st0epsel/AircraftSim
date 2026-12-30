@@ -289,6 +289,13 @@ def motor_moves(spec: Spec, v: Airframe | None = None) -> list[dict]:
 
 
 # -------------------------------------------------------------------------- aerodynamics
+NO_WAY_AHEAD = (
+    "for wing flight it needs a motor that points ahead or can tilt there. If it is a quad without "
+    "a wing, choose the role “other” for the bodies marked as wing. The wind tunnel doesn't need "
+    "one: it measures the drag of a quad from every side"
+)
+
+
 def sweep_aero(aero: dict, spec: Spec, cg: np.ndarray) -> SweepAero:
     r = aero["reference"]
     missing = [s.name for s in spec.surfaces if s.id not in aero["surfaces"]]
@@ -465,10 +472,10 @@ def contacts(points, spec: Spec, m: masses.MassItem, size: float):
 def drag_areas(spec: Spec, mesh: Mesh | None, aero: dict | None) -> np.ndarray:
     """Drag coefficient times area seen from the front, the side and the top [m^2]."""
     if aero and "drag_area" in aero:
-        from .estimate import fingerprint
+        from .estimate import outdated
 
         # Values that came with the aircraft hold until its shape is changed.
-        if aero["source"] == "tunnel" or aero["fingerprint"] == fingerprint(spec, mesh):
+        if aero["source"] == "tunnel" or not outdated(aero, spec, mesh):
             return np.array(aero["drag_area"])
     if mesh is None or not len(mesh):
         return np.array([0.012, 0.012, 0.025]) * (arm(spec) / 0.125) ** 2
@@ -558,10 +565,7 @@ def airframe(
     lift = hover.lifting(spec).astype(float) if hovers else np.zeros(nm)
     ahead = hover.forward(spec).astype(float) if hovers else np.ones(nm)
     if hovers and glides and not ahead.any():
-        raise BuildError(
-            "for wing flight it needs a motor that points ahead or can tilt there. If it is a "
-            "quad without a wing, choose another role for the body marked as wing"
-        )
+        raise BuildError(NO_WAY_AHEAD)
     if not glides:
         ahead = 0.0 * ahead
 
@@ -714,12 +718,15 @@ def visual(spec: Spec, mesh: Mesh | None, cg: np.ndarray) -> dict:
             {"id": p.id, "servo": ids.index(hover.leader(spec, p).id), "pivot": p.pos,
              "axis": p.turns, "rest": float(t["hover" if spec.hovers else "wing"][
                  ids.index(hover.leader(spec, p).id)]),
-             "bodies": [i for i, b in enumerate(spec.bodies) if b.mount == p.id],
-             "motors": [{"pos": q.pos, "axis": q.axis.round(6).tolist(), "size": q.size}
-                        for q in motors_ if q.mount == p.id and mesh is not None]}
+             "bodies": [i for i, b in enumerate(spec.bodies) if b.mount == p.id]}
             for p in spec.of("tilt")
         ],
     }  # fmt: skip
+    out["parts"] = [  # all that has a shape, with the shape that the wind tunnel gets
+        p.model_dump(include={"kind", "pos", "size", "rot", "tilt", "toe", "turns", "color",
+                              "mount"})
+        for p in spec.parts if p.kind not in (*airflow.SHAPELESS, "light")
+    ]  # fmt: skip
     out["lights"] = [
         {"pos": p.pos, "rot": p.rot, "size": p.size, "color": p.color or "#ffffff"}
         for p in spec.of("light")
@@ -753,7 +760,7 @@ def cut_version(spec: Spec, mesh: Mesh | None) -> str:
         return ""
     from .estimate import fingerprint
 
-    return fingerprint(spec, mesh, solids=True).replace(".", "")
+    return fingerprint(spec, mesh, solids=True, parts=False).replace(".", "")
 
 
 def table(spec: Spec) -> dict | None:
@@ -765,8 +772,15 @@ def table(spec: Spec) -> dict | None:
     return ranges.changed(aero, limit, ranges.FLY[spec.fly_as])
 
 
+def known_aero(spec: Spec, source: str) -> dict | None:
+    """What was computed for the aircraft, if it is of use for what it is now: for one without a
+    wing only the drag was computed, and that is no help once a body is marked as wing."""
+    aero = store.load_aero(spec.name, source)
+    return None if aero and spec.glides and "static" not in aero else aero
+
+
 def expected(spec: Spec) -> dict | None:
-    aero = store.load_aero(spec.name, spec.aero) or store.load_aero(spec.name, "estimate")
+    aero = known_aero(spec, spec.aero) or known_aero(spec, "estimate")
     return with_laminar(aero) if spec.laminar and aero is not None else aero
 
 
@@ -802,9 +816,12 @@ def with_setup(v: Airframe, spec: Spec, ident: str | None = None) -> Airframe:
     return dataclasses.replace(v, law=setups.law(book, setup, v, setups.outputs(spec)))
 
 
+_ONLY_SHOWN = {"setups", "setup", "title", "description", "type", "figures"}
+
+
 def same_aircraft(name: str) -> str:
-    """Changes with everything but the control setups and the texts: those need no new build."""
-    spec = store.load(name).model_dump(exclude={"setups", "setup", "title", "description"})
+    """Changes with everything but the control setups and what is only shown: those need no new build."""
+    spec = store.load(name).model_dump(exclude=_ONLY_SHOWN)
     files = [x for x in store.version(name)[1:]]
     return hashlib.sha1(repr((sorted(spec.items()), files)).encode()).hexdigest()
 
@@ -835,6 +852,8 @@ def entry(name: str) -> AircraftEntry:
             "hovers": spec.hovers,
             "glides": spec.glides,
             "outputs": outputs,
+            "type": spec.type,
+            "figures": spec.figures,
             "same": same,
         },
     )  # fmt: skip
@@ -937,7 +956,9 @@ def report(spec: Spec, mesh: Mesh | None) -> dict:
             warnings.append(f"Thrust is only {share:.0%} of the weight: hard to take off.")
     except (BuildError, KeyError) as e:
         problems.append(f"{str(e)[:1].upper()}{str(e)[1:]}.")
-    if spec.glides and mesh is not None:
+    if spec.glides and spec.hovers and not hover.forward(spec).any():
+        problems.append(f"{NO_WAY_AHEAD[:1].upper()}{NO_WAY_AHEAD[1:]}.")
+    elif spec.glides and mesh is not None:
         _check_wing(spec, mesh, aero, m, problems, warnings, out)
     if not problems:
         try:
@@ -962,7 +983,7 @@ def _check_controller(spec, v, warnings):
     from .controllers import exists
 
     for s in spec.setups:
-        if s.kind == "stabilised" and s.controller and not exists(s.controller):
+        if s.kind != "code" and s.controller and not exists(s.controller):
             warnings.append(f"{s.title}: its controller is missing, the built-in one flies.")
     k = v.law.hover  # damping of a rate loop with P, D and the motor lag alone
     damping = (1 + k.kd[0]) / (2 * jnp.sqrt(jnp.maximum(k.kp[0], 1e-6) * v.motor_tau))
@@ -974,7 +995,7 @@ def _check_controller(spec, v, warnings):
 
 
 def _check_wing(spec, mesh, aero, m, problems, warnings, out):
-    from .estimate import fingerprint
+    from .estimate import outdated
 
     shares = {k: sum(getattr(s, k) for s in spec.surfaces) for k in ("roll", "pitch", "yaw")}
     if not spec.surfaces:
@@ -987,8 +1008,7 @@ def _check_wing(spec, mesh, aero, m, problems, warnings, out):
         problems.append("Compute the aerodynamics (step 5).")
         return
     out["aero_source"] = aero["source"]
-    tunnel = aero.get("source") == "tunnel"
-    out["aero_outdated"] = aero["fingerprint"] != fingerprint(spec, mesh, solids=tunnel)
+    out["aero_outdated"] = outdated(aero, spec, mesh)
     if out["aero_outdated"]:
         warnings.append("Shape or control surfaces have changed: compute the aerodynamics again.")
     warnings += aero.get("notes", [])

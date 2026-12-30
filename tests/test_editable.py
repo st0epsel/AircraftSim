@@ -109,7 +109,8 @@ def test_quad_copy(name):
     # Only while the shape is the one that the drag belongs to.
     bare = [b.model_copy(update={"airflow": b.name != "Canopy"}) for b in s.bodies]
     other = build.drag_areas(s.model_copy(update={"bodies": bare}), mesh, build.table(s))
-    assert np.all(other < 0.5 * np.asarray(w.cd_area))
+    # (Without the canopy: the silhouettes of the arms and of the components that stick out.)
+    assert np.all(other < 0.6 * np.asarray(w.cd_area))
     if name != "quad_x250":
         return
     # Half a second of full roll in Acro.

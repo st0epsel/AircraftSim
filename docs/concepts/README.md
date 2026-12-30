@@ -10,6 +10,7 @@ These pages explain *what* the simulator models and *why*: the physics, the nume
 | [Ground contact and crashes](ground-contact-and-crashes.md) | Spring–damper contact, wheel friction, brakes; the **crash flag** and why it uses sink rate first and load factor second |
 | [Gates and approach aids](gates.md) | Fly-through gates: geometry, exact passage detection, the flag and the viewer; the shadow dot for landings |
 | [Worlds and obstacles](worlds.md) | The selectable worlds, obstacle shapes, how a strike is detected, and what richer worlds mean for **differentiability** |
+| [Map files](maps.md) | The format of a map, rules such as walls along the course, when a file is valid, which versions are kept. The guide: [Making maps](../making-maps.md) |
 | [Races, ghosts and lines](races.md) | Courses from start gate to finish, the rules of a run, personal bests, ghosts and trajectory lines |
 | [Integration](integration.md) | **Why RK4**, what the error actually is, whether an exact solution is possible, alternatives (implicit, adaptive, semi-implicit) |
 | [Rotors and propellers](rotors-and-propellers.md) | Propeller C_T(J)/C_P(J), DC motor and piston engine, quad rotor thrust ∝ ω², the mixer and airmode, **designing the quad controller**, what is still linear or missing |
@@ -17,6 +18,7 @@ These pages explain *what* the simulator models and *why*: the physics, the nume
 | [Aircraft editor](aircraft-editor.md) | From an STL model to an aircraft that flies: weights, control surfaces, the quick aerodynamic estimate, checks |
 | [Wind tunnel](wind-tunnel.md) | The CFD sweep: which points, the method, how it corrects the estimate, how far to trust it |
 | [Control setups](control-setups.md) | One kind of aircraft for wings, quads and both; outputs, setups (direct, stabilised, code), the built-in controller, transition, tilting motors |
+| [Block diagrams](block-diagrams.md) | Drawing a controller: blocks and lines, order and time, noisy sensors, functions of your own, what is differentiable |
 | [Signal channels and flight code](signal-channels.md) | Controllers of your own in Python, JAX or C++: what they can read, the three command levels, timing, who flies. The guide: [Writing controllers](../writing-controllers.md) |
 | [JSBSim](jsbsim.md) | What JSBSim does each time step, its units (**can it run in SI?**), how we import and compare against it |
 

@@ -280,7 +280,7 @@ def test_loading_blocks_nothing_and_the_last_choice_wins(tmp_path):
     s.handle({"type": "controls", "sticks": [0, 0, 0, 1.0]})
     assert _frames(s.tick())[0]["t"] > 0  # the one before still flies
     s.handle({"type": "world", "name": "gates"})  # and the map can be changed
-    hello = next(m for m in s.tick() if m["type"] == "hello")
+    hello = [m for m in s.tick() if m["type"] == "hello"][-1]  # "first" sent one, too
     assert hello["world"]["name"] == "gates" and hello["loading"] == "slow"
     assert hello["current"] == "first"
 
@@ -390,3 +390,20 @@ def test_view_only_server(tmp_path):
         with client.websocket_connect("/ws/live") as ws:
             hello = ws.receive_json()
             assert hello["info"] is None and len(hello["worlds"]) > 1  # maps for the Analyze page
+
+
+def test_quit_asks_when_something_is_computed(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from aircraftsim.hangar.jobs import Jobs
+    from aircraftsim.viz.server import create_app
+
+    app, head, stopped = create_app(None, tmp_path), {"X-AircraftSim": "1"}, []
+    client = TestClient(app)
+    assert client.post("/api/quit", headers=head).status_code == 409  # not started by the CLI
+    app.state.stop = lambda: stopped.append(1)
+    assert client.post("/api/quit").status_code == 403  # another site
+    monkeypatch.setattr(Jobs, "running", lambda self: ["mini"])
+    r = client.post("/api/quit", headers=head).json()
+    assert r == {"closing": False, "running": ["mini"]} and not stopped
+    assert client.post("/api/quit?sure=true", headers=head).json()["closing"] and stopped

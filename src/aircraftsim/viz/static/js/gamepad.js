@@ -126,6 +126,7 @@ export class Input {
 
   // ---- keyboard
   keydown(e) {
+    if (e.onCanvas) return; // diagram.js
     const code = KeyMap.code(e), combo = KeyMap.combo(e), modifier = KeyMap.modifier(code);
     if (!e.repeat) this.alone = modifier ? code : null;
     if (this.onKey && combo && !e.repeat) this.onKey(combo);

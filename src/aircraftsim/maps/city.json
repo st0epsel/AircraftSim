@@ -1,0 +1,34 @@
+{
+  "$schema": "./map.schema.json",
+  "format": 1,
+  "title": "City",
+  "description": "Race through the streets: tight corners between towers, a sky bridge, and the finish in front of an arch.",
+  "ground": "concrete",
+  "runway": false,
+  "trees": false,
+  "made_for": ["aerosonde", "flying_wing", "ultra_stick", "racing_wing", "pylon_racer", "quad_x250", "quad_x250_acro", "quad_x250_angle"],
+  "gate_size": [9, 6],
+  "pilot": [40, -16, 1.7],
+  "picture": {"from": [60, -9, 26], "to": [150, 14, 22]},
+
+  "gates": [
+    {"at": [0, 0, 20], "heading": 0},
+    {"at": [100, 0, 14], "heading": 0},
+    {"at": [150, 50, 24], "heading": 90},
+    {"at": [150, 150, 34], "heading": 90},
+    {"at": [200, 200, 22], "heading": 0},
+    {"at": [300, 200, 14], "heading": 0},
+    {"at": [350, 250, 26], "heading": 90},
+    {"at": [300, 300, 34], "heading": 180},
+    {"at": [200, 300, 22], "heading": 180},
+    {"at": [150, 250, 16], "heading": 270}
+  ],
+
+  "objects": [
+    {"type": "blocks", "at": [-100, -150], "rows": 6, "columns": 7, "spacing": 100, "houses": 0.3, "tower_heights": [40, 120], "tower_widths": [46, 60], "house_heights": [12, 30], "seed": 11},
+    {"type": "box", "name": "sky bridge", "at": [250, 200], "size": [7, 42, 6], "bottom": 31, "look": "bridge"},
+    {"type": "box", "name": "arch", "at": [135, 232], "size": [8, 14, 40], "look": "arch"},
+    {"type": "box", "name": "arch", "at": [165, 232], "size": [8, 14, 40], "look": "arch"},
+    {"type": "box", "name": "arch", "at": [150, 232], "size": [38, 14, 8], "bottom": 40, "look": "arch"}
+  ]
+}

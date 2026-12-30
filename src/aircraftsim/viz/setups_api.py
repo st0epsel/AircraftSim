@@ -3,8 +3,9 @@ flight code in ``controllers/``. Code is chosen from files that are already on t
 nothing is taken over the network. Changes reach an aircraft in flight at once.
 
 GET    /api/setups/{aircraft}               everything the page shows
-POST   /api/setups/{aircraft}               new one {title, kind, controller} or a copy {from}
-PUT    /api/setups/{aircraft}/{id}          {title, controller, mode, table, channels, names}
+POST   /api/setups/{aircraft}               new one {title, diagram, controller} or a copy {from}
+PUT    /api/setups/{aircraft}/{id}          {title, diagram, controller, mode, table, channels,
+                                            names}
 DELETE /api/setups/{aircraft}/{id}
 POST   /api/setups/{aircraft}/{id}/default  flies when the aircraft is loaded
 POST   /api/setups/{aircraft}/{id}/value    one constant {name, value}; null: the controller's own
@@ -21,8 +22,9 @@ from typing import Annotated
 from fastapi import APIRouter, Body, HTTPException, Request
 
 from ..aircraft import lookup
-from ..control import program
+from ..control import diagram, program
 from ..control.flying import FlightCode
+from ..control.program import CodeError
 from ..fdm.models.airframe import FUNCTIONS
 from ..hangar import controllers, setups
 from ..hangar import spec as store
@@ -30,7 +32,7 @@ from ..hangar.spec import Setup
 from .hangar_api import guarded, readable
 
 Json = Annotated[dict, Body()]
-EDITABLE = ("title", "controller", "mode", "table", "channels", "names")
+EDITABLE = ("title", "controller", "mode", "table", "channels", "names", "diagram")
 
 
 def _model(aircraft: str):
@@ -43,8 +45,37 @@ def _model(aircraft: str):
         return None, setups.outputs(store.load(aircraft)), readable(err)
 
 
+def _with_table(s: Setup) -> str:
+    """Which rows of the setup's table count: "all", or the "surfaces" for the built-in
+    controller, or none."""
+    if s.kind == "direct" or s.kind == "diagram" and diagram.uses(s.diagram, "table"):
+        return "all"
+    return "surfaces" if s.kind == "stabilised" or setups.has_controller(s) else ""
+
+
+def _drawn(aircraft: str, s: Setup) -> dict:
+    """The same as ``FlightCode.about`` for a diagram that isn't loaded; starts no program."""
+    out = {"id": f"diagram/{s.diagram}", "kind": "diagram", "level": "", "rates": [],
+           "wanted": [], "params": [], "notes": "", "error": None, "log": "",
+           "problems": []}  # fmt: skip
+    try:
+        doc = diagram.read(s.diagram)
+        e = lookup(aircraft)
+        names = e.extra.get("outputs") or setups.plain_outputs(e.build())
+        craft = diagram.Aircraft([o["name"] for o in names], e.physics_hz)
+        built = diagram.build(doc, craft, run=False)
+        built.close()
+    except (CodeError, ValueError, OSError, KeyError) as err:
+        return out | {"error": str(err)}
+    if built.diagram is None:
+        return out | {"error": built.problems[0]["text"], "problems": built.problems}
+    return out | {"level": built.level, "rates": [built.diagram.rate], "wanted": [doc["rate"]],
+                  "params": built.constants()}  # fmt: skip
+
+
 def _files() -> dict:
-    return {"folder": str(program.root().resolve()), "files": program.files()}
+    return {"folder": str(program.root().resolve()), "files": program.files(),
+            "diagrams": diagram.names()}  # fmt: skip
 
 
 def setups_router(session=None) -> APIRouter:
@@ -60,8 +91,10 @@ def setups_router(session=None) -> APIRouter:
     def about(aircraft: str, s: Setup) -> dict | None:
         """What the file of a setup says about itself."""
         code = session.code_of(aircraft, s.id) if session is not None else None
-        if code is not None:
+        if code is not None and code.ident == (s.controller if s.kind == "code" else s.diagram):
             return code.about()
+        if s.kind == "diagram":
+            return _drawn(aircraft, s) if session is not None else None
         try:
             stamp = program.path_of(s.controller).stat().st_mtime_ns
         except (KeyError, OSError):
@@ -78,6 +111,11 @@ def setups_router(session=None) -> APIRouter:
         return found | {"params": [{**p, "now": now(p)} for p in found["params"]]}
 
     def constants(aircraft: str, s: Setup, vehicle, info: dict | None) -> list[dict]:
+        built_in = s.kind == "stabilised" or setups.has_controller(s)
+        found = setups.params(s, vehicle) if built_in and vehicle is not None else []
+        if s.kind == "diagram":
+            return [{**p, "now": s.values.get(p["name"], p["value"])}
+                    for p in (info or {}).get("params", [])] + found  # fmt: skip
         if s.kind == "code":
             return [
                 {"name": p["name"], "title": p["name"], "group": "", "unit": "",
@@ -85,7 +123,7 @@ def setups_router(session=None) -> APIRouter:
                  "now": s.values.get(p["name"], p["value"])}
                 for p in (info or {}).get("params", [])
             ]  # fmt: skip
-        return setups.params(s, vehicle) if s.kind == "stabilised" and vehicle is not None else []
+        return found
 
     def page(aircraft: str) -> dict:
         book = setups.of(aircraft)
@@ -93,8 +131,9 @@ def setups_router(session=None) -> APIRouter:
         hovers, glides = setups.abilities(vehicle) if vehicle is not None else (False, False)
         shown = []
         for s in book.setups:
-            info = about(aircraft, s) if s.kind == "code" else None
+            info = about(aircraft, s) if s.kind in ("code", "diagram") else None
             shown.append(s.model_dump() | {
+                "kind": s.kind, "table_used": _with_table(s),
                 "constants": constants(aircraft, s, vehicle, info), "about": info,
                 "design": setups.design(s).model_dump() if s.kind == "stabilised" and hovers
                 else None,
@@ -130,6 +169,8 @@ def setups_router(session=None) -> APIRouter:
         raise KeyError(ident)
 
     def fits(s: Setup, aircraft: str):
+        if s.kind == "diagram":
+            diagram.read(s.diagram)
         if s.kind == "code":
             program.path_of(s.controller)
         elif s.controller and not controllers.exists(s.controller):
@@ -151,8 +192,12 @@ def setups_router(session=None) -> APIRouter:
             _, i = find(aircraft, str(data["from"]))
             old = book.setups[i]
         else:
-            kind, file = str(data.get("kind", "stabilised")), str(data.get("controller", ""))
-            old = Setup(id="new", title="New", kind=kind, controller=file)
+            wanted = str(data.get("diagram") or f"ready/{data.get('kind', 'stabilised')}")
+            file = str(data.get("controller", ""))
+            if wanted == "new":
+                wanted = diagram.free(f"{aircraft}_{data.get('title', 'diagram')}")
+                diagram.write(wanted, diagram.ready("ready/stabilised"))
+            old = Setup(id="new", title="New", diagram=wanted, controller=file)
         title = (str(data.get("title", "")).strip() or f"{old.title} (copy)")[:60]
         ident = setups.free_id(book.setups, store.slug(title))
         s = Setup.model_validate(old.model_dump() | {"title": title, "id": ident})
@@ -198,7 +243,9 @@ def setups_router(session=None) -> APIRouter:
         vehicle, _, problem = _model(aircraft)
         if vehicle is None and s.kind != "code":
             raise ValueError(problem)
-        known = constants(aircraft, s, vehicle, about(aircraft, s) if s.kind == "code" else None)
+        known = constants(
+            aircraft, s, vehicle, about(aircraft, s) if s.kind in ("code", "diagram") else None
+        )
         number = None if new is None else float(new)
         book.setups[i] = setups.changed(s, str(data.get("name", "")), number, known)
         return keep(aircraft, book)

@@ -1,0 +1,29 @@
+{
+  "$schema": "./map.schema.json",
+  "format": 1,
+  "title": "Gate course",
+  "description": "The flat field with a wide loop of gates. A good place to learn.",
+  "ground": "grass",
+  "runway": true,
+  "trees": true,
+  "made_for": ["aerosonde", "flying_wing", "ultra_stick", "racing_wing", "pylon_racer", "quad_x250", "quad_x250_acro", "quad_x250_angle"],
+  "gate_size": [8, 5],
+  "pilot": [60, -40, 1.7],
+  "picture": {"from": [228, -7, 46], "to": [266, 6, 37]},
+  "tree_free": [-150, 900, -80, 360],
+
+  "gates": [
+    {"at": [60, 0, 40], "heading": 0},
+    {"at": [250, 0, 40], "heading": 0},
+    {"at": [400, 140, 35], "heading": 90},
+    {"at": [260, 280, 30], "heading": 180},
+    {"at": [110, 140, 35], "heading": 270},
+    {"at": [110, 40, 35], "heading": 270}
+  ],
+
+  "objects": [
+    {"type": "building", "at": [60, 32]},
+    {"type": "cylinder", "name": "flagpole", "at": [50, 21], "radius": 0.05, "height": 8, "look": "pole"},
+    {"type": "flag", "at": [50, 21], "top": 7.8, "size": 2, "heading": 150}
+  ]
+}

@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from aircraftsim.aircraft import REGISTRY
-from aircraftsim.control import program
+from aircraftsim.control import functions, program
 from aircraftsim.control.flying import FlightCode
 from aircraftsim.sources.fdm_source import FDMSource
 from aircraftsim.viz.protocol import ControlFrame
@@ -29,7 +29,7 @@ def folder(tmp_path):
 
 
 def test_the_guide_has_the_expected_blocks():
-    assert [kind for kind, _ in BLOCKS] == ["python", "cpp", "python", "python"]
+    assert [kind for kind, _ in BLOCKS] == ["python", "cpp", "python", "python", "python"]
 
 
 @pytest.mark.parametrize("block, name", [(0, "first.py"), (1, "first.cpp"), (2, "rates.py")])
@@ -113,3 +113,22 @@ def test_installer(tmp_path):
     sticks = tmp_path / "x.cpp"
     sticks.write_text("FLIGHT_CODE(X, STICKS, 50)\n")
     assert "TORQUE" in install(ap, sticks).stderr
+
+
+def test_functions_of_the_guide_are_blocks(folder):
+    (folder / "blocks").mkdir()
+    (folder / "blocks" / "mine.py").write_text(BLOCKS[4][1])
+    path = functions.path_of("mine.py")
+    assert functions.about(path).keys() == {"soft_centre", "tilt"}
+    for name, sizes in (("soft_centre", [1]), ("tilt", [4])):
+        assert functions.tried(path, name, sizes) == {
+            "outs": [["out", 1]],
+            "jax": True,
+            "reason": "",
+        }
+    names = {}
+    exec(compile(BLOCKS[4][1], "guide", "exec"), names)
+    half = np.float32(0.25)  # a roll of 0.5 rad
+    assert names["tilt"](np.array([np.cos(half), np.sin(half), 0, 0])) == pytest.approx(
+        0.5, abs=1e-4
+    )

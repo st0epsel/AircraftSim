@@ -1,5 +1,5 @@
 {
- "format": 4,
+ "format": 6,
  "name": "aerosonde",
  "title": "Aerosonde UAV (Beard & McLain)",
  "description": "Long-endurance survey drone with a slender wing and a tricycle gear. Steady and efficient; lands fast for its size.",
@@ -225,7 +225,7 @@
    "color": "",
    "source": "as the propeller",
    "weighs": true,
-   "airflow": false,
+   "airflow": null,
    "propeller": {
     "name": "20-inch propeller of the Aerosonde model",
     "diameter": 0.508,
@@ -291,7 +291,7 @@
    "color": "",
    "source": "our choice: the original has a constant 44.4 V and never runs empty",
    "weighs": true,
-   "airflow": false,
+   "airflow": null,
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
@@ -334,7 +334,7 @@
    "color": "",
    "source": "typical value",
    "weighs": true,
-   "airflow": false,
+   "airflow": null,
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
@@ -375,7 +375,7 @@
    "color": "#ff3030",
    "source": "typical value",
    "weighs": true,
-   "airflow": false,
+   "airflow": null,
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
@@ -416,7 +416,7 @@
    "color": "#30ff60",
    "source": "typical value",
    "weighs": true,
-   "airflow": false,
+   "airflow": null,
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
@@ -435,7 +435,7 @@
   },
   {
    "id": "rest",
-   "kind": "ballast",
+   "kind": "weight",
    "name": "Structure and equipment",
    "mass": 5.555,
    "pos": [
@@ -457,7 +457,7 @@
    "color": "",
    "source": "what is missing to weight, balance and inertia of the original",
    "weighs": true,
-   "airflow": false,
+   "airflow": null,
    "propeller": null,
    "tilt": 0.0,
    "toe": 0.0,
@@ -663,7 +663,7 @@
   {
    "id": "stabilised",
    "title": "Stabilised",
-   "kind": "stabilised",
+   "diagram": "ready/stabilised",
    "controller": "",
    "mode": null,
    "values": {
@@ -681,7 +681,7 @@
   {
    "id": "direct",
    "title": "Direct",
-   "kind": "direct",
+   "diagram": "ready/direct",
    "controller": "",
    "mode": null,
    "values": {},

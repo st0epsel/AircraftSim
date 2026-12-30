@@ -14,11 +14,12 @@ from aircraftsim.app.live import LiveSession
 from aircraftsim.hangar.spec import shipped_names
 from aircraftsim.sim.crash import CrashDetector
 from aircraftsim.sim.gates import Gate, GateDetector
+from aircraftsim.sim.maps import WORLDS
 from aircraftsim.sim.obstacles import Box, Cylinder, ObstacleDetector
 from aircraftsim.sim.race import course_line, curvature
-from aircraftsim.sim.worlds import POLE, WORLDS
 from aircraftsim.viz.protocol import ControlFrame, VehicleInfo
 
+POLE = next(o for o in WORLDS["flat"].obstacles if o.name == "flagpole")
 LEVEL = (1.0, 0.0, 0.0, 0.0)
 WING = np.array([[0.0, -1.0, 0.0], [0.0, 1.0, 0.0], [0.5, 0.0, 0.0]])
 WING_NAMES = ("left wing tip", "right wing tip", "nose")
@@ -202,12 +203,10 @@ def test_building_openings_are_passable():
         assert (not d.update(0.0, p1, LEVEL)) == free, (p0, p1)
 
 
-@pytest.mark.parametrize("world", sorted(WORLDS))
+@pytest.mark.parametrize("world", ["flat", "gates", "airrace"])
 def test_spawns_are_clear_of_obstacles(world):
-    """Every aircraft made for the world can start anywhere on the first 40 m of its take-off
-    run or climb out."""
-    if world in ("canyon", "coast", "alpine", "city", "hall"):
-        pytest.skip("starts in the start gate; the other spawns are for free exploring")
+    """On the open maps every aircraft can start anywhere: the first 40 m of its take-off run or
+    climb out are free."""
     for e in map(lookup, shipped_names()):
         span = e.visual.get("span", 0.5)
         half = 0.5 * span * np.array([[0, -1, 0], [0, 1, 0]])
@@ -217,6 +216,29 @@ def test_spawns_are_clear_of_obstacles(world):
             d = ObstacleDetector(WORLDS[world].shapes(), half)
             d.reset((-5, 0, -h), LEVEL)
             assert d.update(0.0, (40, 0, -h), LEVEL) == [], (e.name, spawn)
+
+
+@pytest.mark.parametrize("world", sorted(n for n, w in WORLDS.items() if w.course))
+def test_the_way_from_the_start_gate_is_clear(world):
+    """Everybody who fits through the start gate gets through it and along the first 40 m of the
+    course, wings level."""
+    w = WORLDS[world]
+    line = course_line(w.loop, step=1.0)[:41]
+    ways = np.diff(line, axis=0)
+    yaws = np.arctan2(ways[:, 1], ways[:, 0])
+    assert np.allclose(line[0], w.start[0], atol=1e-6)
+    flown = 0
+    for e in map(lookup, shipped_names()):
+        span = e.visual.get("span") or 3 * e.visual["arm"]
+        if w.gates[0].width <= 1.2 * span:
+            continue
+        d = ObstacleDetector(w.shapes(), 0.5 * span * np.array([[0, -1, 0], [0, 1, 0]]))
+        turned = [(np.cos(y / 2), 0.0, 0.0, np.sin(y / 2)) for y in yaws]
+        d.reset(line[0], turned[0])
+        for i, (p, q) in enumerate(zip(line[1:], turned, strict=True)):
+            assert d.update(float(i), p, q) == [], (e.name, i)
+        flown += 1
+    assert flown >= len([s for s in w.suits if s in shipped_names()]) > 0
 
 
 # ------------------------------------------------------------ live session

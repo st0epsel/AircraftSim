@@ -90,6 +90,9 @@ class Jobs:
         job = self._jobs.get(name)
         return bool(job and job.proc.poll() is None)
 
+    def running(self) -> list[str]:
+        return [n for n in list(self._jobs) if self.busy(n)]
+
     def stop(self, name: str):
         if job := self._jobs.get(name):
             job.stop()

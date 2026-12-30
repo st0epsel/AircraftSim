@@ -1,8 +1,11 @@
 // Start screen: four cards (aircraft, map, fly, analyze) and the pages behind the first two.
 import { api } from "./api.js";
+import { TYPES, facts, group } from "./figures.js";
+import { openMap } from "./maps.js";
 import { aircraftPicture, worldPicture } from "./pictures.js";
 
 const $ = (id) => document.getElementById(id);
+const TYPE_KEY = "aircraftsim.menu.type";
 export const SPAWNS = {
   air: ["In the air", "Trimmed level flight above the runway."],
   runway: ["Runway", "Standing at the start of the runway."],
@@ -12,21 +15,6 @@ export const SPAWNS = {
   gate: ["Start gate", "Already flying, in the start gate. The clock starts at zero."],
 };
 export const spawnName = (s) => (SPAWNS[s] || [s])[0];
-
-const mass = (kg) => (kg < 1 ? `${(kg * 1000).toFixed(0)} g` : `${kg.toFixed(kg < 100 ? 1 : 0)} kg`);
-const size = (m) => (m < 1 ? `${(m * 100).toFixed(0)} cm` : `${m.toFixed(2)} m`);
-
-const minutes = (s) => (s.endurance ? [["Battery lasts", `${(s.endurance / 60).toFixed(0)} min`]] : []);
-// Basic characteristics as [label, value]; the first three go on the start screen.
-function facts(v) {
-  if (!v.stats) return [];
-  const s = v.stats;
-  const lift = v.hovers ? [["Thrust / weight", s.thrust_to_weight.toFixed(1)], ["Rotors", `${s.rotors} × ${size(s.rotor_diameter)}`]] : [];
-  if (!v.glides) return [["Weight", mass(s.mass)], ["Motor to motor", size(s.diagonal)], ...lift, ...minutes(s)];
-  return [["Weight", mass(s.mass)], ["Wing span", size(s.span)], ["Cruise speed", `${s.cruise_speed.toFixed(0)} m/s`],
-    ["Length", size(s.length)], ["Wing area", `${s.wing_area.toFixed(s.wing_area < 10 ? 2 : 1)} m²`],
-    ["Wing loading", `${s.wing_loading.toFixed(1)} kg/m²`], ["Aspect ratio", s.aspect_ratio.toFixed(1)], ...lift, ...minutes(s)];
-}
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -75,6 +63,17 @@ export class Menu {
     $("menu-controllers").addEventListener("click", () => actions.controllers());
     $("menu-ghosts").addEventListener("click", () => this.show("ghosts"));
     $("menu-settings").addEventListener("click", () => actions.settings());
+    const quit = $("menu-quit");
+    const calm = () => { delete quit.dataset.sure; quit.textContent = "Quit"; quit.classList.remove("danger"); };
+    const ask = (step, text) => { quit.dataset.sure = step; quit.textContent = text; quit.classList.add("danger"); clearTimeout(this.quitting); this.quitting = setTimeout(calm, 5000); };
+    quit.addEventListener("click", async () => {
+      if (!quit.dataset.sure) return ask("1", "Close AircraftSim?");
+      try {
+        const r = await api(`/quit?sure=${quit.dataset.sure === "2"}`, { method: "POST" });
+        if (r.closing) return actions.closed();
+        ask("2", `Stop the computation for ${r.running.join(", ")}, too?`);
+      } catch (e) { calm(); this.message(e.message); }
+    });
     $("menu-controls").addEventListener("click", () => actions.controls());
     let later = null; // the card's picture has the shape of the card
     new ResizeObserver(() => { clearTimeout(later); later = setTimeout(() => this.shown && $("aircraft-img").parentElement.clientWidth && this._aircraftCard(this.shown), 250); })
@@ -143,9 +142,9 @@ export class Menu {
     this.spawn = spawn;
     $("fly-name").textContent = !spawn ? "–" : spawn === "gate" ? "Start gate" : `Start: ${spawnName(spawn)}`;
     const w = this.hello.world, course = !!w.course, lines = [];
-    if (course && !w.suits.includes(this.hello.current)) lines.push(["wide warn", `This course was made for: ${this._suits(w)}.`]);
+    if (course && w.suits.length && !w.suits.includes(this.hello.current)) lines.push(["wide warn", `This course was made for: ${this._suits(w)}.`]);
     lines.push(["wide", course ? `Race with ${w.gates.length - 1} gates${w.laps ? `, ${w.laps} laps` : ""}. Ghost: ${this.ghost || "none"}.` : "Free flight, no race."]);
-    if (this.setup) lines.push(["wide", `Control: ${this.setup.title}${this.setup.kind === "code" ? ` (${this.setup.controller.replace(/^\w+\//, "")})` : ""}.`]);
+    if (this.setup) lines.push(["wide", `Control: ${this.setup.title}${["code", "diagram"].includes(this.setup.kind) ? ` (${this.setup.controller.replace(/^(diagram\/)?\w+\//, "")})` : ""}.`]);
     $("fly-facts").replaceChildren(...lines.map(([cls, text]) => el("span", cls, text)));
     document.querySelectorAll("#spawn-row .choice").forEach((b) => b.classList.toggle("active", b.dataset.value === spawn));
   }
@@ -168,18 +167,36 @@ export class Menu {
     const h = this.hello, add = el("button", "option new"), known = new Set(this.list.map((a) => a.name));
     add.append(el("span", "plus", "+"), el("span", "card-name", "New aircraft"), el("p", "", "From your own model, or from a quad."));
     add.addEventListener("click", () => { $("new-name").value = ""; $("new-message").textContent = ""; $("new-aircraft").showModal(); });
+    this._groups();
     const sorted = [...this.list].sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }));
     // What another program computes (JSBSim) has nothing to edit; neither has one just deleted.
     const others = h.vehicles.filter((v) => !known.has(v.name)).map((v) => {
       const b = this._option(false, () => aircraftPicture(v.visual), v.title, v.description || "", facts(v), () => this._choose(v.name));
       b.dataset.aircraft = v.name;
-      return b;
+      return this._filed(b, v);
     });
     $("aircraft-grid").replaceChildren(add, ...sorted.map((a) => this._tile(a)), ...others);
     this._marks();
   }
+  // Only fixed-wing aircraft, hybrids or drones; the choice stays in this browser.
+  _groups() {
+    const box = $("aircraft-types");
+    let now = "";
+    try { now = localStorage.getItem(TYPE_KEY) || ""; } catch { /* no storage */ }
+    if (!(now in TYPES)) now = "";
+    const pick = (key) => {
+      try { localStorage.setItem(TYPE_KEY, key); } catch { /* no storage */ }
+      box.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.type === key));
+      $("aircraft-grid").dataset.type = key;
+    };
+    box.replaceChildren(...[["", "All"], ...Object.entries(TYPES).filter(([k]) => k !== "custom")].map(([key, text]) => {
+      const b = el("button", "", text); b.dataset.type = key; b.addEventListener("click", () => pick(key)); return b;
+    }));
+    pick(now);
+  }
+  _filed(tile, v) { tile.dataset.type = group(v); return tile; }
   _tile(a) {
-    const h = this.hello, v = h.vehicles.find((x) => x.name === a.name), box = el("div", "option own"), main = el("button", "option-main");
+    const h = this.hello, v = h.vehicles.find((x) => x.name === a.name), box = this._filed(el("div", "option own"), a), main = el("button", "option-main");
     box.dataset.aircraft = a.name;
     const pic = el("span", "picture"), img = el("img"), f = el("span", "facts");
     img.alt = ""; pic.append(img);
@@ -224,15 +241,57 @@ export class Menu {
       this.actions.edit(a.name);
     } catch (e) { $("new-message").textContent = e.message; }
   }
+  _map(f, w, editable) {
+    const h = this.hello, box = el("div", `option own${w && w.name === h.world.name ? " active" : ""}`), main = el("button", "option-main"), pic = el("span", "picture"), img = el("img");
+    box.dataset.map = f.name;
+    img.alt = ""; pic.append(img);
+    if (w) picture(img, () => worldPicture(w));
+    main.append(pic, el("span", "card-name", f.title), el("p", "", w ? w.description : "Its file was never valid, so there is nothing to show yet."));
+    if (f.problems.length) main.append(el("p", "warn", `The file has an error in line ${f.problems[0].line}.${w ? " The last valid version flies." : ""}`));
+    if (w && w.course) { const facts = el("span", "facts"); fillFacts(facts, [["Gates", String(w.gates.length - 1)], ["Course length", `${w.laps ? `${w.laps} × ` : ""}${courseLength(w)} m`], ...(w.suits.length ? [["Made for", this._suits(w)]] : [])]); main.append(facts); }
+    main.addEventListener("click", () => { if (!w) return this._editMap(f.name); if (w.name !== h.world.name) this.actions.world(w.name); });
+    box.append(main);
+    if (!editable) return box;
+    const button = (text, go, cls = "") => { const b = el("button", `ed-button ${cls}`, text); b.addEventListener("click", () => go(b)); return b; };
+    const row = el("div", "btnrow");
+    row.append(button("Edit", () => this._editMap(f.name)));
+    if (f.flies) row.append(button("Copy", () => this._newMap(`${f.title} (copy)`, f.name)));
+    if (f.own && (f.changed || !f.shipped)) {
+      const [text, sure] = f.shipped ? ["Reset", "Drop your changes?"] : ["Delete", "Delete this map?"];
+      row.append(button(text, async (b) => {
+        if (!b.dataset.sure) { b.dataset.sure = "1"; b.textContent = sure; setTimeout(() => { delete b.dataset.sure; b.textContent = text; }, 4000); return; }
+        try { await api(`/maps/${f.name}`, { method: "DELETE" }); } catch (e) { return this.mapMessage(e.message); }
+        if (f.name === h.world.name) this.actions.world(f.shipped ? f.name : "flat"); else this.actions.refresh();
+      }, "danger"));
+    }
+    box.append(row);
+    return box;
+  }
+  async _newMap(title, like) {
+    try { this._editMap((await api("/maps", { method: "POST", json: { title, like } })).name); } catch (e) { this.mapMessage(e.message); }
+  }
+  async _editMap(name) {
+    this.mapMessage("");
+    const current = () => this.hello.world.name === name;
+    try {
+      await openMap(name, { closed: () => (current() ? this.actions.world(name) : this.actions.refresh()), fly: (n) => { if (!current()) this.actions.world(n); this.show("start"); this.actions.flySoon(); } });
+    } catch (e) { this.mapMessage(e.message); }
+  }
+  mapMessage(text) { $("map-message").textContent = text; }
   message(text) { $("menu-message").textContent = text; }
 
-  _mapPage() {
-    const h = this.hello;
-    $("map-grid").replaceChildren(...h.worlds.map((w) =>
-      this._option(w.name === h.world.name, () => worldPicture(w), w.title, w.description,
-        w.course ? [["Gates", String(w.gates.length - 1)], ["Course length", `${w.laps ? `${w.laps} × ` : ""}${courseLength(w)} m`], ["Made for", this._suits(w)]] : null, () => {
-        if (w.name !== h.world.name) this.actions.world(w.name);
-      })));
+  async _mapPage() {
+    const h = this.hello, worlds = new Map(h.worlds.map((w) => [w.name, w]));
+    let files = { maps: h.worlds.map((w) => ({ name: w.name, title: w.title, problems: [] })), editable: false };
+    try { files = await api("/maps"); } catch (e) { this.mapMessage(e.message); }
+    const tiles = files.maps.map((f) => this._map(f, worlds.get(f.name), files.editable));
+    if (files.editable) {
+      const add = el("button", "option new");
+      add.append(el("span", "plus", "+"), el("span", "card-name", "New map"), el("p", "", "A file with four gates to start from."));
+      add.addEventListener("click", () => this._newMap("My map"));
+      tiles.unshift(add);
+    }
+    $("map-grid").replaceChildren(...tiles);
     $("spawn-row").replaceChildren(...((h.info && h.info.spawns) || []).map((s) => {
       const b = el("button", "choice");
       b.dataset.value = s;

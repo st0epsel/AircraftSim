@@ -134,7 +134,8 @@ class ElectricDrive(eqx.Module):
         # the motors stays within what the battery gives at the cut-off voltage.
         heat, mech = jnp.sum(self.R * i * i), jnp.sum(self.K * w * i)
         p_max = b.power_limit(charge, self.I_aux)
-        k = 2 * p_max / (mech + jnp.sqrt(mech * mech + 4 * heat * p_max) + 1e-6)
+        # (1e-6 W^2: a finite gradient when the propeller turns the motor and no current flows.)
+        k = 2 * p_max / (mech + jnp.sqrt(mech * mech + 4 * heat * p_max + 1e-6) + 1e-6)
         i = smooth_min(1.0, k, 60.0) * i
         power = jnp.sum((self.K * w + self.R * i) * i)
         v = b.loaded_voltage(charge, power, self.I_aux)

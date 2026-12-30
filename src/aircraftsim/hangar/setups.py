@@ -12,7 +12,7 @@ from pathlib import Path
 import jax.numpy as jnp
 import numpy as np
 
-from ..control import program
+from ..control import diagram, program
 from ..fdm.models.airframe import FUNCTIONS, Airframe, Law
 from ..fdm.models.multirotor import Multirotor
 from . import controllers, hover
@@ -138,10 +138,15 @@ class Book:
     def behind(self, setup: Setup) -> Setup:
         """Whose values the built-in controller has in this setup: its own, or those of the first
         stabilised one, for it flies when own code doesn't."""
-        if setup.kind == "stabilised":
+        if setup.kind == "stabilised" or has_controller(setup):
             return setup
         found = (s for s in self.setups if s.kind == "stabilised")
         return next(found, Setup(id="none", title="Stabilised"))
+
+
+def has_controller(setup: Setup) -> bool:
+    """A diagram with the built-in controller as a block: it flies with the setup's values."""
+    return setup.kind == "diagram" and diagram.uses(setup.diagram, "controller")
 
 
 def usual(hovers: bool, direct: bool = True, design: str = "", both: bool = False) -> list[Setup]:
@@ -213,7 +218,7 @@ def of(aircraft: str) -> Book:
     if design := controllers.assigned(aircraft):
         book.setups[0] = book.setups[0].model_copy(update={"controller": design})
     old, default = converted(aircraft, False, "", {})
-    more = [Setup.model_validate(s) for s in old if s["kind"] == "code"]
+    more = [Setup.model_validate(s) for s in old if s["diagram"] == "ready/code"]
     return Book([*book.setups, *more], default if more else book.default)
 
 
@@ -253,7 +258,7 @@ def save(aircraft: str, book: Book):
 # --------------------------------------------------------------------------------- values
 def design(setup: Setup) -> controllers.Design:
     """The hover controller with this aircraft's values."""
-    base = controllers.base(setup.controller if setup.kind == "stabilised" else "")
+    base = controllers.base(setup.controller if setup.kind != "code" else "")
     raw, v = base.model_dump(), setup.values
     for k in _TRIPLES:
         own = {a: v[f"{k}_{a}"] for a in AXES if f"{k}_{a}" in v}
@@ -307,7 +312,7 @@ def params(setup: Setup, vehicle) -> list[dict]:
     hovers, glides = abilities(vehicle)
     v = setup.values
     if hovers:
-        base = controllers.base(setup.controller if setup.kind == "stabilised" else "")
+        base = controllers.base(setup.controller if setup.kind != "code" else "")
         now = design(setup)
         for k, (title, unit, low, high) in _TRIPLES.items():
             for j, a in enumerate(AXES):
