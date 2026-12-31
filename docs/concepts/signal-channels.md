@@ -33,7 +33,7 @@ SI units and radians. World axes are north, east, down (NED); body axes are forw
 | `/magnetometer` | `field` (3) | the Earth's magnetic field in body axes [µT] |
 | `/gps` | `ned` (3), `velocity` (3), `fresh` | place [m] and velocity [m/s], NED; 1 if this is a new measurement. Not filled in by the ArduPilot adapters yet |
 | `/battery` | `charge`, `voltage`, `current` | 0..1, V, A. All zero for an aircraft without a battery model |
-| `/course` | `active`, `gate` (3), `heading` | 1 if the world has a course; centre of the next gate [m, NED]; its direction of passage [rad] |
+| `/course` | `active`, `gate` (3), `heading` | 1 if the world has a course; centre of the next gate [m, NED]; its direction of passage [rad]. How much a [tilted](gates.md#1-geometry) gate climbs isn't in it; the direction of the line is |
 | | `point` (3), `direction` (3) | nearest point on the course line [m, NED] and the unit vector along the line there |
 | `/obstacles` | `active`, `distance`, `direction` (3) | 1 if the world has obstacles; distance from the centre of gravity to the nearest surface [m]; unit vector to it, NED. The ground doesn't count |
 

@@ -288,6 +288,8 @@ class LiveSession:
         world has a course and the aircraft fits through, multirotors before that on the floor
         behind it, and the aircraft's own spawns."""
         own = list(self.source.info.spawns)
+        if self.world.landscape and self.world.course:
+            return ["gate"]  # there is no flat ground to start from
         if not self.world.course:
             return own
         visual, gate = self.source.info.visual, self.world.gates[0]
@@ -316,6 +318,7 @@ class LiveSession:
             frame = self.source.reset("floor", self.world.floor_start)
         else:
             frame = self.source.reset(spawn)
+        self._above_ground(frame)
         self.spawn = getattr(self.source, "spawn", spawn)
         self.detector = CrashDetector(getattr(self.source, "crash_limits", None))
         self.detector.reset(on_ground=bool(frame.get("contact", {}).get("on_ground", False)))
@@ -323,7 +326,7 @@ class LiveSession:
         self.gate_detector = GateDetector(self.world.gates)
         self.gate_detector.reset(frame["pos"])
         self.obstacle_detector = ObstacleDetector(
-            self.world.shapes(),
+            self.world.shapes() + self.world.solids(),
             getattr(self.source, "body_points", None),
             getattr(self.source, "point_names", ()),
         )
@@ -352,6 +355,12 @@ class LiveSession:
         if edited:
             self._greet()
         return frame
+
+    def _above_ground(self, frame: dict):
+        """In a landscape the height counts from its terrain, not from the core's flat ground."""
+        if (land := self.world.landscape) is not None:
+            n, e, d = frame["pos"]
+            frame["height_agl"] = round(-d - float(land.ground(n, e)[0]), 3)
 
     def _new_recorder(self, t0: float = 0.0):
         """Close the log and start the next one, if there is something to record: not after a
@@ -499,6 +508,7 @@ class LiveSession:
                         self.last_frame["pos"], place
                     )
                 frame = self.source.step(control, 1.0 / self.frame_hz)
+                self._above_ground(frame)
                 if not failed and code.error is not None:
                     text = f"{code.ident.partition('/')[2]}: {code.error}"
                     self._event(f"You fly now. {text.splitlines()[0]}", kind="code")

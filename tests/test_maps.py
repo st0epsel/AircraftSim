@@ -79,6 +79,8 @@ def test_positions_and_directions():
     assert [x.role for x in g] == ["start", "gate", "finish"] and g[2].name == "finish"
     assert g[2].center == (200, 100, -20) and g[2].heading == pytest.approx(math.pi / 2)
     assert (g[0].width, g[0].height) == (8, 5) and w.laps == 0
+    leaning = make(gates=[GATES[0], {**GATES[1], "tilt": -10}, GATES[2]]).gates
+    assert [x.tilt for x in leaning] == [0, pytest.approx(math.radians(-10)), 0]
     loop = make(gates=[*GATES[:2], {**GATES[2], "size": [3, 2]}], laps=2)
     assert [x.role for x in loop.gates] == ["start", "gate", "gate"] and loop.gates[2].width == 3
     assert make(gates=None).course is None

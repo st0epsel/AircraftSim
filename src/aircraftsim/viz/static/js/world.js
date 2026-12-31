@@ -318,7 +318,8 @@ function buildGate(gd, stripes) {
   grp.userData = { name: gd.name, width: w, sheet, flash: 0 };
   grp.position.copy(nedToThree(gd.center));
   // three.js: north = -z, east = +x. Passage heading psi -> the group's -z axis points along it.
-  grp.rotation.y = -gd.heading;
+  grp.rotation.order = "YXZ"; // first the heading, then it leans back for a climb
+  grp.rotation.set(gd.tilt || 0, -gd.heading, 0);
   return grp;
 }
 
@@ -334,8 +335,9 @@ export function extent(w) {
 // ------------------------------------------------------------------- world
 // The review shows it as a model: without sky and trees, on a piece of ground, see-through.
 export class WorldModel {
-  constructor(scene, { model = false } = {}) {
+  constructor(scene, { model = false, real = false } = {}) {
     this.model = model;
+    this.real = real; // a landscape is drawn by somebody else (views/land.js), so no flat ground
     this.scene = scene;
     this.group = null;
     this.gates = [];
@@ -349,7 +351,7 @@ export class WorldModel {
     this.dispose();
     const w = world || {};
     this.group = new THREE.Group();
-    this.group.add(this.model ? buildGround(w, ...extent(w)) : buildGround(w));
+    if (!(this.real && w.landscape)) this.group.add(this.model ? buildGround(w, ...extent(w)) : buildGround(w));
     if (w.trees !== false && !this.model) this.group.add(buildTrees(w.clear || [-150, 900, -80, 80]));
     const materials = {};
     (w.obstacles || []).forEach((o, i) => { const mesh = buildObstacle(o, i, materials); mesh.userData.thing = { i, gate: false }; this.group.add(mesh); });

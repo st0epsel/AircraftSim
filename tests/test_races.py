@@ -3,6 +3,7 @@ See docs/concepts/races.md."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 
@@ -249,6 +250,19 @@ def test_course_line_crosses_every_gate_squarely(world):
             a, b = line[max(i - 1, 0)], line[min(i + 1, len(line) - 1)]
         turn = math.atan2(b[1] - a[1], b[0] - a[0]) - g.heading
         assert abs(math.remainder(turn, 2 * math.pi)) < 0.1
+
+
+def test_line_climbs_through_tilted_gates():
+    """Three gates on a slope: upright they make three plateaus, tilted a straight climb. Only
+    tilted gates change the fingerprint of a course."""
+    up = make_course([(100.0 * i, 0, 10 + 20 * i, 0) for i in range(3)], 4.0, 4.0)
+    tilted = tuple(dataclasses.replace(g, tilt=math.atan(0.2)) for g in up)
+    slope = lambda gates: -np.diff(course_line(gates)[:, 2]) / np.diff(course_line(gates)[:, 0])
+    assert slope(up).min() < 0.01 and slope(up).max() > 0.29
+    assert np.allclose(slope(tilted), 0.2)
+    assert course_id(tilted) != course_id(up)
+    upright = tuple(dataclasses.replace(g, tilt=0.0) for g in tilted)
+    assert course_id(upright) == course_id(up)
 
 
 @pytest.mark.parametrize("world", COURSES, ids=lambda w: w.name)

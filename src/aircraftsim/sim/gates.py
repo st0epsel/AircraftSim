@@ -1,7 +1,8 @@
 """Fly-through gates (game layer, outside the differentiable core).
 
-A gate is a vertical rectangle in the world: centre (NED), the heading it is meant to be
-flown through, width and height. ``GateDetector`` checks, frame by frame, whether the
+A gate is a rectangle in the world: centre (NED), the heading it is meant to be flown
+through, width and height. It stands upright, or leans so that a climb or a descent goes
+through it at a right angle (``tilt``). ``GateDetector`` checks, frame by frame, whether the
 straight segment between the previous and the current vehicle position crosses the gate's
 plane inside the rectangle. That is exact for any speed (no tunnelling at 60 Hz) and
 needs nothing from the physics. A passage raises a flag and an event; there is no score yet.
@@ -12,12 +13,11 @@ See docs/concepts/gates.md.
 
 from __future__ import annotations
 
-import math
 from dataclasses import asdict, dataclass
 
 import numpy as np
 
-from .obstacles import Box
+from .obstacles import Box, axes
 
 
 @dataclass(frozen=True)
@@ -29,6 +29,12 @@ class Gate:
     height: float  # inner opening [m]
     bar: float = 0.0  # frame thickness [m] (0 = 8 % of the smaller side)
     role: str = "gate"  # "start" | "gate" | "finish" (sim/race.py)
+    tilt: float = 0.0  # by which the direction of passage rises [rad]; negative: falls
+
+    @property
+    def axes(self) -> np.ndarray:
+        """Direction of passage, right and down in the plane of the opening, as columns (NED)."""
+        return axes(self.heading, self.tilt)
 
     @property
     def thickness(self) -> float:
@@ -41,9 +47,9 @@ class Gate:
 
     def bar_boxes(self) -> tuple[Box, ...]:
         """The frame around the opening as four boxes (what ``buildGate`` in world.js draws)."""
-        n, e, d = self.center
         w, h, t = self.width, self.height, self.thickness
-        un, ue = -math.sin(self.heading), math.cos(self.heading)  # to the right of the passage
+        _, right, down = self.axes.T
+        place = lambda r, dz: tuple((np.array(self.center) + r * right + dz * down).tolist())
         bars = [  # offset to the right, offset down, width, height
             (0.0, -(h + t) / 2, w + 2 * t, t),
             (0.0, (h + t) / 2, w + 2 * t, t),
@@ -51,7 +57,7 @@ class Gate:
             ((w + t) / 2, 0.0, t, h),
         ]
         return tuple(
-            Box(f"{self.name} frame", (n + r * un, e + r * ue, d + dz), (t, bw, bh), self.heading)
+            Box(f"{self.name} frame", place(r, dz), (t, bw, bh), self.heading, pitch=self.tilt)
             for r, dz, bw, bh in bars
         )
 
@@ -59,15 +65,14 @@ class Gate:
         """Fraction f in [0, 1] along p0 -> p1 where the segment passes through the opening,
         and the direction (+1 along ``heading``, -1 against it); None if it misses."""
         c = np.asarray(self.center, float)
-        n = np.array([math.cos(self.heading), math.sin(self.heading), 0.0])
-        u = np.array([-math.sin(self.heading), math.cos(self.heading), 0.0])
+        n, u, v = self.axes.T
         p0, p1 = np.asarray(p0, float), np.asarray(p1, float)
         s0, s1 = float(n @ (p0 - c)), float(n @ (p1 - c))
         if s0 == s1 or (s0 < 0) == (s1 < 0):  # parallel or on the same side
             return None
         f = s0 / (s0 - s1)
         p = p0 + f * (p1 - p0) - c
-        if abs(float(u @ p)) <= self.width / 2 and abs(p[2]) <= self.height / 2:
+        if abs(float(u @ p)) <= self.width / 2 and abs(float(v @ p)) <= self.height / 2:
             return f, (1 if s1 > s0 else -1)
         return None
 

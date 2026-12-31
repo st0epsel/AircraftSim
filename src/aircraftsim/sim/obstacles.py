@@ -19,6 +19,12 @@ STEP = 0.05  # m, spacing of the intermediate poses for the airframe lines
 MAX_STEPS = 200
 
 
+def axes(yaw: float, pitch: float = 0.0) -> np.ndarray:
+    """Columns: forward, right and down of something that points to ``yaw`` and up by ``pitch``."""
+    c, s, cp, sp = math.cos(yaw), math.sin(yaw), math.cos(pitch), math.sin(pitch)
+    return np.array([[c * cp, -s, c * sp], [s * cp, c, s * sp], [-sp, 0.0, cp]])
+
+
 @dataclass(frozen=True)
 class Box:
     name: str
@@ -26,9 +32,18 @@ class Box:
     size: tuple[float, float, float]  # along, across, vertical [m] (along = north at yaw 0)
     yaw: float = 0.0  # about the vertical [rad]
     kind: str = "wall"  # appearance in the viewer
+    pitch: float = 0.0  # nose up, after the yaw [rad]; only frames of tilted gates have one
 
     def as_dict(self) -> dict:
-        return {"type": "box", **asdict(self)}
+        d = {"type": "box", **asdict(self)}
+        if not self.pitch:
+            del d["pitch"]
+        return d
+
+    @property
+    def axes(self) -> np.ndarray:
+        """Its directions along, across and down as columns, in NED."""
+        return axes(self.yaw, self.pitch)
 
     @property
     def middle(self) -> np.ndarray:
@@ -42,8 +57,7 @@ class Box:
     def hits(self, p0: np.ndarray, p1: np.ndarray) -> np.ndarray:
         """For segments p0 -> p1 (n, 3): the fraction in [0, 1] where each one enters the
         box, inf if it misses (slab test in the box's axes)."""
-        c, s = math.cos(self.yaw), math.sin(self.yaw)
-        rot = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])  # rows @ rot: NED -> box
+        rot = self.axes  # rows @ rot: NED -> box
         a, d = (p0 - self.middle) @ rot, (p1 - p0) @ rot
         h = 0.5 * np.asarray(self.size, float)
         with np.errstate(divide="ignore", invalid="ignore"):

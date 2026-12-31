@@ -7,6 +7,7 @@ import { buildVehicle, freeModel, isMultirotor } from "../models.js";
 import { WorldModel } from "../world.js";
 import { GhostLayer } from "../ghosts.js";
 import { Motion, Smooth, eulerOf } from "./motion.js";
+import { Land } from "./land.js";
 
 const TRAIL_N = 3000;
 
@@ -22,7 +23,8 @@ export class LiveView {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.scene = new THREE.Scene();
-    this.world = new WorldModel(this.scene);
+    this.world = new WorldModel(this.scene, { real: true });
+    this.land = new Land(this.scene, canvas); // real terrain, for maps that have a landscape
     this.camera = new THREE.PerspectiveCamera(FOV, 1, 0.05, 20000);
     this.camera.position.set(-10, 5, 10);
 
@@ -88,6 +90,9 @@ export class LiveView {
 
   setWorld(world) {
     this.world.set(world);
+    this.land.set(world && world.landscape);
+    [this.camera.near, this.camera.far] = this.land.on ? [0.1, 60000] : [0.05, 20000];
+    this.camera.updateProjectionMatrix();
     if (world && world.pilot_pos) this.pilotPos = nedToThree(world.pilot_pos);
   }
 
@@ -203,7 +208,7 @@ export class LiveView {
       const [ahead, right, down] = this.follow ? this.follow.pos : [-(this.size * 3 + 3), 0, -(this.size * 0.8 + 1)];
       const side = new THREE.Vector3(-back.z, 0, back.x).normalize(); // to the right of the way
       cam.position.copy(v.position).addScaledVector(back, ahead).addScaledVector(side, right).addScaledVector(drag, -0.16 * Math.min(1, Math.hypot(ahead, right, down) / 6));
-      cam.position.y = Math.max(Math.min(0.5, this.size), cam.position.y - down);
+      cam.position.y = Math.max(this.land.ground(cam.position.x, cam.position.z) + Math.min(0.5, this.size), cam.position.y - down);
       cam.up.set(0, 1, 0);
       cam.lookAt(v.position);
       if (this.follow && this.follow.off) cam.quaternion.multiply(this.follow.off);
@@ -236,6 +241,6 @@ export class LiveView {
       this.orbit.update();
     }
     this.fresh = false;
-    this.renderer.render(this.scene, cam);
+    if (this.land.on) this.land.render(cam, dt, now); else this.renderer.render(this.scene, cam);
   }
 }

@@ -16,7 +16,7 @@ A course is an ordered list of gates with three roles:
 
 **Laps.** A course can be a closed loop that is flown several times. It has no finish gate: the start gate ends every lap, and the last one ends the run. The coast is such a course, with two laps. The gates turn red again at the start of a lap, and the start gate turns red when it is the next one. The display shows the lap (*lap 1/2*), and every split belongs to a lap. The computed line and a ghost fly all laps.
 
-A violet line connects the gates from start to finish, or once around the loop. It is a smooth curve that crosses every gate at a right angle, drawn a little below the gate centres so that it does not block the view through them. It shows where to go next. It is not the fastest line.
+A violet line connects the gates from start to finish, or once around the loop. It is a smooth curve that crosses every gate at a right angle (so it is level in upright gates and climbs or falls through [tilted](gates.md#1-geometry) ones), drawn a little below the gate centres so that it does not block the view through them. It shows where to go next. It is not the fastest line.
 
 The filling of a gate is **red** until the gate counts and **green** afterwards. The next gate pulses.
 

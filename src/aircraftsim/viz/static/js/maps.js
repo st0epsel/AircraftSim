@@ -282,7 +282,7 @@ class MapPage {
     if (!this.chosen || !this.world) return [h("p", { class: "hint", text: "Click on something in the picture to find its line in the file." })];
     const t = this.chosen, o = this._data(t), p = o.center || o.base, up = t.gate ? -p[2] : o.size ? -p[2] - o.size[2] / 2 : -p[2];
     const rows = [["North, east", `${m(p[0])}, ${m(p[1])}`], [t.gate ? "Up (middle)" : "Bottom", `${m(up)} m`]];
-    if (t.gate) rows.push(["Opening", `${m(o.width)} × ${m(o.height)} m`], ["Heading", `${angle(o.heading)}°`]);
+    if (t.gate) rows.push(["Opening", `${m(o.width)} × ${m(o.height)} m`], ["Heading", `${angle(o.heading)}°`], ...(o.tilt ? [["Tilt", `${(o.tilt * 180 / Math.PI).toFixed(1)}°`]] : []));
     else if (o.size) rows.push(["Size", `${o.size.map(m).join(" × ")} m`], ["Heading", `${angle(o.yaw)}°`]);
     else rows.push(["Radius, height", `${m(o.r)}, ${m(o.height)} m`]);
     const n = (t.gate ? this.lines.gates : this.lines.obstacles)[t.i], many = !t.gate && this.lines.obstacles.filter((x) => x === n).length;

@@ -13,6 +13,7 @@ from dataclasses import asdict, dataclass
 from functools import cached_property
 
 from .gates import Gate
+from .landscape import Landscape
 from .obstacles import Box, Cylinder
 from .race import course_id, course_line, flown, is_course
 
@@ -60,6 +61,7 @@ class World:
     # North min / max, east min / max kept free of trees.
     clear: tuple[float, float, float, float] = (-150.0, 900.0, -80.0, 360.0)
     revision: str = ""  # fingerprint of the file it comes from
+    landscape: Landscape | None = None  # real terrain instead of the flat ground
 
     @cached_property
     def course(self) -> str | None:
@@ -90,6 +92,10 @@ class World:
         """Everything that can be hit: obstacles and gate frames."""
         return self.obstacles + tuple(b for g in self.gates for b in g.bar_boxes())
 
+    def solids(self) -> tuple:
+        """What can be hit of the landscape: ground, trees, houses."""
+        return self.landscape.solids if self.landscape else ()
+
     @cached_property
     def _dict(self) -> dict:
         line = []
@@ -115,6 +121,8 @@ class World:
             "view": self.view,
             "clear": self.clear,
             "revision": self.revision,
+            "landscape": self.landscape
+            and {k: getattr(self.landscape, k) for k in ("name", "revision", "lift")},
         }
 
     def as_dict(self) -> dict:

@@ -202,6 +202,7 @@ tools/          jsbsim_import.py, gen_flying_wing_aero.py, make_flying_wing_stl.
 hangar/         your own aircraft (made by the editor, not in git)
 controllers/    your own controllers (not in git)
 maps/           your own maps (not in git)
+landscapes/     real terrain for maps, made by the map loader (not in git)
 tests/
 research/       research summary
 ```

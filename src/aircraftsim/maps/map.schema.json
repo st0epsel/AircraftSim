@@ -874,7 +874,7 @@
       },
       {
        "maximum": 5000,
-       "minimum": 0,
+       "minimum": -5000,
        "type": "number"
       }
      ],
@@ -886,6 +886,14 @@
      "maximum": 360,
      "minimum": -360,
      "title": "Heading",
+     "type": "number"
+    },
+    "tilt": {
+     "default": 0.0,
+     "description": "Degrees by which the way through it climbs, negative: falls.",
+     "maximum": 60,
+     "minimum": -60,
+     "title": "Tilt",
      "type": "number"
     },
     "size": {
@@ -1010,7 +1018,7 @@
       },
       {
        "maximum": 5000,
-       "minimum": 0,
+       "minimum": -5000,
        "type": "number"
       }
      ],
@@ -1034,7 +1042,7 @@
       },
       {
        "maximum": 5000,
-       "minimum": 0,
+       "minimum": -5000,
        "type": "number"
       }
      ],
@@ -1360,6 +1368,19 @@
    "title": "Trees",
    "type": "boolean"
   },
+  "landscape": {
+   "anyOf": [
+    {
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "description": "Folder in landscapes/: real terrain. Heights count from its origin.",
+   "title": "Landscape"
+  },
   "gate_size": {
    "default": [
     8.0,
@@ -1464,33 +1485,36 @@
    "type": "array"
   },
   "pilot": {
-   "default": [
-    60.0,
-    -40.0,
-    1.7
-   ],
-   "description": "Eyes of the RC pilot.",
-   "maxItems": 3,
-   "minItems": 3,
-   "prefixItems": [
+   "anyOf": [
     {
-     "maximum": 20000,
-     "minimum": -20000,
-     "type": "number"
+     "maxItems": 3,
+     "minItems": 3,
+     "prefixItems": [
+      {
+       "maximum": 20000,
+       "minimum": -20000,
+       "type": "number"
+      },
+      {
+       "maximum": 20000,
+       "minimum": -20000,
+       "type": "number"
+      },
+      {
+       "maximum": 5000,
+       "minimum": -5000,
+       "type": "number"
+      }
+     ],
+     "type": "array"
     },
     {
-     "maximum": 20000,
-     "minimum": -20000,
-     "type": "number"
-    },
-    {
-     "maximum": 5000,
-     "minimum": 0,
-     "type": "number"
+     "type": "null"
     }
    ],
-   "title": "Pilot",
-   "type": "array"
+   "default": null,
+   "description": "Eyes of the RC pilot; if missing [60, -40, 1.7], or near the start.",
+   "title": "Pilot"
   },
   "picture": {
    "anyOf": [

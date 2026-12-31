@@ -32,15 +32,18 @@ It is the point at this share of the course line between two gates, moved to the
 | `title`, `description` | texts of the menu | title required |
 | `ground` | `grass`, `sand`, `concrete`, `water` | `grass` |
 | `runway`, `trees` | 800 × 30 m runway north of the origin; scattered trees (decoration) | `true` |
+| `landscape` | folder in `landscapes/` with [real terrain](worlds.md#5-landscapes) in place of the flat ground | flat ground |
 | `gate_size` | opening of all gates, width and height | `[8, 5]` |
-| `gates` | `at` (north, east, up: the middle of the opening), `heading`, `size` for one of another size | none: free flight |
+| `gates` | `at` (north, east, up: the middle of the opening), `heading`, `tilt` (degrees by which the way through it climbs, negative: falls; 0), `size` for one of another size | none: free flight |
 | `laps` | > 0: a loop without a finish gate | 0 |
 | `made_for` | names of aircraft | none |
 | `objects` | section 4 | none |
 | `areas` | other ground, only a colour: `outline` with at least three corners, or `strip` along the course | none |
-| `pilot` | eyes of the RC pilot: north, east, up | `[60, -40, 1.7]` |
+| `pilot` | eyes of the RC pilot: north, east, up | `[60, -40, 1.7]`; in a landscape 25 m to the right of the start gate |
 | `picture` | camera of the map's picture: `from` and `to` | behind the start gate |
 | `tree_free` | no trees here: north from, to, east from, to | around everything on the map |
+
+**In a landscape** all heights count from its origin, which lies somewhere on the terrain, so they can be negative. `runway`, `trees` and `ground` mean nothing there, and `objects` and `areas` aren't possible yet.
 
 The first gate is the start and the last one the finish; with `laps`, start and finish are the same gate ([races](races.md)). Every entry may have a `note`, because JSON has no comments.
 
@@ -74,8 +77,9 @@ A file is **valid** if all of this holds. Otherwise every error is shown with it
 3. Gate numbers exist; two gates that follow each other aren't in the same place; a course has at least two gates, with `laps` three.
 4. No gate opening reaches below the ground.
 5. At most 3000 obstacles, 200 gates and 2 MB.
+6. The landscape is there. Its folder is looked for when the map is read: after adding one, start the program again.
 
-The JSON schema `map.schema.json`, made from the same definitions, lets an editor check point 2 while you type. Points 3 to 5 only the program can check.
+The JSON schema `map.schema.json`, made from the same definitions, lets an editor check point 2 while you type. Points 3 to 6 only the program can check.
 
 **Hints** never make a file invalid: the place on the floor behind the start gate isn't free; an obstacle is nearer than 3 m to the course line (or half a gate's width, if that is less); a bend needs more than 60° of bank from an aircraft of `made_for` at cruise speed; an aircraft of `made_for` doesn't fit through the start gate, or isn't there.
 
@@ -96,4 +100,5 @@ The JSON schema `map.schema.json`, made from the same definitions, lets an edito
 | Last valid version, reverts | done (tested) | — |
 | Page that follows the file, hints | done (tested) | — |
 | Moving objects with the mouse | — | not wanted for now |
-| Hills, 3D models as obstacles | — | open ([worlds](worlds.md#4-differentiability-and-richer-worlds)) |
+| Maps in a landscape | gates, laps, pilot (tested) | `objects`, `areas`; terrain on the map page and in the pictures |
+| 3D models as obstacles | only houses of a landscape | open ([worlds](worlds.md#4-differentiability-and-richer-worlds)) |

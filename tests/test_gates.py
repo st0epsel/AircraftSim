@@ -50,6 +50,23 @@ def test_crossing_of_a_rotated_gate():
     assert g.crossing((-10, 50.0 - 1e-3, -10), (10, 50.0 - 1e-3, -10)) is None  # in-plane
 
 
+def test_tilted_gate():
+    """Flown through northwards in a climb of 30 degrees: it leans back, its frame with it."""
+    t = math.radians(30)
+    g = Gate("climb", (0.0, 0.0, -50.0), 0.0, 6.0, 4.0, bar=0.4, tilt=t)
+    way, up = np.array([math.cos(t), 0, -math.sin(t)]), np.array([-math.sin(t), 0, -math.cos(t)])
+    assert np.allclose(g.axes.T @ g.axes, np.eye(3)) and np.allclose(g.axes[:, 0], way)
+    at = lambda u, s: np.array(g.center) + u * up + s * way
+    assert g.crossing(at(1.9, -5), at(1.9, 5)) == (pytest.approx(0.5), 1)
+    assert g.crossing(at(1.9, 5), at(1.9, -5))[1] == -1
+    assert g.crossing(at(2.1, -5), at(2.1, 5)) is None
+    hits = lambda u: [
+        bool(np.isfinite(b.hits(at(u, -5)[None], at(u, 5)[None]))[0]) for b in g.bar_boxes()
+    ]
+    assert hits(2.2) == [True, False, False, False] and not any(hits(1.9)) and not any(hits(2.5))
+    assert g.bar_boxes()[0].as_dict()["pitch"] == t and "pitch" not in G.bar_boxes()[0].as_dict()
+
+
 def test_detector_events_count_and_flag():
     d = GateDetector([G, gate_ahead(200.0, 20.0, 8.0, 4.0, name="gate 2")])
     d.reset((0, 0, -20))

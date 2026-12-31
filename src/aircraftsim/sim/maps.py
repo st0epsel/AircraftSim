@@ -30,6 +30,7 @@ from pydantic import (
 )
 
 from ..hangar.spec import write_text
+from . import landscape
 from .gates import Gate
 from .obstacles import Box, Cylinder
 from .race import course_line, curvature, flown
@@ -68,7 +69,8 @@ Height = Annotated[float, Field(ge=0, le=5000)]
 Share = Annotated[float, Field(ge=0, le=1)]
 Degrees = Annotated[float, Field(ge=-360, le=360)]
 Point = tuple[Coord, Coord]
-Point3 = tuple[Coord, Coord, Height]
+Up = Annotated[float, Field(ge=-5000, le=5000)]  # below 0 only in a landscape
+Point3 = tuple[Coord, Coord, Up]
 Span = Annotated[
     tuple[Length, Length], Field(description="Smallest and largest value, chosen at random.")
 ]
@@ -109,6 +111,9 @@ Bottom = Annotated[Height, Field(description="Height of the lower side above the
 class GateEntry(Noted):
     at: Point3 = Field(description="North, east, up [m]: the middle of the opening.")
     heading: Degrees = Field(description="Direction of flight, degrees from north.")
+    tilt: Annotated[float, Field(ge=-60, le=60)] = Field(
+        0.0, description="Degrees by which the way through it climbs, negative: falls."
+    )
     size: tuple[Length, Length] | None = Field(None, description="Opening: width, height [m].")
 
 
@@ -249,6 +254,9 @@ class Map(Noted):
     ground: Ground = "grass"
     runway: bool = Field(True, description="800 x 30 m, from the origin to the north.")
     trees: bool = Field(True, description="Scattered trees, only decoration.")
+    landscape: str | None = Field(
+        None, description="Folder in landscapes/: real terrain. Heights count from its origin."
+    )
     gate_size: tuple[Length, Length] = Field((8.0, 5.0), description="Width, height [m].")
     gates: list[GateEntry] = Field(
         [], max_length=MAX_GATES, description="In order. The first is the start, the last the end."
@@ -257,7 +265,9 @@ class Map(Noted):
     made_for: list[str] = Field([], max_length=100, description="Names of aircraft.")
     objects: list[Entry] = Field([], max_length=MAX_OBSTACLES)
     areas: list[AreaEntry] = Field([], max_length=100)
-    pilot: Point3 = Field((60.0, -40.0, 1.7), description="Eyes of the RC pilot.")
+    pilot: Point3 | None = Field(
+        None, description="Eyes of the RC pilot; if missing [60, -40, 1.7], or near the start."
+    )
     picture: Picture | None = Field(None, description="Camera of the picture in the menu.")
     tree_free: tuple[Coord, Coord, Coord, Coord] | None = Field(
         None, description="No trees between: north from, to, east from, to."
@@ -507,11 +517,29 @@ class _Maker:
         self.obstacles: list[Box | Cylinder] = []
         self.owner: list[int] = []  # which object of the file an obstacle belongs to
         self.flags: list[Flag] = []
+        self.land = self._landscape()
+        self.lift = self.land.lift if self.land else 0.0
         self.gates = self._gates()
         self.whole = None  # the whole course line, for ``keep_clear``
+        if not self.land:
+            eyes = [("pilot", m.pilot), *((k, getattr(m.picture, f"{k}_" if k == "from" else k))
+                                          for k in ("from", "to") if m.picture)]  # fmt: skip
+            for k, p in eyes:
+                if p and p[2] < 0:
+                    self.fail(("pilot",) if k == "pilot" else ("picture", k), "is below the ground")
+        elif m.objects or m.areas:
+            self.fail(("objects",) if m.objects else ("areas",), "not possible in a landscape yet")
 
     def fail(self, path: tuple, text: str):
         self.errors.append((path, text))
+
+    def _landscape(self) -> landscape.Landscape | None:
+        if self.m.landscape is None:
+            return None
+        try:
+            return landscape.load(self.m.landscape)
+        except ValueError as e:
+            return self.fail(("landscape",), str(e))
 
     def _gates(self) -> tuple[Gate, ...]:
         m, n = self.m, len(self.m.gates)
@@ -524,15 +552,16 @@ class _Maker:
         for i, g in enumerate(m.gates):
             width, height = g.size or m.gate_size
             north, east, up = g.at
-            if up < height / 2:
+            up += self.lift
+            if up - (self.land.ground(north, east)[0] if self.land else 0.0) < height / 2:
                 self.fail(("gates", i), "the opening reaches below the ground")
             before = m.gates[i - 1] if i or m.laps else None
             if before is not None and n > 1 and math.dist(before.at, g.at) < 1:
                 self.fail(("gates", i), "is in the same place as the gate before")
             role = "start" if i == 0 else "finish" if i == n - 1 and not m.laps else "gate"
             name = f"gate {i}" if role == "gate" else role
-            heading = math.radians(g.heading)
-            out.append(Gate(name, (north, east, -up), heading, width, height, role=role))
+            heading, tilt = math.radians(g.heading), math.radians(g.tilt)
+            out.append(Gate(name, (north, east, -up), heading, width, height, role=role, tilt=tilt))
         return tuple(out)
 
     def part(self, path: tuple, a: int | None, b: int | None):
@@ -583,7 +612,8 @@ class _Maker:
         patches = [self._area(("areas", i), a) for i, a in enumerate(m.areas)]
         if self.errors:
             return None
-        up = lambda p: (p[0], p[1], -p[2])
+        up = lambda p: (p[0], p[1], -p[2] - self.lift)
+        flat = self.land is None
         return World(
             name,
             m.title,
@@ -595,13 +625,21 @@ class _Maker:
             suits=tuple(m.made_for),
             ground=m.ground,
             patches=tuple(patches),
-            runway=m.runway,
-            trees=m.trees,
-            pilot_pos=up(m.pilot),
+            runway=m.runway and flat,
+            trees=m.trees and flat,
+            pilot_pos=up(m.pilot) if m.pilot else self._pilot(),
             view=(up(m.picture.from_), up(m.picture.to)) if m.picture else self._view(),
             clear=m.tree_free or self._tree_free(),
             revision=revision,
+            landscape=self.land,
         )
+
+    def _pilot(self):
+        if not (self.land and self.gates):
+            return World.pilot_pos
+        (n, e, _), a = self.gates[0].center, self.gates[0].heading  # 25 m to the right of the start
+        n, e = n - 25 * math.sin(a), e + 25 * math.cos(a)
+        return n, e, -float(self.land.ground(n, e)[0]) - 1.7
 
     def _view(self):
         if not self.gates:

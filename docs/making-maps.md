@@ -38,7 +38,7 @@ Switch on *File → Auto Save* in VS Code and the picture follows while you type
 ```
 
 - **Positions** are north, east, up in metres; **directions** are degrees from north, clockwise.
-- **Gates** are in the order of flight, the first is the start and the last the finish. `at` is the middle of the opening. For a loop add `"laps": 2`; then the start gate is also the finish.
+- **Gates** are in the order of flight, the first is the start and the last the finish. `at` is the middle of the opening. `tilt` leans a gate for a climb (`"tilt": 6`) or a descent (`-6`), in degrees; without it the course line is level in the gate. For a loop add `"laps": 2`; then the start gate is also the finish.
 - **Objects** stand on the ground. `bottom` lifts them.
 - `{"between": [2, 3]}` puts something on the way from gate 2 to gate 3. `share` says how far along, `right` how far beside the line. It moves along when you move the gates. Its `heading` counts from the direction of flight, so a bridge without a heading goes straight across.
 - **Your notes** go into `"note": "..."`, in any entry. JSON has no comments.

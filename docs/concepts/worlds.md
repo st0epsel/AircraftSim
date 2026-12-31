@@ -83,14 +83,30 @@ Two limits to keep in mind:
 - The distance to a box has kinks at its edges and in its middle. A smooth minimum removes them.
 - Detailed meshes have no cheap distance function. For physics and training they should be approximated by primitives, and the mesh should only be drawn.
 
+## 5. Landscapes
+
+Code: [sim/landscape.py](../../src/aircraftsim/sim/landscape.py), [views/land.js](../../src/aircraftsim/viz/static/js/views/land.js).
+
+A map can lie in a **landscape**: 3 × 3 km of real terrain with trees and houses, and mountains out to 40 km. The map loader (*swissloader*, a program of its own) makes it as a folder, which is copied to `landscapes/` (not in git, about 70 MB each). The simulator only reads it.
+
+This is a first step in the game layer. **The physics still knows only its flat ground**, so slopes can be seen and hit, but not landed on:
+
+- **Lift.** The whole landscape is raised by a whole number of metres, so that its deepest point lies at least 10 m above the flat ground of the physics. That ground is never reached, and there is no ground effect. The air is that of the lifted height, not of the real altitude.
+- **Height.** `height_agl` in the frames counts from the terrain below the CG.
+- **Strikes** as in section 3, with the reason `obstacle_strike`: touching the *ground* anywhere is a crash, however gently. A *tree* is its trunk and the inner 60 % of its crown, from 20 to 95 % of its height, both as cylinders. A *house* is the triangles of its walls and roof. Boulders and bushes can't be hit.
+- **Start** only in the start gate, also for multirotors.
+- **Outside** the area the height of its edge goes on, which isn't what is drawn there.
+- Flight code sees only the gates as obstacles ([signal channels](signal-channels.md)), not terrain, trees and houses.
+
 ## Status
 
 | Concept | Code today | Target / open |
 |---|---|---|
-| Eight worlds, selectable in the viewer and with `--world` | done | terrain that is not flat: **open** |
+| Eight worlds, selectable in the viewer and with `--world` | done | — |
 | Building, flagpole and gate frames raise the crash flag | done (`sim/obstacles.py`, tested) | physical collision: later |
 | Seven race courses, checked with the computed line | done, provisional positions | — |
 | Worlds and courses from files, own ones | done ([maps](maps.md)) | — |
 | Trees | decoration only | could become cylinders |
+| Landscapes: drawn, solid, heights above the terrain | done as a proof of concept (tested) | contact with slopes, landing, terrain for flight code: section 4 |
 | Terrain heightfield in `Environment` | not built | section 4 |
 | Signed distances as training costs | not built | section 4 |

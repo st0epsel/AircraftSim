@@ -25,6 +25,7 @@ from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconn
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
+from ..sim import landscape
 from ..sim.maps import WORLDS
 from .diagrams_api import diagrams_router
 from .hangar_api import create_router
@@ -92,6 +93,8 @@ def create_app(session=None, log_dir: str | Path = "logs") -> FastAPI:
 
     app = FastAPI(title="AircraftSim viewer", lifespan=lifespan)
     app.mount("/static", FreshStaticFiles(directory=STATIC), name="static")
+    files = FreshStaticFiles(directory=landscape.ROOT.absolute(), check_dir=False)
+    app.mount("/landscapes", files, name="landscapes")
 
     hangar = create_router(session)
     app.include_router(hangar)

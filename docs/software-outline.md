@@ -54,6 +54,7 @@ tools/make_mini_talon.py    an X-UAV Mini Talon for the hangar, from ArduPilot's
 hangar/                     your own aircraft and controller designs (made by the editor, not in git)
 controllers/                your own flight code (not in git)
 maps/                       your own maps (not in git)
+landscapes/                 real terrain for maps, made by the map loader (not in git)
 tests/                      pytest suite (runs CPU-only by default)
 src/aircraftsim/
   frames.py                 NED/FRD <-> three.js conversion (the only Python definition)
@@ -148,6 +149,7 @@ src/aircraftsim/
   sim/gates.py              fly-through gates: passage detection (game layer)
   sim/obstacles.py          boxes and cylinders, strike detection (game layer)
   sim/worlds.py             what a world is: obstacles, race course, decoration
+  sim/landscape.py          real terrain: heights, and strikes with ground, trees and houses
   sim/maps.py               map files: format, rules, checks with line numbers, kept versions
   maps/*.json               the maps that come with the program, and their JSON schema
   sim/race.py               race rules, clock and splits, course line, computed ghost (game layer)
@@ -416,7 +418,7 @@ The live session runs as an asyncio task inside the web server.
 - **Gates.** A `GateDetector` (from [sim/gates.py](../src/aircraftsim/sim/gates.py), built from the world's gates) checks each frame's CG segment against the gates. A passage emits a `gate` event and updates `frame["gates"]` = `{passed, last}`, reset with the vehicle. Like the crash flag it only reports ([gates](concepts/gates.md)).
 - **Races.** In a world with a course, a `RaceDetector` ([sim/race.py](../src/aircraftsim/sim/race.py)) turns passages and strikes into a run and sets `frame["race"]`. Its events replace the raw gate events. The session keeps 30 poses per second of the run, and a `RunStore` ([viz/runs.py](../src/aircraftsim/viz/runs.py)) writes it to `<log dir>/runs/` if it succeeds ([races](concepts/races.md)).
 - **Start gate.** `spawns()` offers `gate` in addition to the source's own spawns if the aircraft fits through the course's start gate. Multirotors are also offered `floor`, on the ground behind that gate (`World.floor_start`), as their default. Choosing a world with a course selects the first one.
-- **World.** The session holds one `World` ([sim/worlds.py](../src/aircraftsim/sim/worlds.py)), read from its [map file](concepts/maps.md) by [sim/maps.py](../src/aircraftsim/sim/maps.py). When the file was changed, the next reset takes the new version and sends a new `hello`. A `world` message switches it and resets the vehicle. An `ObstacleDetector` ([sim/obstacles.py](../src/aircraftsim/sim/obstacles.py)) compares the source's `body_points` with the obstacles and gate frames and hands a strike to the crash detector ([worlds](concepts/worlds.md)).
+- **World.** The session holds one `World` ([sim/worlds.py](../src/aircraftsim/sim/worlds.py)), read from its [map file](concepts/maps.md) by [sim/maps.py](../src/aircraftsim/sim/maps.py). When the file was changed, the next reset takes the new version and sends a new `hello`. A `world` message switches it and resets the vehicle. An `ObstacleDetector` ([sim/obstacles.py](../src/aircraftsim/sim/obstacles.py)) compares the source's `body_points` with the obstacles, gate frames and, on such a map, the [landscape](concepts/worlds.md#5-landscapes) and hands a strike to the crash detector ([worlds](concepts/worlds.md)).
 - **Recording.** A new `Recorder` starts on every reset, vehicle change or recording toggle; on a course at once in a run from `gate` or `floor`, otherwise when the start gate has been passed. It ends with a crash. The time of the start is in the meta data as `t0`. Logs with fewer than 3 frames are deleted. Saved logs are announced with an `event` message.
 - **Threads.** `world` and `reset` messages can take a moment (trim, ground settling). The server runs them in a worker thread via `asyncio.to_thread`. `LiveSession._lock` guards the source and the recorder. Outgoing messages from other threads go through a thread-safe deque.
 
@@ -512,6 +514,7 @@ There is no build step: ES modules with an import map, and three.js vendored und
 | `api.js` | Requests to the editor's routes. |
 | `store.js` | `TrajStore`: the loaded logs and the time scrubber, shared by the Cube and Top views. |
 | `views/live.js` | `LiveView`: the world, vehicle, trail, shadow dot below the CG and the cameras: follow, ground pilot, cockpit, orbit, and the slow turn on the start screen. Follow and cockpit use the cameras placed in the editor, if there are any. The ground pilot zooms in up to 5× to keep the aircraft at 1/20 of the screen width or more. The ground and runway are drawn as non-depth-writing layers with a logarithmic depth buffer, which avoids z-fighting. |
+| `views/land.js`, `landscape/` | `Land`: draws the landscape of a map on a canvas of its own, with fewer pixels when the graphics card can't follow. `landscape/` is a copy of the map loader's renderer: change it there (tested). Files come from `GET /landscapes/<name>/<file>`; `world.landscape` is `null` or `{name, revision, lift}`. |
 | `views/motion.js` | `Motion`, `Smooth`: the aircraft is drawn between received frames, about 25 ms behind, and the camera's position relative to it is low-passed. Both together keep the picture steady when frames arrive unevenly. |
 | `views/cube.js` | `CubeView`: all trajectories in their bounding box inside the half-transparent map (slider "3D map"), crashes, the aircraft scaled so that their largest dimension along x, y or z is the same share of the box (slider "Aircraft size"), OrbitControls, time scrubber. |
 | `views/topview.js` | `TopView`: 2D north-up tracks, metric grid, scale bar, start, end and crash markers, obstacles, gates, course line, aircraft as triangles of the same share of the map. |
@@ -553,6 +556,7 @@ Neither format needs the server. A headless machine writes files, and `aircrafts
 | `test_gates.py` | Gate crossing geometry (inside, beside, above, short, wrong way, very fast, rotated gate), detector counts, flight order and reset, LiveSession hello / frame / event, the trimmed Aerosonde flies through a gate ahead of it. |
 | `test_maps.py` | Map files: every kind of object and rule, errors with their lines, the schema, kept versions and reverts, half-written files, hints, routes, a change during a flight, the examples of the guide; the fingerprints of the shipped courses. |
 | `test_worlds.py` | Box and cylinder tests (inside, beside, above, rotated, very fast), a pole hitting the wing between two contact points, gate frame vs opening, the building's door and windows, spawns clear of obstacles, coast and valley no harder than the canyon, crash latch, LiveSession strike, world switch and release. |
+| `test_landscape.py` | Maps in real terrain: heights with fine tiles, strikes with ground, trees and houses, errors in the map, start and height above the terrain in a flight, the renderer equals that of the map loader (skipped if it isn't next to this folder). |
 | `test_ground_friction.py` | Aerosonde and C172P take off at full throttle and come to rest without a brake; wheels use the grass coefficient. |
 | `test_power.py` | Battery (charge balance, sag, cut-off, endless), motors and propellers against their formulas and measured points, motor lag; simple thrust linear in the throttle. |
 | `test_assembled.py` | Tables over α and β: exact at the nodes, continuous slope, symmetric; any attitude and standstill; gradients through a flight with and without battery; same aircraft as with `LinearAero`-style tables. |

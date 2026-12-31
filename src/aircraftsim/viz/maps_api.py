@@ -33,8 +33,7 @@ def distances(shape, points: np.ndarray) -> np.ndarray:
     """From points (n, 3) to the surface of a box or cylinder, 0 inside."""
     d = points - shape.middle
     if isinstance(shape, Box):
-        c, s = math.cos(shape.yaw), math.sin(shape.yaw)
-        local = np.stack([c * d[:, 0] + s * d[:, 1], c * d[:, 1] - s * d[:, 0], d[:, 2]], 1)
+        local = d @ shape.axes
         return np.linalg.norm(np.maximum(np.abs(local) - np.array(shape.size) / 2, 0), axis=1)
     out = np.maximum(np.hypot(d[:, 0], d[:, 1]) - shape.r, 0)
     return np.hypot(out, np.maximum(np.abs(d[:, 2]) - shape.height / 2, 0))

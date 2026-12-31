@@ -12,3 +12,4 @@ logs/
 /maps/
 *.rrd
 .ipynb_checkpoints/
+/landscapes/
