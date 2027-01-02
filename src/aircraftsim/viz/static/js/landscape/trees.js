@@ -137,10 +137,12 @@ vec3 leaf(vec3 c, vec3 n, float open, vec3 p) { float wrap = clamp((dot(n, uSun)
 const SWAY = `vec3 sway(vec3 p, vec3 root, float k) { float gust = sin(uTime * 1.1 + root.x * 0.13 + root.z * 0.09) * 0.5 + 0.5;
   return p + vec3(sin(uTime * 2.3 + p.x + p.y * 1.7), 0.5 * sin(uTime * 3.1 + p.z * 1.3), cos(uTime * 1.9 + p.z + p.y)) * 0.045 * k * (0.35 + gust); }`;
 
-// fir: on steep ground its crown begins higher.
-const LIFT = "vec3 lifted(vec3 v) { v.y = mix(bare(stem, a.w), 1.0, v.y); return v; }";
+// The crown begins higher by a street, and that of a fir on steep ground. Wood goes with it, but its foot stays on the ground.
+const KNEE = [0.18, 0.05]; // up to where there are no branches: broadleaf, fir
+const LIFT = `vec3 lifted(vec3 v, bool fir) { v.y = mix(bare(stem, a.w, fir), 1.0, v.y); return v; }
+vec3 grown(vec3 v) { float b = bare(stem, a.w, false); v.y = v.y < ${KNEE[0]} ? v.y * mix(b, 1.0, ${KNEE[0]}) / ${KNEE[0]} : mix(b, 1.0, v.y); return v; }`;
 export function leafy(map, tint, wind = 1, toned = false, fir = false) {
-  const at = fir ? "lifted(position)" : "position";
+  const at = `lifted(position, ${fir})`;
   return material({ side: THREE.DoubleSide, ...SOFT, uniforms: { map: { value: map }, tint: { value: new THREE.Color(tint) } },
     vertex: `${COPY} ${LIFT} attribute float sway1, open; ${toned ? `attribute float tone; ${DEEP}` : ""} varying vec2 vU; varying vec3 vP, vN; varying float vO, vS; flat varying float vT, vTone; ${SWAY}
       void main() { vU = uv; vP = sway(placed(${at}), a.xyz, sway1 * ${wind.toFixed(2)}); vN = aimed(normal, ${at}); vO = open${toned ? " * deep(position.y, b.y)" : ""}; vS = b.w; vT = b.x; vTone = ${toned ? "tone" : "32639.0"}; gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0); }`,
@@ -150,12 +152,12 @@ export function leafy(map, tint, wind = 1, toned = false, fir = false) {
 }
 export function solid(map, bump, tint = "#ffffff", dim = 1, ground = null) { // bark and stone. ground: photo of the area and its size, whose colour a stone takes
   return material({ uniforms: { map: { value: map }, uGround: { value: ground && ground.photo }, tint: { value: new THREE.Color(tint) } },
-    vertex: `${COPY} uniform sampler2D uGround; flat varying vec3 vC; varying vec2 vU; varying vec3 vP, vN; varying float vS; void main() { vC = ${ground ? `textureLod(uGround, vec2(a.x, -a.z) / ${ground.size.toFixed(1)} + 0.5, 1.5).rgb` : "vec3(1.0)"}; vU = uv; vP = placed(position); vN = aimed(normal, position); vS = b.w; gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0); }`,
+    vertex: `${COPY} ${LIFT} uniform sampler2D uGround; flat varying vec3 vC; varying vec2 vU; varying vec3 vP, vN; varying float vS; void main() { vC = ${ground ? `textureLod(uGround, vec2(a.x, -a.z) / ${ground.size.toFixed(1)} + 0.5, 1.5).rgb` : "vec3(1.0)"}; vU = uv; vec3 v = grown(position); vP = placed(v); vN = aimed(normal, v); vS = b.w; gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0); }`,
     fragment: `uniform sampler2D map; uniform vec3 tint; flat varying vec3 vC; varying vec2 vU; varying vec3 vP, vN; varying float vS; ${SHOWN}
       void main() { if (hidden(vS)) discard; vec3 n = normalize(vN), t = texture2D(map, vU).rgb; ${ground ? "t = vC * mix(1.0, dot(t, vec3(0.3, 0.5, 0.2)) / max(dot(textureLod(map, vec2(0.5), 20.0).rgb, vec3(0.3, 0.5, 0.2)), 0.01), 0.85);" : ""} gl_FragColor = vec4(haze(lit(t * tint * ${dim.toFixed(2)}, n, sunlit(vP, n) * cloud(vP)), vP), 1.0);${END}}` });
 }
 export function dark(map, fir = false) { // for shadow pictures
-  return material({ light: false, side: THREE.DoubleSide, uniforms: { map: { value: map } }, vertex: `${COPY} ${LIFT} varying vec2 vU; void main() { vU = uv; gl_Position = projectionMatrix * viewMatrix * vec4(placed(${fir ? "lifted(position)" : "position"}), 1.0); }`,
+  return material({ light: false, side: THREE.DoubleSide, uniforms: { map: { value: map } }, vertex: `${COPY} ${LIFT} varying vec2 vU; void main() { vU = uv; gl_Position = projectionMatrix * viewMatrix * vec4(placed(${map ? `lifted(position, ${fir})` : "grown(position)"}), 1.0); }`,
     fragment: `uniform sampler2D map; varying vec2 vU; void main() { ${map ? "if (texture2D(map, vU).a < 0.4) discard;" : ""} gl_FragColor = vec4(1.0); }` });
 }
 
@@ -213,18 +215,19 @@ export function buildTrees(info, d, tex, renderer) {
   const ids = new THREE.InstancedBufferAttribute(new Float32Array(2 * count), 2).setUsage(THREE.DynamicDrawUsage), g = new THREE.InstancedBufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3)); g.setIndex([0, 1, 2, 0, 2, 3]); g.setAttribute("id", ids);
   const N = kinds.length.toFixed(1), fetch = `uniform sampler2D uTrees; vec4 tree(int i, int k) { int n = 3 * i + k; return texelFetch(uTrees, ivec2(n % ${wide}, n / ${wide}), 0); }`;
   const cards = new THREE.Mesh(g, material({ side: THREE.DoubleSide, ...SOFT, uniforms: { uTrees: { value: data }, uColour: { value: atlas.colour }, uShape: { value: atlas.shape } },
-    vertex: `attribute vec2 id; ${fetch} ${DEEP} ${BEHIND} ${STEM} flat varying float vBow; varying float vUp; varying vec2 vU; varying vec3 vP; flat varying vec4 vWay; flat varying float vS, vMix, vTone; varying float vO;
+    vertex: `attribute vec2 id; ${fetch} ${DEEP} ${BEHIND} ${STEM} flat varying float vBow; flat varying vec3 vBare; varying float vUp; varying vec2 vU; varying vec3 vP; flat varying vec4 vWay; flat varying float vS, vMix, vTone; varying float vO;
       void main() { vTone = 0.0; vec4 p = tree(int(id.x), 0), q = tree(int(id.x), 1); vec3 to = cameraPosition - p.xyz; vec2 f = normalize(to.xz); float c = cos(q.x), s = sin(q.x), rnd = fract(q.x * 7.31);
         float e = atan(to.y - 0.5 * p.w, length(to.xz)) > 0.3 + 0.14 * (rnd - 0.5) ? 1.0 : 0.0, way = fract(atan(s * f.x + c * f.y, c * f.x - s * f.y) / 6.2831853) * ${WAYS}.0; // the direction as the tree sees it
         vec3 up = e > 0.5 ? vec3(-f.x * ${Math.sin(RISE).toFixed(4)}, ${Math.cos(RISE).toFixed(4)}, -f.y * ${Math.sin(RISE).toFixed(4)}) : vec3(0.0, 1.0, 0.0);
         vP = p.xyz + p.w * (vec3(0.0, ${MIDDLE}, 0.0) + vec3(f.y, 0.0, -f.x) * position.x * ${WIDE} * q.y + up * position.y * mix(${TALL[0]}, ${TALL[1]}, e));
         vU = position.xy * 0.5 + 0.5; vWay = vec4(floor(way) + e * ${WAYS}.0, mod(floor(way) + 1.0, ${WAYS}.0) + e * ${WAYS}.0, q.z, q.x); vMix = fract(way); vS = id.y; vTone = q.w; vO = deep((vP.y - p.y) / p.w, q.y); gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0);
         vec4 o = tree(int(id.x), 2); if (o.w > 0.5) gl_Position.z = gl_Position.w * behind(0.985 * length(to) - 12.0); // before the ground outside the area on which it stands
+        vBare = vec3(bare(o.xyz, p.w, q.z > 7.5), mix(${TALL[0]}, ${TALL[1]}, e), q.z > 7.5 ? ${KNEE[1]} : ${KNEE[0]});
         vBow = 0.0; vUp = 2.0; if (dot(o.xy, o.xy) > 1e-4) { // on steep ground: the same bend and the same crown as in the meshes
-          float t = mix(${TALL[0]}, ${TALL[1]}, e), y = ${MIDDLE} + position.y * t; vBow = dot(o.xy, vec2(f.y, -f.x)) / (${WIDE} * q.y * p.w) * 0.5; vUp = p.w * y / bowEnd(o.xyz);
-          if (q.z > 7.5) { float b = bare(o.xyz, p.w); vU.y = 0.5 + 0.5 * ((y - b) / (1.0 - b) - ${MIDDLE}) / t; } } }`,
-    fragment: `uniform sampler2D uColour, uShape; flat varying float vBow; varying float vUp; varying vec2 vU; varying vec3 vP; flat varying vec4 vWay; flat varying float vS, vMix, vTone; varying float vO; ${SHOWN} ${LEAF}
-      void main() { if (hidden(vS)) discard; vec2 q = clamp(vec2(vU.x - vBow * pow(1.0 - clamp(vUp, 0.0, 1.0), 2.0), vU.y), 0.012, 0.988), size = vec2(${2 * WAYS}.0, ${N}), dx = 0.6 * dFdx(vU) / size, dy = 0.6 * dFdy(vU) / size, u = vec2(vWay.x + q.x, vWay.z + q.y) / size, v = vec2(vWay.y + q.x, vWay.z + q.y) / size;
+          float t = mix(${TALL[0]}, ${TALL[1]}, e), y = ${MIDDLE} + position.y * t; vBow = dot(o.xy, vec2(f.y, -f.x)) / (${WIDE} * q.y * p.w) * 0.5; vUp = p.w * y / bowEnd(o.xyz); } }`,
+    fragment: `uniform sampler2D uColour, uShape; flat varying float vBow; flat varying vec3 vBare; varying float vUp; varying vec2 vU; varying vec3 vP; flat varying vec4 vWay; flat varying float vS, vMix, vTone; varying float vO; ${SHOWN} ${LEAF}
+      void main() { if (hidden(vS)) discard; float y = ${MIDDLE} + (2.0 * vU.y - 1.0) * vBare.y, knee = mix(vBare.x, 1.0, vBare.z); y = y < knee ? y * vBare.z / knee : (y - vBare.x) / (1.0 - vBare.x); // where the crown begins higher
+        vec2 q = clamp(vec2(vU.x - vBow * pow(1.0 - clamp(vUp, 0.0, 1.0), 2.0), 0.5 + 0.5 * (y - ${MIDDLE}) / vBare.y), 0.012, 0.988), size = vec2(${2 * WAYS}.0, ${N}), dx = 0.6 * dFdx(vU) / size, dy = 0.6 * dFdy(vU) / size, u = vec2(vWay.x + q.x, vWay.z + q.y) / size, v = vec2(vWay.y + q.x, vWay.z + q.y) / size;
         vec4 c = mix(textureGrad(uColour, u, dx, dy), textureGrad(uColour, v, dx, dy), vMix), m = mix(textureGrad(uShape, u, dx, dy), textureGrad(uShape, v, dx, dy), vMix);
         float k = cutout(c.a, vU, vec2(128.0, 256.0)); if (k < 0.02) discard; vec3 n = normalize(m.xyz * 2.0 - 1.0), t = c.rgb / max(c.a, 0.05); float s = sin(vWay.w), o = cos(vWay.w);
         n = vec3(o * n.x + s * n.z, n.y, o * n.z - s * n.x); gl_FragColor = vec4(haze(leaf(t * t * own(vWay.w, vTone), n, m.a * vO, vP), vP), k);${END}}` }));

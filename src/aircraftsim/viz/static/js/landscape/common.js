@@ -93,7 +93,8 @@ export const STEM = `float bowEnd(vec3 stem) { return stem.z + 1.4 * length(stem
 void bow(vec3 stem, float y, out vec2 at, out vec2 along) { // at height y of a straight tree: place and direction, each towards the foot and up
   float d = length(stem.xy), h = bowEnd(stem), t = min(y / h, 1.0), k = max(t, 0.0); at = vec2(d * (1.0 - k) * (1.0 - k), 2.0 * k * (1.0 - k) * stem.z + k * k * h); along = vec2(-d * (1.0 - k), (1.0 - 2.0 * k) * stem.z + k * h);
   if (t < 0.0) at += 12.0 * t * along; along = normalize(along); }
-float bare(vec3 stem, float size) { return min(0.42, 0.85 * bowEnd(stem) / size); } // share of a fir without branches there, or they would hide the curve
+// Share of a tree without branches: by a street, where the stem is straight, up to stem.z; of firs on steep ground, or they would hide the curve.
+float bare(vec3 stem, float size, bool fir) { return dot(stem.xy, stem.xy) < 1e-4 ? min(0.6, stem.z / size) : fir ? min(0.42, 0.85 * bowEnd(stem) / size) : 0.0; }
 `;
 
 // Copies of a shape. a: place and size, b: turn, width, tilt, share that is shown (see SHOWN).

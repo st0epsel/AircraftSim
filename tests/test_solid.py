@@ -3,6 +3,7 @@ trees, houses, wires and boulders in the strike detection."""
 
 import json
 import math
+import shutil
 
 import jax
 import jax.numpy as jnp
@@ -171,6 +172,22 @@ def test_heights_of_area_tile_and_horizon(land):
 )
 def test_strikes(land, a, b, hit):
     assert strike(land, np.array(a, float), np.array(b, float)) == ([hit] if hit else [])
+
+
+def test_crowns_by_a_street_begin_higher(land, tmp_path):
+    shutil.copytree(land.folder, tmp_path / "street")
+    there = tmp_path / "street"
+    info = json.loads((there / "landscape.json").read_text())
+    np.array([[0, 0, 0, 6], [1, 0, 0, 6]], "<f4").tofile(there / "stems.f32")
+    info["tables"]["stems"] = {
+        "file": "stems.f32", "count": 2, "columns": ["tree", "east", "north", "rise"],
+    }  # fmt: skip
+    (there / "landscape.json").write_text(json.dumps(info))
+    street = type(land)(there)
+    hit = lambda land, e, up: strike(land, np.array([-9.0, e, -up]), np.array([9.0, e, -up]))
+    for e, low in ((32.5, 4), (-28.0, 6.2)):  # the conifer, the broadleaf tree
+        assert hit(land, e, low) == ["a tree"] and hit(street, e, low) == []
+        assert hit(street, e, 10) == ["a tree"]
 
 
 def test_a_wire_is_hit_by_a_wing_but_not_passed_through(land):

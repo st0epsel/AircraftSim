@@ -154,13 +154,16 @@ class Land:
         fir = np.array([k == "fir" for k in kinds])[t["kind"].astype(int)]
         foot = np.stack([t["north"], t["east"], -t["up"]], 1)
         tall, crown, trunk = t["height"], t["crown"], np.maximum(t["trunk"], 0.05)
-        # On steep ground the lowest boughs of conifers are missing, like in the viewer.
+        # On steep ground the lowest boughs of conifers are missing, and by a street the crowns of
+        # all trees begin higher, like in the viewer.
         bare = np.zeros(len(tall))
         if s := self._table("stems"):
             bow = s["rise"] + 1.4 * np.hypot(s["east"], s["north"])
             at = s["tree"].astype(int)
-            bare[at] = np.minimum(0.42, 0.85 * bow / tall[at])
-        low = np.where(fir, bare + 0.1 * (1 - bare), 0.22)
+            steep = np.where(fir[at], np.minimum(0.42, 0.85 * bow / tall[at]), 0)
+            street = (s["east"] == 0) & (s["north"] == 0)
+            bare[at] = np.where(street, np.minimum(0.6, s["rise"] / tall[at]), steep)
+        low = bare + np.where(fir, 0.1, 0.22) * (1 - bare)
 
         def make(i):
             n, e, d = foot[i]

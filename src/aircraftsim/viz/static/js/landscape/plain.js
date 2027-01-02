@@ -15,8 +15,9 @@ export class Plain {
     const file = async (name) => { const r = await get(name); if (!r.ok) throw new Error(`${name}: ${r.status}`); return r; }, floats = async (name) => new Float32Array(await (await file(name)).arrayBuffer());
     const table = async (t) => { if (!t) return []; const a = await floats(t.file), n = t.columns.length; return Array.from({ length: t.count }, (_, i) => Object.fromEntries(t.columns.map((c, k) => [c, a[i * n + k]]))); };
     const raw = (t) => (t ? floats(t.file) : new Float32Array(0)), { tables, meshes } = info;
-    const [heights, photo, trees, houses, masts, cables] = await Promise.all([floats(info.area.heights), file(info.area.photo).then((r) => r.blob()).then((b) => createImageBitmap(b, { imageOrientation: "flipY" })), table(tables.trees), table(meshes.houses), raw(tables.masts), raw(tables.cables)]);
+    const [heights, photo, trees, stems, houses, masts, cables] = await Promise.all([floats(info.area.heights), file(info.area.photo).then((r) => r.blob()).then((b) => createImageBitmap(b, { imageOrientation: "flipY" })), table(tables.trees), table(tables.stems), table(meshes.houses), raw(tables.masts), raw(tables.cables)]);
     l.heights = heights; l.n = Math.round(Math.sqrt(heights.length));
+    for (const s of stems) if (!s.east && !s.north) trees[s.tree].bare = s.rise; // by a street the crown begins higher
     l.#terrain(photo); l.#trees(trees); l.#houses(houses); l.#bars(masts, cables);
     return l;
   }
@@ -47,9 +48,11 @@ export class Plain {
     const cone = new THREE.ConeGeometry(1, 1, 6, 1, true).translate(0, 0.5, 0), ball = [1, 0].map((n) => new THREE.IcosahedronGeometry(0.5, n).translate(0, 0.5, 0));
     const [dark, light] = ["#3d5b3c", "#5d8043"].map((color) => new THREE.MeshLambertMaterial({ color, flatShading: true }));
     this.woods = [];
+    const open = trees.filter((t) => t.bare), stems = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, 1, 6, 1, true).translate(0, 0.5, 0), new THREE.MeshLambertMaterial({ color: "#5c4a38" }), open.length); // the stems that one sees
+    open.forEach((t, i) => stems.setMatrixAt(i, M.compose(at.set(t.east, t.up, -t.north), q, by.set(t.trunk, t.bare + 0.3 * (t.height - t.bare), t.trunk)))); stems.frustumCulled = false; this.group.add(stems);
     for (const [k, some] of woods) {
       const pointed = k.startsWith("true"), mesh = new THREE.InstancedMesh(pointed ? cone : ball[0], pointed ? dark : light, some.length), wide = pointed ? 1 : 2;
-      some.forEach((t, i) => mesh.setMatrixAt(i, M.compose(at.set(t.east, t.up + 0.12 * t.height, -t.north), q, by.set(wide * t.crown, 0.88 * t.height, wide * t.crown))));
+      some.forEach((t, i) => { const low = t.bare ? t.bare + 0.1 * (t.height - t.bare) : 0.12 * t.height; M.compose(at.set(t.east, t.up + low, -t.north), q, by.set(wide * t.crown, t.height - low, wide * t.crown)); mesh.setMatrixAt(i, M); });
       mesh.computeBoundingSphere(); this.group.add(mesh);
       if (pointed) continue;
       const far = new THREE.InstancedMesh(ball[1], light, 0); far.instanceMatrix = mesh.instanceMatrix; far.count = some.length; far.boundingSphere = mesh.boundingSphere;
