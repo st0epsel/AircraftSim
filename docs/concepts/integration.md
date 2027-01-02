@@ -80,7 +80,7 @@ So the physics rate is chosen for the contact model. Stiffer gear needs a faster
 
 **The quaternion** is integrated as four numbers by RK4 and renormalised after each step. Lie-group integrators (RKMK, Crouch–Grossman), which keep it on the unit sphere exactly, would change the result at the 10⁻¹⁰ level.
 
-**JSBSim**, for comparison, defaults to first-order Euler for the rotation and 2nd/3rd-order Adams–Bashforth for the translation, at 120 Hz (see [jsbsim.md](jsbsim.md)).
+**JSBSim**, for comparison, defaults to first-order Euler for the rotation and 2nd/3rd-order Adams–Bashforth for the translation, at 120 Hz.
 
 ## 5. When a different integrator would pay off
 

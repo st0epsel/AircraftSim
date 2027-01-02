@@ -43,11 +43,29 @@ Formulas, with `x` the input, `T` the time between updates:
 
 ## 4. Files with flight code
 
-A Python, JAX or C++ [controller](signal-channels.md) is a block, too. Every channel it reads becomes inputs, its command and its `/debug` values become outputs. **An input without a line gets the simulator's exact value**, so files work without a change. A line replaces it: *GPS (noisy) → your filter → position of your controller*. The file keeps its own rate, but can't run faster than the diagram.
+A Python, JAX or C++ [controller](signal-channels.md) is a block, too. Every channel it reads becomes inputs, its command and its `/debug` values become outputs. **An input without a line gets the simulator's exact value**, so files work without a change. A line replaces it: *GPS → your filter → position of your controller*. The file keeps its own rate, but can't run faster than the diagram.
 
 ## 5. Sensors
 
-Every sensor block gives either the **true** reading or a **noisy** one, and says which. New blocks for sensors start noisy; remote, course and obstacles start true. A noisy reading is made from the true signal `s` in this order:
+The truth and its measurement are separate blocks:
+
+- **Aircraft** gives the true state and nothing else: attitude (`quat`, and `angles` = roll, pitch, yaw), place (`ned`, `height`), `velocity`, body `rates`, specific force `accel`, `airspeed`, and the battery's `charge`, `voltage`, `current`. It has no settings.
+- **A sensor** measures it: true signal in, noisy reading out. Only sensors contain a noise model. Delete the sensor and connect the line directly to get the exact value; put the same signal through two sensors to have a spare one with its own noise.
+
+| Sensor | takes from the aircraft | gives |
+|---|---|---|
+| IMU | `rates`, `accel` | `gyro`, `accel` |
+| Magnetometer | `quat` | `field`: the Earth's field in body axes |
+| GPS | `ned`, `velocity` | `ned`, `velocity`, `fresh` |
+| Attitude | `quat` | `quat`, `euler` |
+| Position | `ned`, `height` | the same |
+| Velocity | `velocity` | `ned` |
+| Airspeed | `airspeed` | `speed` |
+| Battery | `charge`, `voltage`, `current` | the same |
+
+A sensor's input without a line takes the aircraft's true value, like every input. It can also take any other signal, for example that of a sensor before it. *Remote*, *course*, *obstacles* and *time* have no noise.
+
+A reading is made from the true signal `s` in this order:
 
 1. **Delay** `D` (at most 0.5 s), interpolated between updates: `s(t − D)`.
 2. **Rate** `f`: a new measurement every `1/f`; in between the last one stays. GPS says with *fresh* = 1 when there is a new one.
@@ -106,11 +124,13 @@ Every diagram has a mark: *differentiable* or *not differentiable*. Both fly equ
 
 A line that is led around something has its points in an optional list `"routes": [["gain_1", "x", [[320, 80], [410, 80]]]]`: block and input that the line leads to, then up to 12 points. It only concerns the canvas.
 
+Files of format 1 had sensor blocks with the choice *true* or *noisy*. They are translated when they are read: a true reading becomes a line from the aircraft, a noisy one a sensor between the two.
+
 `set` is what changes the form of a block (number of inputs, which file), `values` are its constants. **Constants never need compiling again; `set` and lines do.** A setup of an aircraft keeps its own constants under `<block>.<name>`; those in the file are for everyone else.
 
 **Ready-made diagrams.** *Stabilised*, *direct* and *code* aren't kept as files. They are drawn from the aircraft, and fly on the short way they always did, bit for bit as before. When one is changed, it is saved as a diagram of your own. This then runs block by block: the built-in controller's outputs go through *all outputs* and its limits once more, which changes them by less than 1 % of the travel, and only near the end stops.
 
-**What can't fly on a real aircraft** is marked on the canvas: true readings, course and obstacles. Every ready-made block has a fixed size, a fixed rate, a reset and no hidden state, so that each can get a twin in C++.
+**What can't fly on a real aircraft** is marked on the canvas: the block *Aircraft*, course and obstacles. Every ready-made block has a fixed size, a fixed rate, a reset and no hidden state, so that each can get a twin in C++.
 
 **Lines on the canvas.** The dot in the middle of a line is a handle: drag it, and the line runs through that point. The handle stays, and a new one appears on each side of it, up to 12 per line. A double-click on a used handle takes it out again. Click on a line to select it; the page on the right then shows where it leads, its size and its value in flight. *Straighten* takes out all its handles. A line is removed only with *Del* while it is selected, with *Remove* on that page, or by pulling its end off the input. If the blocks at both ends are moved together, the handles go along.
 
@@ -140,6 +160,7 @@ A diagram with an error can be saved, but doesn't fly: the block says what is wr
 |---|---|---|
 | Diagrams as control setups, canvas, live values | done (tested) | — |
 | Functions in JAX, Python, C++ | done (tested) | — |
+| The aircraft's true state and sensors as separate blocks | done (tested) | — |
 | Noise, bias, delay and rate of sensors | done (tested) | vibration, drift, slowly wandering GPS: open |
 | Differentiable mark | done (tested) | — |
 | Lines led through handles | done (tested) | — |

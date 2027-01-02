@@ -318,6 +318,45 @@ def test_session_reset_pause_and_recording(tmp_path):
     s.close()
 
 
+# ------------------------------------------------------------- cards of the aircraft
+def test_cards_are_kept_until_an_aircraft_changes(tmp_path, monkeypatch):
+    from aircraftsim.aircraft import cards
+    from aircraftsim.hangar import spec
+
+    made = []
+
+    def describe(e):
+        made.append(e.name)
+        return {"name": e.name}
+
+    monkeypatch.setattr(spec, "names", lambda: ["a", "b", "c"])
+    monkeypatch.setattr(spec, "folder", lambda n: tmp_path / n)
+    version = {"a": 1, "b": 1, "c": 1}
+    monkeypatch.setattr(spec, "version", lambda n: (version[n],))
+
+    def lookup(name):
+        if name == "c":
+            made.append("c")
+            raise ValueError("unfinished")
+        return type("E", (), {"name": name})
+
+    monkeypatch.setattr(cards, "lookup", lookup)
+    file = tmp_path / "cards.json"
+    try:
+        cards.keep(file)
+        assert cards.all_of(describe) == [{"name": "a"}, {"name": "b"}]
+        cards.keep(file)  # the next start of the program
+        assert len(cards.all_of(describe)) == 2 and made == ["a", "b", "c"]
+        version["b"] = 2
+        cards.all_of(describe)
+        assert made == ["a", "b", "c", "b"]
+        file.write_text("damaged")
+        cards.keep(file)
+        assert len(cards.all_of(describe)) == 2 and len(made) == 7
+    finally:
+        cards.keep(None)
+
+
 # --------------------------------------------------------- loading an aircraft
 class SlowSource(FakeSource):
     """Compiles in two steps, each as long as the test wants."""
@@ -384,7 +423,7 @@ def test_loading_blocks_nothing_and_the_last_choice_wins(tmp_path):
     s.close()
 
 
-def test_a_flight_ends_five_seconds_after_a_crash(tmp_path):
+def test_a_flight_ends_three_seconds_after_a_crash(tmp_path):
     clock = Clock()
     s = _session(tmp_path, clock)
     s.handle({"type": "controls", "sticks": [0, 0, 0, 1.0]})
@@ -394,14 +433,14 @@ def test_a_flight_ends_five_seconds_after_a_crash(tmp_path):
     hit = {"kind": "crash", "t": 0.22, "msg": "CRASH: nose hit a tree"}
     s.obstacle_detector.update = lambda *_: [hit]
     f = _frames(s.tick())[0]
-    assert f["end"] == {"left": 5.0, "over": False} and s.recorder is not None
+    assert f["end"] == {"left": 3.0, "over": False} and s.recorder is not None
     dt, last = 1 / s.frame_hz, f
-    for _ in range(round(5 * s.frame_hz) + 3):
+    for _ in range(round(3 * s.frame_hz) + 3):
         clock.now += dt
         s.handle({"type": "controls", "sticks": [0, 0, 0, 1.0]})
         last = _frames(s.tick())[0]
     assert last["end"] == {"left": 0.0, "over": True} and s.recorder is None
-    assert last["t"] == pytest.approx(f["t"] + 5, abs=1e-3) and not last["hold"]
+    assert last["t"] == pytest.approx(f["t"] + 3, abs=1e-3) and not last["hold"]
     clock.now += 10  # nobody sends controls: it just stands still
     still = _frames(s.tick())[0]
     assert still["t"] == last["t"] and not still["hold"] and not still["failsafe"]

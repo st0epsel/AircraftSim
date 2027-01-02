@@ -7,6 +7,7 @@ import jax
 import jax.numpy as jnp
 
 from .rigid_body import RigidBodyState
+from .terrain import Terrain
 
 Array = jax.Array
 
@@ -71,7 +72,7 @@ class Environment(eqx.Module):
     wind_ned: Array  # (3,) steady wind [m/s] (direction the air moves *to*)
     turb_sigma: Array  # (3,) turbulence intensity [m/s]; 0 disables
     turb_length: Array  # (3,) turbulence length scale [m]
-    ground_z: Array  # () NED z of the ground plane [m] (0 = reference altitude)
+    terrain: Terrain  # height of the ground around the aircraft (flat at NED z = 0)
     origin_alt: Array  # () MSL altitude of the NED origin [m]
     delta_temperature: Array  # () ISA temperature offset [K]
     ext_force_b: Array  # (3,) external force perturbation, body axes [N]
@@ -90,7 +91,7 @@ class Environment(eqx.Module):
             wind_ned=_f(wind_ned),
             turb_sigma=_f(turb_sigma),
             turb_length=_f(turb_length),
-            ground_z=_f(0.0),
+            terrain=Terrain.flat(),
             origin_alt=_f(origin_alt),
             delta_temperature=_f(0.0),
             ext_force_b=_f([0.0, 0.0, 0.0]),

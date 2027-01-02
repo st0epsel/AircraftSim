@@ -411,8 +411,3 @@ def table(vehicle: Airframe, names: list[dict]) -> dict:
         }
         for i, o in enumerate(names)
     }  # fmt: skip
-
-
-def channel_names(setup: Setup) -> dict[str, str]:
-    """Names of the free functions of the transmitter."""
-    return {f"aux{i}": setup.names.get(f"aux{i}", "") for i in range(1, 7)}

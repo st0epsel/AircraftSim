@@ -1,5 +1,5 @@
 """Crash / touchdown detection (display only): detector logic, per-frame contact peaks
-from the JAX core, the JSBSim reference, and that detection never changes the dynamics."""
+from the JAX core, and that detection never changes the dynamics."""
 
 import jax
 import jax.numpy as jnp
@@ -99,30 +99,6 @@ def test_peaks_do_not_change_the_dynamics():
         bool(jnp.all(x == y)) for x, y in zip(jax.tree.leaves(a), jax.tree.leaves(b), strict=True)
     )
     assert set(out["peaks"]) == {"impact_vn", "gear_load", "touching"}
-
-
-def test_jsbsim_reference_reports_hard_landing():
-    import jsbsim
-
-    from aircraftsim.sources.jsbsim_source import JSBSimSource
-
-    src = JSBSimSource()
-    src.reset("runway")
-    f = jsbsim.FGFDMExec(None)
-    f.set_debug_level(0)
-    f.load_model("c172p")
-    f.set_dt(src.dt)
-    f["ic/terrain-elevation-ft"] = 0.0
-    f["ic/h-agl-ft"] = 4.5 + 3.0  # gear ~0.9 m above the runway -> ~4.2 m/s at touchdown
-    f["ic/vc-kts"] = 0.0
-    f.run_ic()
-    src.fdm = f
-    det = CrashDetector(src.crash_limits)
-    for _ in range(90):
-        fr = src.step(ControlFrame(sticks=[0, 0, 0, 0]), 1 / 60)
-        det.update(fr["t"], fr["contact"])
-    assert det.crash is not None and det.crash["reason"] == "hard_landing"
-    assert 3.0 < det.crash["value"] < 4.6
 
 
 def gear_level_pitch(vehicle, gear) -> float:

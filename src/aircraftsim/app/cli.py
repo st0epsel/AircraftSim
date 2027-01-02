@@ -9,6 +9,7 @@ import os
 import threading
 from pathlib import Path
 
+from ..aircraft import cards
 from ..sim.maps import WORLDS
 from ..sim.worlds import DEFAULT_WORLD
 
@@ -21,7 +22,12 @@ def _serve(app, host: str, port: int):
     print(f"\n  AircraftSim viewer: http://localhost:{port}   (Windows browser works for WSL)\n")
     print("  Stop it with Quit on the start screen, or Ctrl + C here.\n")
     config = uvicorn.Config(
-        app, host=host, port=port, log_level="warning", timeout_graceful_shutdown=2
+        app,
+        host=host,
+        port=port,
+        log_level="warning",
+        timeout_graceful_shutdown=2,
+        ws_ping_timeout=300,  # a slow computer doesn't answer while it prepares a landscape
     )
     server = uvicorn.Server(config)
     app.state.stop = lambda: setattr(server, "should_exit", True)
@@ -33,11 +39,15 @@ def _serve(app, host: str, port: int):
         os._exit(0)
 
 
+def _cache() -> Path:
+    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "aircraftsim"
+
+
 def _keep_compiled():
     """Keep what JAX compiles on disk: an aircraft that was flown before is ready much sooner."""
     import jax
 
-    root = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "aircraftsim/jax"
+    root = _cache() / "jax"
     with contextlib.suppress(AttributeError, OSError):  # an option this version doesn't know
         jax.config.update("jax_persistent_cache_min_compile_time_secs", 0.1)
         jax.config.update("jax_compilation_cache_dir", str(root))
@@ -161,7 +171,6 @@ def main(argv=None):
         does = lambda e: " + ".join(k for k in ("hovers", "glides") if getattr(e, k))
         for e in entries():
             print(f"{e.name:14s} {does(e):15s} {e.title}  spawns={','.join(e.spawns)}")
-        print(f"{'jsbsim_c172p':14s} {'glides':15s} JSBSim reference c172p (non-differentiable)")
         return
 
     if args.cmd == "tunnel":
@@ -195,6 +204,7 @@ def main(argv=None):
         world=args.world,
     )
     _keep_compiled()
+    cards.keep(_cache() / "cards.json")
     session.choose(args.vehicle, args.spawn)  # the page is there at once, the aircraft follows
     _serve(create_app(session, args.log_dir), args.host, args.port)
 

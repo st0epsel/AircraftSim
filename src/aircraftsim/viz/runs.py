@@ -184,17 +184,16 @@ class RunStore:
 
 
 def _entry(vehicle: str):
-    """Registry entry; the JSBSim reference uses that of our own C172P."""
     try:
         return lookup(vehicle)
     except (KeyError, ValueError, OSError):  # deleted, or an own aircraft that is unfinished
-        return lookup("c172p") if "c172p" in vehicle else None
+        return None
 
 
 @lru_cache(maxsize=64)
 def _guide(world: str, e: AircraftEntry, start: str) -> dict:
     w = WORLDS[world]
-    floor = w.floor_start[0] if start == "floor" else None
+    floor = w.floor_start[0] if start == "floor" and w.floor_start else None
     return guide_run(w.gates, e.kind, e.cruise_speed, laps=w.laps, floor=floor)
 
 

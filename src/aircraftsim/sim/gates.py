@@ -1,11 +1,12 @@
 """Fly-through gates (game layer, outside the differentiable core).
 
-A gate is a vertical rectangle in the world: centre (NED), the heading it is meant to be
-flown through, width and height. ``GateDetector`` checks, frame by frame, whether the
-straight segment between the previous and the current vehicle position crosses the gate's
-plane inside the rectangle. That is exact for any speed (no tunnelling at 60 Hz) and
-needs nothing from the physics. A passage raises a flag and an event; there is no score yet.
-The frame is four boxes (``bar_boxes``) for the strike detection in ``sim/obstacles.py``.
+A gate is a rectangle in the world: centre (NED), the heading it is meant to be flown
+through, width and height. It stands upright, or tilted for a way that climbs or falls.
+``GateDetector`` checks, frame by frame, whether the straight segment between the previous
+and the current vehicle position crosses the gate's plane inside the rectangle. That is
+exact for any speed (no tunnelling at 60 Hz) and needs nothing from the physics. A passage
+raises a flag and an event; there is no score yet. The frame is four boxes (``bar_boxes``)
+for the strike detection in ``sim/obstacles.py``.
 
 See docs/concepts/gates.md.
 """
@@ -29,6 +30,21 @@ class Gate:
     height: float  # inner opening [m]
     bar: float = 0.0  # frame thickness [m] (0 = 8 % of the smaller side)
     role: str = "gate"  # "start" | "gate" | "finish" (sim/race.py)
+    tilt: float = 0.0  # the way through climbs by this angle [rad], negative: falls
+
+    @property
+    def way(self) -> np.ndarray:
+        """Unit vector of the passage, NED."""
+        flat = math.cos(self.tilt)
+        north, east = flat * math.cos(self.heading), flat * math.sin(self.heading)
+        return np.array([north, east, -math.sin(self.tilt)])
+
+    @property
+    def under(self) -> np.ndarray:
+        """Unit vector from the middle to the lower side of the opening, NED."""
+        lean = math.sin(self.tilt)
+        north, east = lean * math.cos(self.heading), lean * math.sin(self.heading)
+        return np.array([north, east, math.cos(self.tilt)])
 
     @property
     def thickness(self) -> float:
@@ -41,25 +57,27 @@ class Gate:
 
     def bar_boxes(self) -> tuple[Box, ...]:
         """The frame around the opening as four boxes (what ``buildGate`` in world.js draws)."""
-        n, e, d = self.center
         w, h, t = self.width, self.height, self.thickness
         un, ue = -math.sin(self.heading), math.cos(self.heading)  # to the right of the passage
-        bars = [  # offset to the right, offset down, width, height
+        bars = [  # offset to the right, offset to the lower side, width, height
             (0.0, -(h + t) / 2, w + 2 * t, t),
             (0.0, (h + t) / 2, w + 2 * t, t),
             (-(w + t) / 2, 0.0, t, h),
             ((w + t) / 2, 0.0, t, h),
         ]
-        return tuple(
-            Box(f"{self.name} frame", (n + r * un, e + r * ue, d + dz), (t, bw, bh), self.heading)
-            for r, dz, bw, bh in bars
-        )
+        out = []
+        for r, low, bw, bh in bars:
+            (n, e, d), (dn, de, dd) = self.center, low * self.under
+            at = (n + r * un + float(dn), e + r * ue + float(de), d + float(dd))
+            name = f"{self.name} frame"
+            out.append(Box(name, at, (t, bw, bh), self.heading, pitch=self.tilt))
+        return tuple(out)
 
     def crossing(self, p0, p1) -> tuple[float, int] | None:
         """Fraction f in [0, 1] along p0 -> p1 where the segment passes through the opening,
         and the direction (+1 along ``heading``, -1 against it); None if it misses."""
         c = np.asarray(self.center, float)
-        n = np.array([math.cos(self.heading), math.sin(self.heading), 0.0])
+        n = self.way
         u = np.array([-math.sin(self.heading), math.cos(self.heading), 0.0])
         p0, p1 = np.asarray(p0, float), np.asarray(p1, float)
         s0, s1 = float(n @ (p0 - c)), float(n @ (p1 - c))
@@ -67,7 +85,7 @@ class Gate:
             return None
         f = s0 / (s0 - s1)
         p = p0 + f * (p1 - p0) - c
-        if abs(float(u @ p)) <= self.width / 2 and abs(p[2]) <= self.height / 2:
+        if abs(float(u @ p)) <= self.width / 2 and abs(float(self.under @ p)) <= self.height / 2:
             return f, (1 if s1 > s0 else -1)
         return None
 

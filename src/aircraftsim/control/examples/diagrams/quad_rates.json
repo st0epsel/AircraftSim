@@ -1,5 +1,5 @@
 {
- "format": 1,
+ "format": 2,
  "title": "Quad, rates (Acro)",
  "rate": 480.0,
  "seed": 0,
@@ -12,9 +12,7 @@
     40.0,
     60.0
    ],
-   "set": {
-    "reading": "true"
-   },
+   "set": {},
    "values": {}
   },
   {
@@ -25,9 +23,7 @@
     40.0,
     360.0
    ],
-   "set": {
-    "reading": "noisy"
-   },
+   "set": {},
    "values": {}
   },
   {
@@ -204,6 +200,17 @@
    ],
    "set": {},
    "values": {}
+  },
+  {
+   "id": "aircraft",
+   "type": "aircraft",
+   "title": "",
+   "at": [
+    -180.0,
+    360.0
+   ],
+   "set": {},
+   "values": {}
   }
  ],
  "lines": [
@@ -344,6 +351,18 @@
    "out",
    "scope",
    "x"
+  ],
+  [
+   "aircraft",
+   "rates",
+   "imu",
+   "rates"
+  ],
+  [
+   "aircraft",
+   "accel",
+   "imu",
+   "accel"
   ]
  ]
 }

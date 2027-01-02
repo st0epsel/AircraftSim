@@ -37,7 +37,7 @@ SI units and radians. World axes are north, east, down (NED); body axes are forw
 | | `point` (3), `direction` (3) | nearest point on the course line [m, NED] and the unit vector along the line there |
 | `/obstacles` | `active`, `distance`, `direction` (3) | 1 if the world has obstacles; distance from the centre of gravity to the nearest surface [m]; unit vector to it, NED. The ground doesn't count |
 
-**These are exact values.** Real sensors are noisy, biased and late. A controller that flies here can still fail on the aircraft for that reason. In a [block diagram](block-diagrams.md#5-sensors) every channel can be read with noise, also by a file with flight code. `/position`, `/velocity` and `/attitude` are what an estimator (ArduPilot's EKF) would deliver, not raw sensors. `/course` and `/obstacles` are updated once per frame (60 Hz) and don't exist on ArduPilot.
+**These are exact values.** Real sensors are noisy, biased and late. A controller that flies here can still fail on the aircraft for that reason. In a [block diagram](block-diagrams.md#5-sensors) sensor blocks put noise on them, also by a file with flight code. `/position`, `/velocity` and `/attitude` are what an estimator (ArduPilot's EKF) would deliver, not raw sensors. `/course` and `/obstacles` are updated once per frame (60 Hz) and don't exist on ArduPilot.
 
 ## 3. The commands
 

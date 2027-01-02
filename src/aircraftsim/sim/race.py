@@ -41,7 +41,8 @@ def flown(gates, laps: int = 0) -> tuple[Gate, ...]:
 def course_id(gates, laps: int = 0) -> str:
     """Fingerprint of the geometry: runs on a changed course are not comparable."""
     size = lambda g: (*g.center, g.heading, g.width, g.height)
-    key = [[*(round(float(x), 4) for x in size(g)), g.role] for g in gates]
+    tilt = lambda g: [round(g.tilt, 4)] if g.tilt else []
+    key = [[*(round(float(x), 4) for x in size(g)), g.role, *tilt(g)] for g in gates]
     if laps:
         key.append(["laps", laps])
     return hashlib.sha1(json.dumps(key).encode()).hexdigest()[:10]
@@ -54,7 +55,7 @@ def course_line(gates, step: float = 1.0) -> np.ndarray:
     pieces = []
     for a, b in zip(gates[:-1], gates[1:], strict=True):
         p0, p1 = np.array(a.center, float), np.array(b.center, float)
-        d0, d1 = (np.array([math.cos(g.heading), math.sin(g.heading), 0.0]) for g in (a, b))
+        d0, d1 = a.way, b.way
         chord = p1 - p0
         c = np.linalg.norm(chord)
         cos_half = np.clip([d0 @ chord / c, d1 @ chord / c], -1, 1)  # angles tangent - chord

@@ -255,7 +255,7 @@ def test_course_line_crosses_every_gate_squarely(world):
 def test_every_course_is_clear_for_its_aircraft(world):
     """The computed line of every suited aircraft is a successful run without a strike."""
     for name in world.suits:
-        e = lookup(name.removeprefix("jsbsim_"))
+        e = lookup(name)
         run = guide_run(world.gates, e.kind, e.cruise_speed, rate_hz=60.0, laps=world.laps)
         span = e.visual.get("span") or 3 * e.visual["arm"]
         assert world.gates[0].width > 1.2 * span, name
@@ -355,7 +355,7 @@ def test_guide_and_bad_ids(tmp_path):
     first = st.trajectories("gates", "flying_wing")[0]
     assert first["kind"] == "guide" and 60 < first["time"] < 80
     assert st.trajectories("flat", "flying_wing") == []
-    assert st.trajectories("airrace", "jsbsim_c172p")[0]["kind"] == "guide"
+    assert st.trajectories("airrace", "c172p")[0]["kind"] == "guide"
     guide = st.load("guide", "gates", "quad_x250")
     assert guide["visual"]["kind"] == "multirotor" and guide["pos"][0] == [60.0, 0.0, -40.0]
     outside = ("run/../secret.json", "run/../../secret.json", str(tmp_path / "secret.json"))
@@ -519,6 +519,7 @@ def test_session_floor_start(session, monkeypatch):
     assert s.spawn == "gate" and s.race.next == 1 and s.race.best is None
     s.select("fake", "floor")
     assert s.spawn == "gate"
+    s.select("quad", "gate")
 
 
 def test_session_strike_and_practice_are_not_stored(session):
@@ -543,10 +544,10 @@ def test_a_flight_ends_after_the_finish(session, tmp_path):
     path = s.recorder.path
     drive(s, 2.0)
     s.obstacle_detector.update = lambda *_: hit
-    events, f = drive(s, 3.0)
+    events, f = drive(s, 1.5)
     assert not events and f["crash"] is None and f["race"]["result"]["ok"] and not f["end"]["over"]
     _, f = drive(s, 4.0)
-    assert f["end"]["over"] and f["t"] == pytest.approx(6.5, abs=0.05) and s.recorder is None
+    assert f["end"]["over"] and f["t"] == pytest.approx(4.5, abs=0.05) and s.recorder is None
     ep = load_log(path)["episodes"][0]
     assert "crash" not in ep and ep["t"][-1] == pytest.approx(f["t"], abs=0.01)
     entry = next(e for e in s.runs.recordings() if e["name"] == path.name)

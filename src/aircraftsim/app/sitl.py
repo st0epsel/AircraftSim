@@ -111,14 +111,14 @@ class SitlSource(FDMSource):
     def set_book(self, book, ident=None):
         """Nor any control setup."""
 
-    def _steps(self, n, tune, state, u, trim, key, dt):
-        v = self._with(tune)
+    def _steps(self, n, given, state, u, trim, key, dt):
+        v, env = self._with(given), self.around(given)
         level = "actuators" if self.quad else "torque"
         zero = Command.make(throttle=0.0, arm=1.0)
         cmd = Command(sticks=zero.sticks, mode=zero.mode, trim=trim, aux=zero.aux)
 
         def body(s, k):
-            s, sensed, out = commanded_step(v, self.env, s, cmd, u, level, k, dt)
+            s, sensed, out = commanded_step(v, env, s, cmd, u, level, k, dt)
             return s, (sensed, out, contact_peaks(out))
 
         key, sub = jax.random.split(key)
@@ -206,10 +206,17 @@ class SitlSource(FDMSource):
         """Advance by one step of ArduPilot. Returns the values of ``_values``."""
         with self.guard:
             n = max(1, math.ceil(self.entry.physics_hz / rate - 1e-6))
+            self._follow(self.state.rb.pos)
             u = jnp.asarray(self.signals(pwm))
             dt = jnp.asarray(1.0 / (rate * n), jnp.float32)
             self.state, self._out, peaks, values, self._key = self._many(
-                n, self.tune, self.state, u, jnp.asarray(self.base_trim, jnp.float32), self._key, dt
+                n,
+                self.given,
+                self.state,
+                u,
+                jnp.asarray(self.base_trim, jnp.float32),
+                self._key,
+                dt,
             )
             self._u = u
             peaks, values = jax.device_get((peaks, values))

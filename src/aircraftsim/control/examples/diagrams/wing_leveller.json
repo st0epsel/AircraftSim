@@ -1,5 +1,5 @@
 {
- "format": 1,
+ "format": 2,
  "title": "Wing leveller",
  "rate": 480.0,
  "seed": 0,
@@ -12,9 +12,7 @@
     40.0,
     60.0
    ],
-   "set": {
-    "reading": "true"
-   },
+   "set": {},
    "values": {}
   },
   {
@@ -25,9 +23,7 @@
     40.0,
     340.0
    ],
-   "set": {
-    "reading": "noisy"
-   },
+   "set": {},
    "values": {}
   },
   {
@@ -38,9 +34,7 @@
     40.0,
     460.0
    ],
-   "set": {
-    "reading": "noisy"
-   },
+   "set": {},
    "values": {}
   },
   {
@@ -51,9 +45,7 @@
     40.0,
     600.0
    ],
-   "set": {
-    "reading": "noisy"
-   },
+   "set": {},
    "values": {}
   },
   {
@@ -320,6 +312,17 @@
    ],
    "set": {},
    "values": {}
+  },
+  {
+   "id": "aircraft",
+   "type": "aircraft",
+   "title": "",
+   "at": [
+    -180.0,
+    340.0
+   ],
+   "set": {},
+   "values": {}
   }
  ],
  "lines": [
@@ -508,6 +511,30 @@
    "throttle",
    "torque",
    "throttle"
+  ],
+  [
+   "aircraft",
+   "quat",
+   "attitude",
+   "quat"
+  ],
+  [
+   "aircraft",
+   "rates",
+   "imu",
+   "rates"
+  ],
+  [
+   "aircraft",
+   "accel",
+   "imu",
+   "accel"
+  ],
+  [
+   "aircraft",
+   "airspeed",
+   "airspeed",
+   "airspeed"
   ]
  ]
 }

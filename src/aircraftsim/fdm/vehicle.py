@@ -26,6 +26,7 @@ from .integrators import INTEGRATORS
 from .rigid_body import RigidBodyState
 from .rotations import euler_from_quat, quat_to_dcm
 from .smooth import safe_atan2, safe_norm
+from .terrain import ground
 from .types import Command, Environment, SimState
 
 Array = jax.Array
@@ -75,7 +76,7 @@ class AirData(eqx.Module):
     qbar: Array
     mach: Array
     altitude: Array  # MSL altitude [m]
-    height_agl: Array  # height above the ground plane [m]
+    height_agl: Array  # height above the ground below [m]
 
 
 def air_data(rb: RigidBodyState, env: Environment, gust: Array) -> AirData:
@@ -85,7 +86,7 @@ def air_data(rb: RigidBodyState, env: Environment, gust: Array) -> AirData:
     va = safe_norm(v)
     alpha = safe_atan2(v[2], v[0])
     beta = safe_atan2(v[1], jnp.sqrt(v[0] * v[0] + v[2] * v[2] + 1e-12))
-    h_agl = env.ground_z - rb.pos[2]
+    h_agl = ground(env.terrain, rb.pos[:2])[0] - rb.pos[2]
     alt = env.origin_alt + (-rb.pos[2])
     atm = isa(alt, env.delta_temperature)
     qbar = 0.5 * atm.rho * va * va

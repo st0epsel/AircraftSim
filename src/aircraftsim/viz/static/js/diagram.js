@@ -5,7 +5,7 @@ import { api } from "./api.js";
 import { button, h } from "./editor/forms.js";
 import { Lines, MOST } from "./lines.js";
 
-const COLORS = { Inputs: "#24507a", Constants: "#6b5a1e", Math: "#3a4354", Time: "#4a3f6b", Signals: "#3a4354", Controllers: "#2c6148", "Your functions": "#7a3f5c", Outputs: "#7a4a24" };
+const COLORS = { Inputs: "#24507a", Sensors: "#1f5f5b", Constants: "#6b5a1e", Math: "#3a4354", Time: "#4a3f6b", Signals: "#3a4354", Controllers: "#2c6148", "Your functions": "#7a3f5c", Outputs: "#7a4a24" };
 const LANGUAGES = { jax: "JAX", python: "Python", cpp: "C++" };
 const show = (v) => +Number(v).toPrecision(5);
 const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -77,7 +77,6 @@ class DiagramEditor {
     c.getMenuOptions = () => [{ content: "Add a block …", callback: (v, o, e) => c.showSearchBox(e) }, { content: "Show all", callback: () => this._fit() }];
     c.getNodeMenuOptions = (node) => [
       { content: "Copy", callback: () => { c.selectNode(node, true); c.copyToClipboard(); c.pasteFromClipboard(); this._changed(); } },
-      { content: "Turn into the other reading", disabled: !(node.properties.type in this.models), callback: () => { this._set(node, "reading", node.properties.set.reading === "noisy" ? "true" : "noisy"); } },
       { content: "Remove", callback: () => { this.graph.remove(node); this._changed(); } }];
     c.onSelectionChange = (nodes) => { const n = Object.values(nodes || {}); if (n.length) this.lines.chosen = null; this._props(n.length === 1 ? n[0] : null); };
     // Several selected blocks can be dragged at any one of them; Shift or Ctrl isn't needed.
@@ -102,7 +101,7 @@ class DiagramEditor {
     Object.assign(this, { aircraft, setup, closed, clear: [], past: [], at: -1, page: null, ports: {}, problems: [], marked: null, live: null });
     this.catalogue = await api("/diagrams");
     this.kinds = Object.fromEntries(this.catalogue.blocks.map((b) => [b.type, b]));
-    this.models = Object.fromEntries(this.catalogue.blocks.filter((b) => b.sets.reading).map((b) => [b.type, b]));
+    this.models = Object.fromEntries(this.catalogue.blocks.filter((b) => b.group === "Sensors").map((b) => [b.type, b]));
     this._take(await api(this.path));
     this.box.classList.remove("hidden");
     this._size(); this._list(); this._fit(); this._props(null);
@@ -171,7 +170,7 @@ class DiagramEditor {
     blocks.sort((a, b) => (a.id < b.id ? -1 : 1)); // selecting a block changes LiteGraph's order
     const lines = Object.values(this.graph.links).filter((l) => l && by[l.origin_id] && by[l.target_id]).map((l) => [by[l.origin_id].properties.id, by[l.origin_id].outputs[l.origin_slot].name, by[l.target_id].properties.id, by[l.target_id].inputs[l.target_slot].name]);
     const routes = this.lines.routes();
-    return clone({ format: 1, ...this.meta, blocks, lines: lines.sort((a, b) => (a.join() < b.join() ? -1 : 1)), ...(routes.length ? { routes } : {}) });
+    return clone({ format: 2, ...this.meta, blocks, lines: lines.sort((a, b) => (a.join() < b.join() ? -1 : 1)), ...(routes.length ? { routes } : {}) });
   }
   _free(base) {
     const stem = base.replace(/_\d+$/, "").slice(0, 32), taken = new Set(this.graph._nodes.map((n) => n.properties.id));
@@ -202,7 +201,8 @@ class DiagramEditor {
     if (p.type === "function") return p.set.name || "sin";
     if (p.type === "compare") return `a ${p.set.test || ">"} b`;
     if (p.type === "sum") return p.set.signs || "+-";
-    if (p.type in this.models) return p.set.reading === "noisy" ? "noisy" : "true";
+    if (p.type in this.models) return Object.entries(p.values).length && Object.keys(this.models[p.type].values).every((k) => !v(k) || v(k) === "0") ? "no faults" : "noisy";
+    if (p.type === "aircraft") return "true state";
     if (p.type === "own" || p.type === "file") return LANGUAGES[port.where] || "";
     return "";
   }
@@ -211,7 +211,7 @@ class DiagramEditor {
     const text = this._line(n);
     if (!text || n.flags.collapsed) return;
     g.font = "12px system-ui, sans-serif"; g.textAlign = "center";
-    g.fillStyle = text === "noisy" ? "#7fdbca" : text === "true" && n.properties.type in this.models ? "#d29922" : "#aab4c5";
+    g.fillStyle = text === "noisy" ? "#7fdbca" : text === "true state" ? "#d29922" : "#aab4c5";
     g.fillText(text, n.size[0] / 2, n.size[1] - 7);
     g.textAlign = "left";
   }
@@ -250,7 +250,7 @@ class DiagramEditor {
     for (const b of this.catalogue.blocks) put(b.group, { type: b.type, title: b.title, text: b.text, set: Object.fromEntries(Object.entries(b.sets).map(([k, v]) => [k, v[1]])) });
     for (const f of this.catalogue.files) put("Controllers", { type: "file", title: f.name, text: f.text, set: { file: f.id } });
     for (const f of this.catalogue.functions) for (const x of f.functions) put("Your functions", { type: "own", title: x.name, text: x.text || f.file, set: { file: f.file, name: x.name } });
-    const order = ["Inputs", "Constants", "Math", "Time", "Signals", "Controllers", "Your functions", "Outputs"];
+    const order = ["Inputs", "Sensors", "Constants", "Math", "Time", "Signals", "Controllers", "Your functions", "Outputs"];
     const first = (x) => (!words.length ? 0 : x.title.toLowerCase().startsWith(words[0]) ? 0 : x.title.toLowerCase().includes(words[0]) ? 1 : 2), best = (g) => Math.min(9, ...(groups.get(g) || []).map(first));
     if (words.length) order.sort((a, b) => best(a) - best(b));
     this.list.replaceChildren(...order.flatMap((g) => {
@@ -409,7 +409,7 @@ class DiagramEditor {
       ...list(reasons), ...list(notes),
       h("h4", { text: "How it works" }),
       h("p", { class: "hint", text: "Drag a block from the left, or double-click on the canvas to search. Pull a line from an output on the right side of a block to an input on the left side of another. Drag the dot in the middle of a line to lead it around something; a double-click on a dot takes it out again. Click on a line to select it. Delete removes what is selected, Ctrl+C and Ctrl+V copy it." }),
-      h("p", { class: "hint", text: "A yellow mark in a block's corner: this doesn't exist on a real aircraft (true readings, course, obstacles)." })];
+      h("p", { class: "hint", text: "A yellow mark in a block's corner: this doesn't exist on a real aircraft (the true state, course, obstacles)." })];
   }
   _linePage(l) {
     const [a, b] = [this.graph.getNodeById(l.origin_id), this.graph.getNodeById(l.target_id)], from = a.outputs[l.origin_slot].name, to = b.inputs[l.target_slot].name;
@@ -448,7 +448,7 @@ class DiagramEditor {
       out.push(this._row(title, this._number(p.values[k] ?? start, (v) => { p.values = { ...p.values, [k]: v }; this._dress(n); this._changed(); }, low, high), unit));
       if (own) out.push(h("div", { class: "dg-own" }, h("span", { class: "hint", text: `This aircraft has its own value: ${show(this.page.values[key])}` }), button("Drop it", () => { this.clear.push(key); this._dress(n); this._top(); this._props(n); }), button("For all", () => { p.values = { ...p.values, [k]: this.page.values[key] }; this.clear.push(key); this._dress(n); this._changed(); this._top(); this._props(n); })));
     }
-    if (port && port.real === false) out.push(h("p", { class: "hint", text: p.type in this.models && this.models[p.type].sets.reading && p.set.reading !== "noisy" ? "A real aircraft has no exact reading. For something you want to fly for real, take the noisy one." : "This doesn't exist on a real aircraft." }));
+    if (port && port.real === false) out.push(h("p", { class: "hint", text: p.type === "aircraft" ? "A real aircraft doesn't know its exact state. For something you want to fly for real, put sensor blocks in between." : "This doesn't exist on a real aircraft." }));
     if (this.page.editable) out.push(h("div", { class: "btnrow" }, button("Remove", () => { this.graph.remove(n); this._props(null); this._changed(); }, { class: "ed-button danger" })));
     return out;
   }

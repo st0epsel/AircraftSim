@@ -1,5 +1,5 @@
 """What a world is: obstacles, race courses, decoration and the RC pilot's place (game layer,
-outside the differentiable core, which only knows the flat ground). The worlds themselves are
+outside the differentiable core, which only knows the ground). The worlds themselves are
 files, read by ``maps.py``.
 
 All coordinates are NED metres from the local origin; the runway starts there and points
@@ -15,6 +15,7 @@ from functools import cached_property
 from .gates import Gate
 from .obstacles import Box, Cylinder
 from .race import course_id, course_line, flown, is_course
+from .solid import Land, land
 
 MIN_FLOOR_DISTANCE = 3.0  # [m] from the start gate to the start on the floor behind it
 
@@ -49,6 +50,7 @@ class World:
     suits: tuple[str, ...] = ()  # aircraft the course is made for (registry names)
     ground: str = "grass"  # appearance: "grass" | "sand" | "concrete" | "water"
     patches: tuple[Patch, ...] = ()  # a beach, a river
+    landscape: str | None = None  # a real one from maps/landscapes/, in place of ground and trees
     runway: bool = True  # appearance: 800 x 30 m runway from the origin to the north
     trees: bool = True
     pilot_pos: tuple[float, float, float] = (60.0, -40.0, -1.7)  # the RC pilot's eyes
@@ -71,13 +73,21 @@ class World:
         """Position and heading of an aircraft placed in the start gate."""
         return (self.gates[0].center, self.gates[0].heading) if self.course else None
 
-    @cached_property
+    @property
+    def land(self) -> Land | None:
+        """The solid side of its landscape, None on flat ground."""
+        return land(self.landscape)
+
+    @property
     def floor_start(self) -> tuple[tuple[float, float, float], float] | None:
         """Place on the ground behind the start gate and heading, for aircraft that take off
-        vertically. As far back as the gate is high, so the way up to it rises by 45 degrees."""
+        vertically. As far back as the gate is high, so the way up to it rises by 45 degrees.
+        In a landscape a level place near there, None if there isn't any."""
         if self.start is None:
             return None
         (n, e, d), heading = self.start
+        if (land := self.land) is not None:
+            return land.floor(n, e, heading, -d)
         back = max(MIN_FLOOR_DISTANCE, -d)
         return (n - back * math.cos(heading), e - back * math.sin(heading), 0.0), heading
 
@@ -108,6 +118,7 @@ class World:
             "line": line,
             "suits": self.suits,
             "ground": self.ground,
+            "landscape": self.landscape,
             "patches": [asdict(p) for p in self.patches],
             "runway": self.runway,
             "trees": self.trees,

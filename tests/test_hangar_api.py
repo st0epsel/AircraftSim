@@ -139,9 +139,8 @@ def test_all_aircraft_are_in_one_list_and_can_be_changed(client, hangar):
     listed = {a["name"]: a for a in client.get("/api/hangar").json()["aircraft"]}
     assert set(listed) == set(spec.shipped_names()) and "c172p" in listed and "quad_x250" in listed
     assert all(a["ready"] and a["shipped"] and not a["changed"] for a in listed.values())
-    # JSBSim itself is another program, not an aircraft that could be edited.
     flown = {v["name"] for v in client.session.hello()["vehicles"]}
-    assert flown - set(listed) == {"jsbsim_c172p"}
+    assert flown == set(listed)
 
     s = client.get("/api/hangar/c172p").json()
     assert s["editable"] and s["shipped"] and not s["changed"]

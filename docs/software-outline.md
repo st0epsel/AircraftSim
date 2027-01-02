@@ -1,7 +1,7 @@
 # AircraftSim software outline
 
 This document describes how AircraftSim is put together: which parts exist, what each one is responsible for, how data moves between them, and which conventions hold everywhere. It covers the code as of step 1 (hand-flying sample models) with the aircraft editor. Other documents cover:
-- **what the models compute and why**: the [model concepts](concepts/README.md) — [vehicle dynamics](concepts/vehicle-dynamics.md), [aerodynamics](concepts/aerodynamics.md), [atmosphere and turbulence](concepts/atmosphere-and-turbulence.md), [ground contact and crashes](concepts/ground-contact-and-crashes.md), [integration](concepts/integration.md), [rotors and propellers](concepts/rotors-and-propellers.md), [electric power](concepts/electric-power.md), [aircraft editor](concepts/aircraft-editor.md), [wind tunnel](concepts/wind-tunnel.md), [JSBSim](concepts/jsbsim.md). These pages are the specification: when a concept changes, the page changes first and the code follows;
+- **what the models compute and why**: the [model concepts](concepts/README.md) — [vehicle dynamics](concepts/vehicle-dynamics.md), [aerodynamics](concepts/aerodynamics.md), [atmosphere and turbulence](concepts/atmosphere-and-turbulence.md), [ground contact and crashes](concepts/ground-contact-and-crashes.md), [integration](concepts/integration.md), [rotors and propellers](concepts/rotors-and-propellers.md), [electric power](concepts/electric-power.md), [aircraft editor](concepts/aircraft-editor.md), [wind tunnel](concepts/wind-tunnel.md). These pages are the specification: when a concept changes, the page changes first and the code follows;
 - the literature behind them: [research/flight-simulation-research.md](../research/flight-simulation-research.md);
 - installing and flying: the [README](../README.md).
 
@@ -20,13 +20,12 @@ AircraftSim has three layers:
 │   └─> app.js main loop ────────┼──── ~60 Hz ──────>│   └─> app/live.py  LiveSession                 │
 │                                │                   │         pacing 60 Hz, failsafe/HOLD, recorder  │
 │ views/live.js    3D feed + HUD │  StateFrame       │                                                │
-│ views/cube.js    3D cube       │<──── 60 Hz ───────┤         └─> sources/  FDMSource | JSBSimSource │
+│ views/cube.js    3D cube       │<──── 60 Hz ───────┤         └─> sources/  FDMSource | SitlSource   │
 │ views/topview.js 2D top view   │                   │               └─> fdm/  step(), vehicle models │
 │ store.js  trajectories         │  GET /api/logs    │                                                │
 │                                │<──────────────────┤ viz/recorder.py  logs/*.jsonl.gz, *.npz        │
 └────────────────────────────────┘                   └────────────────────────────────────────────────┘
 
- Offline:  JSBSim XML ──importers/jsbsim.py──> aircraft/data/c172p.json ──aircraft/c172p.py──> Vehicle pytree
  Editor:   STL + components ──hangar/──> hangar/<name>/*.json ──hangar/build.py──> Vehicle pytree
 ```
 
@@ -42,7 +41,6 @@ docs/concepts/              model concepts (normative; each page ends with a Sta
 docs/writing-controllers.md guide to flight code of your own, up to ArduPilot
 media/                      figures for docs/concepts (generated) + figures.json (quoted numbers)
 research/                   research summary; thesis PDF (reference for the later RL/BPTT API)
-tools/jsbsim_import.py      CLI: JSBSim aircraft -> aircraft/data/<model>.json
 tools/gen_flying_wing_aero.py   CFD fit + AeroSandbox (VLM + NeuralFoil) -> aircraft/data/flying_wing.json
 tools/make_figures.py       regenerates media/*.png from the current models
 tools/airfoil_benchmark.py      quick estimate and OpenFOAM against measured airfoils
@@ -67,6 +65,7 @@ src/aircraftsim/
     interp.py               differentiable 1-D and 2-D (linear, cubic Hermite) and N-D interpolation
     power.py                LiPo battery, N brushless motors with propellers, supply of a quad's rotors
     atmosphere.py           ISA, Dryden-like keyed turbulence
+    terrain.py              the ground as a small grid of heights, smooth in between
     ground.py               soft spring-damper contact points with smooth friction and brakes;
                             reports per-point depth and vertical speed (diagnostics only)
     actuators.py            first-order servo lag with a rate limit, smooth command limits
@@ -75,7 +74,7 @@ src/aircraftsim/
       airframe.py           Airframe: every aircraft of the editor. Wing optional, any number of motors,
                             tilt mounts; its controller for hover, transition and wing flight
       fixed_wing.py         FixedWing vehicle (optional surface mixer, e.g. elevons);
-                            LinearAero (incl. ground effect), TableAero; Electric/PistonPropulsion
+                            LinearAero (incl. ground effect); Electric/PistonPropulsion
       jsbsim_aero.py        JSBSimAero: imported JSBSim function trees evaluated in JAX
       multirotor.py         Multirotor vehicle with onboard Acro/Angle controller and mixer,
                             optional battery
@@ -125,11 +124,8 @@ src/aircraftsim/
     cpp/                    flight_code.h (the interface), host.cpp (the process here),
                             ardupilot/ (adapters for Copter and Plane, install.py)
     examples/               controllers to fly or copy
-  importers/jsbsim.py       JSBSim XML parser -> JSON spec
   sources/                  things that produce StateFrames for the live app
-    base.py                 SimSource protocol
     fdm_source.py           the JAX core, jit-compiled, one vehicle
-    jsbsim_source.py        JSBSim itself (non-differentiable reference)
   app/
     cli.py                  `aircraftsim fly | view | list | tunnel | sitl`
     live.py                 LiveSession: real-time loop, failsafe, HOLD, recording
@@ -146,8 +142,11 @@ src/aircraftsim/
     static/                 browser viewer (no build step; three.js vendored)
   sim/crash.py              crash / touchdown detection (game layer, outside the core)
   sim/gates.py              fly-through gates: passage detection (game layer)
-  sim/obstacles.py          boxes and cylinders, strike detection (game layer)
+  sim/obstacles.py          shapes, strike detection (game layer)
+  sim/solid.py              a landscape for physics and strikes: heights, trees, houses, wires, places to start
   sim/worlds.py             what a world is: obstacles, race course, decoration
+  viz/swiss.py              asks swissloader for previews and landscapes, in a process of its own
+  sim/landscapes.py         finished landscapes in maps/landscapes/: where they are, whether they fit
   sim/maps.py               map files: format, rules, checks with line numbers, kept versions
   maps/*.json               the maps that come with the program, and their JSON schema
   sim/race.py               race rules, clock and splits, course line, computed ghost (game layer)
@@ -208,7 +207,7 @@ Every vehicle's outputs include: `airspeed, alpha, beta, altitude, height_agl, q
 
 ### 3.4 Conventions (hold everywhere)
 
-- **Frames.** World is NED (north, east, down) on a flat earth with the ground at `env.ground_z` (0 by default). Body axes are FRD (forward, right, down). The quaternion `[w, x, y, z]` rotates body to NED.
+- **Frames.** World is NED (north, east, down) on a flat earth with the ground from `env.terrain` (level at 0 by default). Body axes are FRD (forward, right, down). The quaternion `[w, x, y, z]` rotates body to NED.
 - **Units.** SI at every interface. The JSBSim function trees are evaluated internally in English units and converted at the boundary.
 - **Command** (the same for every vehicle, so the transmitter mapping is universal):
   - `sticks = [roll, pitch, yaw, throttle]`. Roll right, pull back (nose up) and nose right are positive, in [-1, 1]. Throttle is in [0, 1].
@@ -242,9 +241,10 @@ Hard clamps are allowed only where they are documented, e.g. the ISA altitude ra
 | `rigid_body.py` | Newton-Euler in body axes: `p' = R v`, `v' = F/m + Rᵀg − ω×v`, `q' = ½ q⊗ω`, `ω' = J⁻¹(M − ω×Jω)`. `inertia_matrix()` uses the aerospace sign convention for products of inertia. |
 | `integrators.py` | `rk4`, `euler` on arbitrary pytrees: `f(x) -> (x_dot, aux)`. |
 | `atmosphere.py` | `isa(h, dT)` (US Std. Atmosphere 1976, −1 to 20 km); `turbulence_step`, a first-order Gauss-Markov approximation of the Dryden spectrum, one filter per axis. |
+| `terrain.py` | `Terrain` (grid of heights, its corner and step), `ground()`: height and slope below a point, C1. `Terrain.flat()` is the default. |
 | `ground.py` | `ContactParams` (points, stiffness, damping, rolling, lateral and brake friction, steering); `contact_wrench()` with a softplus normal force that never pulls and smooth friction. `make_contacts`, `concat_contacts` build contact sets. |
 | `actuators.py` | `first_order_rate_limited` (servo lag plus rate limit), `limit_command` (smooth deflection limits). |
-| `smooth.py` | `safe_*`, `smooth_abs/sign/min/max`, `softplus`, `soft_clip`, `tanh_saturate`, `wrap_angle`; `hard_clip` for documented exceptions. |
+| `smooth.py` | `safe_*`, `smooth_abs/sign/min`, `softplus`, `soft_clip`, `tanh_saturate`, `wrap_angle`. |
 | `interp.py` | `interp1d`, `interp1d_cubic`, `interp2d_cubic`, `interpnd` (clamped). |
 | `power.py` | `Battery` (charge, voltage under load, cut-off), `ElectricDrive` (N motors with propellers, ESC limits), `RotorSupply` (what a battery leaves for a quad's rotors), `motor_lag`. See [electric power](concepts/electric-power.md). |
 | `trim.py` | `trim_fixed_wing(vehicle, airspeed, altitude, env)`: straight-and-level trim. Unknowns are α, β, the three surfaces, throttle and propeller speed; residuals are the six body accelerations and the propeller acceleration. Solved by Levenberg-Marquardt with exact `jacfwd` Jacobians. Returns a `TrimResult` whose `.command()` holds the trim with centred sticks. `linearize()` gives exact continuous-time A and B matrices for LQR or gain design. |
@@ -271,7 +271,6 @@ A vehicle is an `equinox.Module` subclass of `Vehicle`. It implements `controlle
 
 - **Aerodynamics** (`aero` field). Every aero model implements `forces_moments(ad, omega, act, height_agl, **kw) -> (force_b, moment_b, info)`; `info` contains at least `CL` and `CD`. A model with internal states also defines `n_states` and `initial_states(alpha)`, and returns `info["x_dot"]`.
   - `LinearAero`: Beard & McLain coefficient build-up, with a sigmoid blend to flat-plate lift and drag past the stall, and ground effect on lift and induced drag (`k_ge`, `z_wing`, `sweep_c2`; see [aerodynamics](concepts/aerodynamics.md#4-ground-effect--is-it-respected)). Used by `aerosonde` and `flying_wing`.
-  - `TableAero`: α-scheduled coefficient tables with cubic interpolation (intended for the RC trainer).
   - `JSBSimAero` ([jsbsim_aero.py](../src/aircraftsim/fdm/models/jsbsim_aero.py)): evaluates an imported JSBSim function tree. The tree structure is static, and every constant and table is a differentiable leaf. Supported ops are `product sum difference quotient abs sin cos pow max min value property table` (1–3-D tables). It adds two smooth states: an α washout filter that provides α̇, and a bistable relaxation that reproduces JSBSim's stall-hysteresis switch differentiably.
 - **Propulsion** (`prop` field): `dynamics(Ω, u, throttle, ρ) -> (Ω_dot, thrust, torque)`.
   - `ElectricPropulsion`: DC motor plus a propeller with C_T(J) and C_Q(J), smooth at standstill.
@@ -333,10 +332,9 @@ The aircraft written in Python are references for tests ([5.1](#51-aircraft-file
 | `quad_x250` | `Multirotor`, quad-X, 0.6 kg; Acro/Angle from the mode switch | Typical 5-inch racer values | 480 Hz | air (hover at 10 m), ground |
 | `quad_x250_acro`, `quad_x250_angle` | the same quad with `mode_lock` = Acro or Angle | — | 480 Hz | air, ground |
 | `flying_wing` | `FixedWing` + `LinearAero` + `ElectricPropulsion`, 1.24 m span, 0.85 kg, SD7037, 24° sweep, 6° dihedral, two reflex-rigged elevons (surface mixer), winglets, rear-mounted pusher, belly skids | Lift, drag, moment fitted to the design's CFD; rates, lateral and elevons from AeroSandbox VLM + NeuralFoil (`tools/gen_flying_wing_aero.py`); mass from a component build-up | 240 Hz | air (14 m/s, 60 m), launch (11 m/s at 1.8 m), ground |
-| `c172p` | `FixedWing` + `JSBSimAero` + `PistonPropulsion` | Imported from JSBSim's c172p (aero, mass, inertia, gear, prop, surface limits); engine fit to JSBSim | 240 Hz | air (50 m/s, 300 m), runway |
-| `jsbsim_c172p` | JSBSim itself, not in `REGISTRY` | `sources/jsbsim_source.py` | — | air, runway |
+| `c172p` | `FixedWing` + `JSBSimAero` + `PistonPropulsion` | Data of JSBSim's c172p (aero, mass, inertia, gear, prop, surface limits); engine fit to JSBSim | 240 Hz | air (50 m/s, 300 m), runway |
 
-The registry has an optional slot for `rc_trainer`, which is planned. Modules that fail to import are skipped, so a half-finished sample doesn't break the app.
+
 
 **Adding a vehicle:** build it in the editor. Only for a new kind of flight model, in Python:
 1. Write `aircraft/<name>.py` with `build()` and `VISUAL`. Reuse an existing aero or propulsion model, or add one that follows the interfaces in 4.2.
@@ -362,23 +360,9 @@ Each one is a folder `hangar/<name>/`:
 
 `hangar/parts/*.json` are the propellers and ballast weights the user has kept for other aircraft. `hangar/controllers/<name>.json` are shared values of the hover controller, An aircraft has its control setups in `aircraft.json` (`setups`, `setup`: the default one); `hangar/setups/<name>.json` is an older place for those of shipped aircraft, still read. The concepts are in [aircraft editor](concepts/aircraft-editor.md) and [wind tunnel](concepts/wind-tunnel.md).
 
-## 6. JSBSim import pipeline
+## 6. The C172P's data
 
-```
-JSBSim pip package (aircraft/c172p/*.xml, engine/*.xml)
-   │  importers/jsbsim.py   parse <aerodynamics> function trees and tables, <metrics>,
-   │                        <ground_reactions>, <propulsion> (prop C_T/C_P, inertia),
-   │                        <flight_control> limits; mass/CG/inertia from a JSBSim instance
-   ▼
-aircraft/data/c172p.json    SI units and FRD body axes relative to the CG (aero trees stay English)
-   │  aircraft/c172p.py     build(): JSBSimAero.from_spec + PistonPropulsion + contacts + gains
-   ▼
-FixedWing pytree
-```
-
-Regenerate with `uv run python tools/jsbsim_import.py c172p`. The output is reproducible, and a test checks that the shipped JSON equals a fresh import. JSBSim's structural frame (x aft, z up, inches) is converted to body axes (x forward, z down, metres). This flips the signs of two products of inertia. The details are documented in the importer's docstring.
-
-JSBSim stays a **reference oracle only**. It is never part of the differentiable graph. What JSBSim computes per time step, its units, and how our c172p differs from it are described in [concepts/jsbsim.md](concepts/jsbsim.md).
+`aircraft/data/c172p.json` was taken over once from JSBSim's `c172p`: SI units and body axes relative to the CG, only the aerodynamic function trees stay in English units. `aircraft/c172p.py` builds the model from it. What differs from JSBSim, and how it is tested without it: [aerodynamics](concepts/aerodynamics.md#2-lift-stall-and-post-stall).
 
 ## 7. Live application
 
@@ -422,7 +406,7 @@ The live session runs as an asyncio task inside the web server.
 
 ### 7.3 Sources (`sources/`)
 
-A source implements the `SimSource` protocol: `info: VehicleInfo`, `reset(spawn, start=None) -> frame`, `step(control, frame_dt) -> frame`, `warmup()`, and optionally `warmup_steps()`: the same in parts, between which loading can be given up.
+A source has `info: VehicleInfo`, `reset(spawn, start=None) -> frame`, `step(control, frame_dt) -> frame`, `warmup()`, and optionally `warmup_steps()`: the same in parts, between which loading can be given up.
 
 **`FDMSource`** wraps the JAX core for one vehicle:
 - `n_sub = round(physics_hz / frame_hz)` physics steps per frame, at `dt = 1 / (frame_hz · n_sub)`. For example, 4 × 1/240 s for fixed-wing and 8 × 1/480 s for the quad. They run as one `jax.jit`-compiled `substeps` call per frame.
@@ -435,8 +419,6 @@ A source implements the `SimSource` protocol: `info: VehicleInfo`, `reset(spawn,
   - *launch* (flying wing): trimmed at `launch_speed`, `launch_height`
 - A fresh PRNG key is split off for every frame.
 - Each frame carries a `contact` report: per-point peak impact speed over the frame's substeps, peak load factor, touched and on-ground flags.
-
-**`JSBSimSource`** flies JSBSim's own c172p through the same pipeline, in a local flat-earth NED frame. It is for side-by-side comparison with our `c172p`. It builds the same `contact` report from JSBSim's gear properties (`WOW`, `compression-velocity-fps`, `forces/fbz-gear-lbs`) and uses the same crash limits as our c172p.
 
 ## 8. Viewer and wire protocol (`viz/`)
 
@@ -468,7 +450,8 @@ HTTP routes:
 - `/api/status`
 - `/api/setups/{aircraft}...` control setups of an aircraft: add, change, constants, default, load code again; `/api/code...` the files of flight code. All routes are listed at the top of [setups_api.py](../src/aircraftsim/viz/setups_api.py). Only files that are already in `controllers/`; the same header as below
 - `POST /api/quit` ends the program (the button *Quit*): recordings are finished and computations stopped. If one is running, it only answers which, until it is called with `?sure=true`.
-- `/api/maps...` map files: new, copy, open, the state of a file with its errors and hints, revert, delete; listed at the top of [maps_api.py](../src/aircraftsim/viz/maps_api.py)
+- `/landscapes/{name}/{file}` files of a finished [landscape](concepts/maps.md#7-landscapes), from `maps/landscapes/`
+- `/api/maps...` map files: new, copy, open, the state of a file with its errors and hints, revert, delete, gates, picture, build of the landscape; listed at the top of [maps_api.py](../src/aircraftsim/viz/maps_api.py)
 - `/api/diagrams...`, `/api/blocks` block diagrams: the blocks there are, reading, checking and saving the diagram of a setup, whether it is differentiable, live values, templates for functions; listed at the top of [diagrams_api.py](../src/aircraftsim/viz/diagrams_api.py)
 - `/api/hangar...`, `/api/parts...`, `/api/controllers...` the aircraft editor and the controller designer; all routes are listed at the top of [hangar_api.py](../src/aircraftsim/viz/hangar_api.py). Changes need a live session and the header `X-AircraftSim`, which pages of other sites can't send
 
@@ -484,7 +467,7 @@ There is no build step: ES modules with an import map, and three.js vendored und
 
 | Module | Role |
 |---|---|
-| `app.js` | Entry point. Wires the link, input and views; holds the phase (`menu` → `ready` → `countdown` → `flying` ⇄ `paused`, which continues through `countdown`; `flying` → `over` 5 s after a crash or the finish; `controls` are sent only while flying); runs the main loop and draws the chosen HUD with the *effective* flight mode, the *on ground*, *CRASH* and race clock pills, the banner after a crash or the finish and the gate toast. A window that opens during a flight, or an unplugged transmitter, pauses it. Exposes `window.aircraftsim` for debugging. |
+| `app.js` | Entry point. Wires the link, input and views; holds the phase (`menu` → `ready` → `countdown` → `flying` ⇄ `paused`, which continues through `countdown`; `flying` → `over` 3 s after a crash or the finish; `controls` are sent only while flying); runs the main loop and draws the chosen HUD with the *effective* flight mode, the *on ground* and race clock pills, the banner after a crash or the finish and the gate toast. A window that opens during a flight, or an unplugged transmitter, pauses it. Two loading screens lie above everything: `#splash` at the program's start, plain HTML that is there before any script, until the start window has its pictures (an aircraft that is still compiled doesn't hold it up; what the cards say about the aircraft is kept in the user's cache folder by `aircraft/cards.py`); `#boarding` after *Fly*, until aircraft, map and landscape are there and were drawn a few times. Exposes `window.aircraftsim` for debugging. |
 | `start.js` | `StartWindow`: the window shown in `ready` and `paused`; `ThrottleStart`: the throttle gesture (up through 50 %, back to 5 % or less); `ThrottleBar`: the gesture with its bar, also in the result window. |
 | `keys.js` | `KeyMap`: which key does what, by physical key, shown in the pilot's keyboard layout; key response. One key or combination (`Ctrl+KeyR`) per function: giving it away leaves the old function without one. An assigned combination beats the browser's own; the others stay with the browser. Kept in localStorage. |
 | `controls.js` | `ControlsWindow` with the pages *Keyboard* and *Controller*. Keys and sticks can be tried there without changing the flight. |
@@ -502,7 +485,7 @@ There is no build step: ES modules with an import map, and three.js vendored und
 | `models.js`, `meshes.js` | `buildVehicle(visual)`: procedural meshes (fixed-wing, flying wing with dihedral, elevons, winglets and pusher prop, multirotor) authored in FRD and mapped once, and imported models with moving surfaces and propellers. Control surfaces that are only drawn on a wing come from the server, cut out as solids (`loadCut()`). |
 | `editor/` | The aircraft editor: `editor.js` (the document, saving, undo), `panels.js` (the steps), `view.js` (3D view, moving and turning parts, what a camera sees), `sticks.js` (trying the controls), `wind.js` (the step *Wind tunnel*: mesh, points, results), `experiments.js` (the table of points), `tunnel.js` (map of the points, convergence, single tests), `grid.js` (mesh settings, the mesh in 3D with planes to drag), `flow.js` (pressure, cuts and streamlines in 3D), `forms.js`, `icons.js`, `chart.js`. |
 | `setups.js` | `SetupsPanel`: the control setups of an aircraft, in the editor's step *Controls* and as the small panel *Constants* in flight; `CodeWatch`: the curves of `/debug`. |
-| `maps.js` | The page for a map file: asks for its state five times a second, shows the last valid version, errors with their lines, and the line of what is clicked. |
+| `maps.js` | The page for a map: gates with the mouse, the build of its landscape; asks for its state five times a second, shows the last valid version, errors with their lines, and the line of what is clicked. |
 | `diagram.js`, `lines.js` | The canvas for block diagrams. LiteGraph (`vendor/litegraph/`, loaded on first use) draws and moves the blocks; `Lines` draws the lines and moves their handles; connectors and problems come from the server. |
 | `board.js` | `Board`: the displays of the flying diagram at the left edge, with order and curves. |
 | `figures.js` | The key figures of an aircraft and which of them its type shows. |
@@ -511,7 +494,7 @@ There is no build step: ES modules with an import map, and three.js vendored und
 | `controllers.js` | The designer for hover controllers with curves, for one setup or for shared values. |
 | `api.js` | Requests to the editor's routes. |
 | `store.js` | `TrajStore`: the loaded logs and the time scrubber, shared by the Cube and Top views. |
-| `views/live.js` | `LiveView`: the world, vehicle, trail, shadow dot below the CG and the cameras: follow, ground pilot, cockpit, orbit, and the slow turn on the start screen. Follow and cockpit use the cameras placed in the editor, if there are any. The ground pilot zooms in up to 5× to keep the aircraft at 1/20 of the screen width or more. The ground and runway are drawn as non-depth-writing layers with a logarithmic depth buffer, which avoids z-fighting. |
+| `views/live.js` | `LiveView`: the world, vehicle, trail, shadow dot below the CG and the cameras: follow, ground pilot, cockpit, orbit, the spectator after a crash (`filming` says which one is used), and the slow turn on the start screen. Follow and cockpit use the cameras placed in the editor, if there are any. The ground pilot zooms in up to 5× to keep the aircraft at 1/20 of the screen width or more. The ground and runway are drawn as non-depth-writing layers with a logarithmic depth buffer, which avoids z-fighting. |
 | `views/motion.js` | `Motion`, `Smooth`: the aircraft is drawn between received frames, about 25 ms behind, and the camera's position relative to it is low-passed. Both together keep the picture steady when frames arrive unevenly. |
 | `views/cube.js` | `CubeView`: all trajectories in their bounding box inside the half-transparent map (slider "3D map"), crashes, the aircraft scaled so that their largest dimension along x, y or z is the same share of the box (slider "Aircraft size"), OrbitControls, time scrubber. |
 | `views/topview.js` | `TopView`: 2D north-up tracks, metric grid, scale bar, start, end and crash markers, obstacles, gates, course line, aircraft as triangles of the same share of the map. |
@@ -547,9 +530,9 @@ Neither format needs the server. A headless machine writes files, and `aircrafts
 | `test_rigid_body.py` | Free fall; torque-free rotation conserves energy and angular momentum. |
 | `test_fixed_wing.py` | Aerosonde: trim converges and holds altitude, control response signs, stabilised mode levels the wings, `check_grads` with respect to state, params and controls, NaN-free gradients at edge states, `vmap` over 4096 envs, BPTT gradient matches finite differences. |
 | `test_multirotor.py` | Quad: hover in both modes, Acro rate tracking and signs, Angle mode reaches the tilt without oscillation, recovers from inverted, airmode at full throttle, resting on the ground, arming and takeoff, `check_grads`, edge-state NaN checks, `vmap`. |
-| `test_c172p.py` | Against JSBSim: shipped spec equals a fresh import, inertia equals a point-mass build-up, aero forces and moments over 25 states, trim at 4 conditions, elevator and aileron doublet responses. Also `check_grads`, edge-state NaN checks, stall-hysteresis switching. |
+| `test_c172p.py` | Against values recorded from JSBSim: inertia equals a point-mass build-up, aero forces and moments over 25 states, trim at 4 conditions, elevator and aileron doublet responses. Also `check_grads`, edge-state NaN checks, stall-hysteresis switching. |
 | `test_flying_wing.py` | Flying wing: spec signs, mass, inertia and battery position, the model reproduces the CFD lift, moment and drag polar, hands-off trim at 14 m/s (holds 20 s), elevon mixing signs and per-surface saturation, ground-effect factors (both `LinearAero` aircraft: limits, finite gradients at h ≤ 0, `k_ge = 0`), hand-launch climb-out, `check_grads`, edge-state NaN checks, `vmap`. |
-| `test_crash.py` | Crash detector logic (touchdown, latching, each criterion); drops from the JAX core (gentle → touchdown with sink = free-fall speed, hard → hard landing, inverted quad → structure strike); peaks don't change the dynamics; JSBSim reference reports a hard landing; sink limit governs before the load backstop for every aircraft, fuselage level and all gear together. |
+| `test_crash.py` | Crash detector logic (touchdown, latching, each criterion); drops from the JAX core (gentle → touchdown with sink = free-fall speed, hard → hard landing, inverted quad → structure strike); peaks don't change the dynamics; sink limit governs before the load backstop for every aircraft, fuselage level and all gear together. |
 | `test_gates.py` | Gate crossing geometry (inside, beside, above, short, wrong way, very fast, rotated gate), detector counts, flight order and reset, LiveSession hello / frame / event, the trimmed Aerosonde flies through a gate ahead of it. |
 | `test_maps.py` | Map files: every kind of object and rule, errors with their lines, the schema, kept versions and reverts, half-written files, hints, routes, a change during a flight, the examples of the guide; the fingerprints of the shipped courses. |
 | `test_worlds.py` | Box and cylinder tests (inside, beside, above, rotated, very fast), a pole hitting the wing between two contact points, gate frame vs opening, the building's door and windows, spawns clear of obstacles, coast and valley no harder than the canyon, crash latch, LiveSession strike, world switch and release. |
@@ -566,6 +549,7 @@ Neither format needs the server. A headless machine writes files, and `aircrafts
 | `test_ranges.py` | Laminar drag correction, limits of stall and drag and their sources, *Fly as*, random aircraft under `vmap` and `grad`. |
 | `test_tunnel.py` | Wind-tunnel sweep with a made-up solver (stop, resume, failed and unsettled points, several points at once), the fit recovers a known aircraft; single tests, pictures of the flow, when a point counts as finished; OpenFOAM itself on a block, if it is installed, also starting from a scaled flow. |
 | `test_experiments.py` | Order of the points and what each starts from, below and beyond the stall; points left out; flows are kept only while they are needed; the change with the speed; scaled fields; streamlines in pairs. |
+| `test_solid.py` | Landscapes: smooth ground and its gradients, contact on slopes, no second compilation, strikes with each kind of object, places to start, hints. |
 | `test_solids.py` | Drawn control surfaces: closed from −30° to +30°, volume, flat ends, gap, fins; models that can't be cut. |
 | `test_shipped.py` | The shipped aircraft: published values come out, all fast modes damped, take-off; a change makes a version in the hangar, deleting it brings the original back. |
 | `test_editable.py` | The aircraft that exist in Python too: weight, inertia, trim and response to the sticks as there, at rest on the ground; the quads' thrust, motors and drag. |
@@ -580,7 +564,6 @@ Neither format needs the server. A headless machine writes files, and `aircrafts
 
 These are placeholders in the layout. The design leaves room for them, and nothing written so far needs to change to add them. Most of them follow from the lessons of the thesis.
 
-- **`aircraft/rc_trainer.py`**: `TableAero` tables generated offline by `tools/gen_rc_trainer_aero.py` (AeroSandbox, `tools` extra).
 - **`fdm/sensors.py`, `fdm/delays.py`, `fdm/perturbations.py`** (next, also for flight code and its training):
   - noisy, keyed measurements kept separate from the true state
   - measurement and actuation delay ring buffers

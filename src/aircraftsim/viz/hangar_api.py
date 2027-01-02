@@ -66,7 +66,7 @@ from ..hangar.tunnel import openfoam, sweep
 
 log = logging.getLogger("aircraftsim.hangar")
 Json = Annotated[dict, Body()]
-RESERVED = {"jsbsim_c172p", "parts", "controllers", "setups"}
+RESERVED = {"parts", "controllers", "setups"}
 
 
 def readable(e: Exception) -> str:

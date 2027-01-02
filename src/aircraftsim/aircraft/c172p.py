@@ -1,16 +1,16 @@
 """Cessna 172P built from JSBSim's ``c172p`` definition (``aircraft/data/c172p.json``).
 
-Imported one-to-one (``tools/jsbsim_import.py``, see ``importers/jsbsim.py``):
+Taken over one-to-one:
 aerodynamics (all function trees, ground effect, propwash on elevator and rudder, alphadot
 terms, stall hysteresis), mass / CG / inertia with pilot and fuel, gear and structure
 contact points with JSBSim's spring and damping rates, propeller C_T(J) / C_P(J) tables,
 thruster location, surface ranges.
 
-Validated against JSBSim (``tests/test_c172p.py``): aero forces / moments to ~1e-4 of
-q S; trim alpha / elevator within 0.03 deg; doublet responses within a few % of peak for the
-short period and roll mode, ~20 % for the phugoid (engine fit). JSBSim's own propeller file
+Agrees with values recorded from JSBSim (``tests/test_c172p.py``): aero forces / moments to
+~1e-4 of q S; trim alpha / elevator within 0.03 deg; doublet responses within a few % of peak
+for the short period and roll mode, ~20 % for the phugoid (engine fit). JSBSim's own propeller file
 uses its legacy gyroscopic-moment sign (no ``version`` attribute); this model uses the
-physical sign, so the comparison runs JSBSim with a corrected propeller definition.
+physical sign, so the recording was made with a corrected propeller definition.
 
 Simplified: the IO-320 piston engine (JSBSim models manifold pressure, mixture and
 volumetric efficiency; here a torque/power-limited engine whose idle and friction terms are

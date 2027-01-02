@@ -5,7 +5,6 @@ Aerodynamics (pluggable, all smooth):
 * ``LinearAero``: Beard & McLain coefficient build-up with the sigmoid
   linear -> flat-plate lift blend (``M``, ``alpha0``) extended to drag; the
   pitching-moment alpha term uses ``sin(alpha)`` so it stays bounded post-stall.
-* ``TableAero``: alpha-scheduled coefficient tables (``aircraft/rc_trainer``).
 * ``JSBSimAero``: imported JSBSim function trees (``aircraft/c172p``).
 
 Propulsion: ``ElectricPropulsion`` (DC motor + propeller with quadratic
@@ -188,54 +187,6 @@ class LinearAero(eqx.Module):
         fy = qs * cy
         m = jnp.stack([qs * self.b * cll, qs * self.c * cm, qs * self.b * cn])
         return jnp.stack([fx, fy, fz]), m, {"CL": cl, "CD": cd}
-
-
-class TableAero(eqx.Module):
-    """Alpha-scheduled coefficient build-up (tables over alpha for every term).
-
-    coefficient k (one of CD, CY, CL, Cl, Cm, Cn) =
-        T0_k(a) + Tb_k(a) beta + Tp_k(a) p_hat + Tq_k(a) q_hat + Tr_k(a) r_hat
-        + Tda_k(a) da + Tde_k(a) de + Tdr_k(a) dr + Tdf_k(a) df
-    tables: (n_alpha, 9, 6) = [term, coefficient]. Forces in wind axes (like JSBSim).
-    """
-
-    S: Array
-    b: Array
-    c: Array
-    alpha_grid: Array  # (n,) rad, strictly increasing, should span [-pi, pi]
-    tables: Array  # (n, 9, 6)
-    cubic: bool = eqx.field(static=True, default=True)
-
-    def coefficients(self, ad: AirData, omega: Array, act: Array):
-        from ..interp import interp1d, interp1d_cubic
-
-        f = interp1d_cubic if self.cubic else interp1d
-        t = f(ad.alpha, self.alpha_grid, self.tables)  # (9, 6)
-        vs = ad.airspeed_safe
-        x = jnp.stack(
-            [
-                jnp.ones_like(ad.beta),
-                ad.beta,
-                omega[0] * self.b / (2 * vs),
-                omega[1] * self.c / (2 * vs),
-                omega[2] * self.b / (2 * vs),
-                act[0],
-                act[1],
-                act[2],
-                act[3],
-            ]
-        )
-        return x @ t  # (6,)
-
-    def forces_moments(self, ad: AirData, omega: Array, act: Array, height_agl: Array, **_):
-        cd, cy, cl, cll, cm, cn = self.coefficients(ad, omega, act)
-        qs = ad.qbar * self.S
-        f_b = wind_to_body(ad.alpha, ad.beta, jnp.stack([-qs * cd, qs * cy, -qs * cl]))
-        m = jnp.stack([qs * self.b * cll, qs * self.c * cm, qs * self.b * cn])
-        return f_b, m, {"CL": cl, "CD": cd}
-
-
-# --------------------------------------------------------------------- propulsion
 
 
 class ElectricPropulsion(eqx.Module):
@@ -486,7 +437,7 @@ class FixedWing(Vehicle):
         )
         steer = jnp.clip(cmd.sticks[2], -1.0, 1.0) * self.gains.steer_max_frac
         f_c, m_c, normal, cinfo = contact_wrench(
-            self.contacts, rb.pos, rb.vel, rb.quat, rb.omega, steer, cmd.aux[0], env.ground_z
+            self.contacts, rb.pos, rb.vel, rb.quat, rb.omega, steer, cmd.aux[0], env.terrain
         )
         force = f_a + f_p + f_c + env.ext_force_b
         moment = m_a + m_p + m_c + env.ext_moment_b

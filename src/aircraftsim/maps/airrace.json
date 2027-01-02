@@ -6,7 +6,7 @@
   "ground": "grass",
   "runway": true,
   "trees": true,
-  "made_for": ["c172p", "jsbsim_c172p", "aerosonde"],
+  "made_for": ["c172p", "aerosonde"],
   "gate_size": [45, 28],
   "pilot": [60, -40, 1.7],
   "picture": {"from": [800, -45, 112], "to": [950, 25, 76]},

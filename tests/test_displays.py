@@ -116,8 +116,8 @@ def test_settings_never_compile_again():
 def test_displays_beside_programs_outside(folders):
     """With a program of its own in the diagram the frame is computed in pieces."""
     d = diagram.ready("ready/code", "example/hold_height.py")
-    port = next(x for x in d["lines"] if x[0] == "velocity")[1]
-    d = with_displays(d, (show("d", 0, rate=480), "velocity", port))
+    port = next(x for x in d["lines"] if x[3] == "velocity.ned")[1]
+    d = with_displays(d, (show("d", 0, rate=480), "aircraft", port))
     diagram.write("own/q", diagram.checked(d))
     src = source("own/q")
     assert src.code.error is None, src.code.error

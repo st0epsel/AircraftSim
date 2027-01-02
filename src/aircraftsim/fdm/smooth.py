@@ -52,10 +52,6 @@ def softplus(x: Array, sharpness: float = 1.0) -> Array:
     return jax.nn.softplus(sharpness * x) / sharpness
 
 
-def smooth_max(a: Array, b: Array, sharpness: float = 1.0) -> Array:
-    return b + softplus(a - b, sharpness)
-
-
 def smooth_min(a: Array, b: Array, sharpness: float = 1.0) -> Array:
     return a - softplus(a - b, sharpness)
 
@@ -71,11 +67,6 @@ def soft_clip(x: Array, lo: Array | float, hi: Array | float, sharpness: float =
 def tanh_saturate(x: Array, limit: Array | float) -> Array:
     """Symmetric smooth saturation ``limit * tanh(x / limit)`` (slope 1 at 0)."""
     return limit * jnp.tanh(x / limit)
-
-
-def hard_clip(x: Array, lo: Array | float, hi: Array | float) -> Array:
-    """Explicit, documented hard clamp (gradient 0 outside). Use only where intended."""
-    return jnp.clip(x, lo, hi)
 
 
 def sigmoid(x: Array) -> Array:

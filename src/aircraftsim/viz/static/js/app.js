@@ -23,16 +23,16 @@ const link = new Link();
 const keys = new KeyMap();
 const input = new Input(keys);
 const live = new LiveView($("live-canvas"));
+live.said = (text) => { $("land-note").textContent = text; $("land-source").textContent = live.world.land ? live.world.land.info.sources.join(" · ") : ""; };
 const analyze = new Analyze();
 const settings = new Settings();
 const classic = new ClassicHud($("hud-classic"));
 const fpv = { fpv: new FpvHud($("hud-fpv")), light: new LightHud($("hud-fpv")) }; // full-screen displays
 const menu = new Menu({
   aircraft: (name) => selectVehicle(name),
-  world: (name) => link.send({ type: "world", name }),
+  world: (name) => { awaited = name; link.send({ type: "world", name }); },
   spawn: (name) => { $("spawn").value = name; menu.setSpawn(name); doReset(); },
   fly: () => toStart(),
-  flySoon: () => { if (menu.loading) flyNext = true; else toStart(); }, // when the aircraft is there
   settings: () => openWindow("settings"),
   controls: () => openWindow("controls"),
   ghosts: () => ghosts.refresh(), // new runs may have been stored
@@ -47,7 +47,7 @@ const editor = new Editor(input, {
   close: (name, changed) => { leaveEditor(name, changed); menu.show("aircraft"); },
   fly: async (name) => {
     try { menu.list = (await api("/hangar")).aircraft; } catch { /* only the picture on the card */ }
-    setTab("home"); menu.show("start"); flyNext = true; selectVehicle(name);
+    setTab("home"); menu.show("start"); selectVehicle(name); toStart();
   },
   controllers: (name, setup) => openControllers(name, setup, () => openEditor(name, "controls", setup)),
   taken: (name) => takeOldRoutes(name),
@@ -56,7 +56,7 @@ const editor = new Editor(input, {
 let designerBack = null;
 const designer = new Controllers({
   close: () => { if (designerBack) designerBack(); else { setTab("home"); menu.show("aircraft"); } },
-  fly: (name) => { setTab("home"); menu.show("start"); if (hello.current === name) return toStart(); flyNext = true; selectVehicle(name); },
+  fly: (name) => { setTab("home"); menu.show("start"); if (hello.current !== name) selectVehicle(name); toStart(); },
   changed: () => link.send({ type: "hangar" }),
 });
 async function openControllers(name, setup = null, back = null) {
@@ -160,7 +160,43 @@ function leaveEditor(name, changed) {
   if (changed && hello && hello.current === name) selectVehicle(name);
   else link.send({ type: "hangar" });
 }
-let flyNext = false; // from the editor straight to the start position
+let awaited = null; // the map that was asked for and isn't there yet
+
+// ---------------------------------------------------------------- loading screens
+// At the program's start: until the start window has its pictures. An aircraft that is still
+// being compiled doesn't hold it up.
+const splash = { since: performance.now(), on: true };
+function lift() {
+  const waited = performance.now() - splash.since;
+  if (splash.on && !hello && waited > 4000) $("splash").querySelector("small").textContent = "Reading the aircraft. The first time takes a little longer…";
+  if (!splash.on || !hello || (hello.live && !menu.pictured() && waited < 20000)) return;
+  splash.on = false;
+  $("splash").classList.add("gone");
+  setTimeout(() => $("splash").remove(), 600);
+}
+// Before a flight: until aircraft and landscape are there and were drawn a few times, so that the
+// flight doesn't begin with a jerk.
+let boarding = 0; // pictures still to be drawn, 0: no flight is waiting
+const missing = () => [
+  ...(!hello || !hello.info || menu.loading ? [`Aircraft: ${(menu.shown || {}).title || "…"}`] : []),
+  ...(awaited || !live.world.ready ? [`Landscape: ${awaited ? ((hello.worlds || []).find((w) => w.name === awaited) || { title: awaited }).title : hello.world.title}`] : []),
+];
+function showBoard(text = "") {
+  const first = $("boarding").classList.contains("hidden");
+  $("boarding").classList.remove("hidden");
+  $("boarding").classList.toggle("failed", !!text);
+  $("boarding-title").textContent = text ? "This aircraft can't be loaded" : "Getting ready to fly";
+  $("boarding-what").textContent = text || missing().join(" · ") || "Nearly there…";
+  if (first) $("boarding-back").focus();
+}
+function leaveBoard() { boarding = 0; $("boarding").classList.add("hidden"); }
+function checkBoard() {
+  if (!boarding) return;
+  live.world.begin();
+  if (missing().length) { boarding = 4; showBoard(); } else if (--boarding === 0) { leaveBoard(); toStart(true); }
+}
+$("boarding-back").addEventListener("click", () => goHome());
+$("boarding").addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Escape") goHome(); });
 
 // ---------------------------------------------------------------- start, pause and countdown
 let countdown = null;
@@ -190,14 +226,16 @@ function park() {
   doReset();
 }
 function goHome() {
+  leaveBoard();
   setPhase("menu");
   menu.show("start");
   setTab("home");
   park();
 }
-// To the start position. The countdown waits for the pilot.
-function toStart() {
-  if (!hello || !hello.info || menu.loading) return;
+// To the start position, as soon as everything is loaded. The countdown waits for the pilot.
+function toStart(loaded = false) {
+  if (!hello) return;
+  if (!loaded && (missing().length || boarding)) { boarding = 4; showBoard(); return; }
   setPhase("ready");
   setTab("live");
   park();
@@ -293,7 +331,7 @@ function toast(msg) {
 }
 
 // ---------------------------------------------------------------- link
-link.on("open", () => { loading = null; $("st-ws").textContent = "connected"; $("st-ws").className = "pill good"; });
+link.on("open", () => { loading = awaited = null; $("st-ws").textContent = "connected"; $("st-ws").className = "pill good"; });
 link.on("close", () => { $("st-ws").textContent = "offline"; $("st-ws").className = "pill bad"; });
 link.on("loading", (m) => { if (hello) showLoading(m.name); }); // perhaps chosen in another window
 link.on("hello", (m) => {
@@ -301,7 +339,7 @@ link.on("hello", (m) => {
   updateSpawns(m.info, m.spawn);
   const arrived = loading !== null && m.current === loading;
   if (m.loading) { if (m.loading !== menu.loading) showLoading(m.loading); } else if (!loading || arrived || m.failed === loading) showLoading(null);
-  if (m.failed) { toast(`${m.failed} can't be loaded: ${m.reason}`); flyNext = false; }
+  if (m.failed) { toast(`${m.failed} can't be loaded: ${m.reason}`); menu.message(`${m.failed} can't be loaded: ${m.reason}`); if (boarding) { boarding = 0; showBoard(`${m.failed}: ${m.reason}`); } }
   if (!!m.endless !== (settings.battery === "endless")) sendBattery();
   $("chk-record").checked = !!m.recording;
   analyze.worlds = m.worlds || [];
@@ -312,6 +350,7 @@ link.on("hello", (m) => {
     openAnalyze();
   }
   if (m.world) {
+    if (awaited === m.world.name) awaited = null;
     const world = `${m.world.name} ${m.world.revision}`; // a map whose file was edited is another one
     if (shownWorld !== world) live.setWorld(m.world);
     shownWorld = world;
@@ -322,7 +361,6 @@ link.on("hello", (m) => {
     if (m.info) ghosts.refresh(m.world.name, m.current, $("spawn").value);
     if (phase === "menu") analyze.card(m.world);
   }
-  if (flyNext && m.info && !menu.loading) { flyNext = false; toStart(); }
   resetDisplays();
 });
 link.on("setups", (m) => { if (hello && m.aircraft === hello.current) showSetups(m); });
@@ -346,7 +384,7 @@ link.on("frame", (f) => {
   else if (!over && phase === "over") setPhase("flying"); // a reset
   const onGround = !!(f.contact && f.contact.on_ground);
   $("st-ground").classList.toggle("hidden", !onGround);
-  $("st-crash").classList.toggle("hidden", !f.crash);
+  $("tab-live").classList.toggle("crashed", !!f.crash); // a spectator sees no instruments
   const race = f.race || null, result = race && race.result;
   $("end-banner").classList.toggle("hidden", !end || over);
   if (end && !over) {
@@ -355,7 +393,6 @@ link.on("frame", (f) => {
     $("end-msg").textContent = f.crash ? f.crash.msg.replace(/^CRASH:\s*/, "") : result.ok ? formatTime(result.time) : result.problems[0];
     $("end-note").textContent = `the flight ends in ${Math.ceil(end.left)} s · ${keys.name("reset")} = reset`;
   }
-  if (f.crash) $("st-crash").title = f.crash.msg;
   $("st-gates").textContent = raceText(race);
   $("st-gates").className = `pill race${!race ? " hidden" : race.valid ? "" : " bad"}`;
   watch.update(f);
@@ -454,7 +491,7 @@ function loop(now) {
   if (now - tPrev < 13 && tab !== "live") return;
   const dt = Math.min(0.1, (now - tPrev) / 1000);
   tPrev = now;
-  routes();
+  routes(); lift(); checkBoard();
   const c = input.poll(dt);
   if (phase === "flying") link.send({ type: "controls", ...c, seq: seq++ });
   $("st-input").textContent = input.label();

@@ -1,12 +1,14 @@
 """Live source backed by the differentiable JAX FDM (single env, jit-compiled).
 
 The vehicle is compiled in as a constant, except for the values in ``tune`` (the control setup as
-numbers, battery drain): those are arguments, so changing them in flight needs no compiling.
+numbers, battery drain) and the ground around the aircraft: those are arguments, so changing them
+in flight needs no compiling.
 Control setups: docs/concepts/control-setups.md."""
 
 from __future__ import annotations
 
 import dataclasses
+import math
 
 import equinox as eqx
 import jax
@@ -21,13 +23,19 @@ from ..control.program import CodeError
 from ..fdm.models.airframe import FUNCTIONS, N_AUX, Airframe
 from ..fdm.models.multirotor import Multirotor
 from ..fdm.rigid_body import RigidBodyState
+from ..fdm.terrain import Terrain
 from ..fdm.types import Command, Environment
 from ..fdm.vehicle import step as fdm_step
 from ..fdm.vehicle import substeps
 from ..hangar import setups
 from ..sim.crash import contact_peaks, contact_report
+from ..sim.obstacles import body_to_ned
 from ..viz.protocol import ControlFrame, VehicleInfo, frame_from_outputs
 from .outside import OutsideFlight
+
+WINDOW = 64  # points along each side of the piece of ground that the physics gets
+GRID = 0.5  # [m] between them, for aircraft of up to 12 m; larger ones get a coarser grid
+PER_FRAME = 3.0  # [m] the farthest an aircraft flies in one frame
 
 
 def _tunables(v) -> list:
@@ -68,18 +76,27 @@ class FDMSource:
         self.body_points = np.asarray(self.vehicle.contacts.points)
         self.point_names = entry.crash.names if entry.crash else ()
         self.weight = float(self.vehicle.mass) * float(self.env.g)
-        v, env_, dt, n = self.vehicle, self.env, self.dt, self.n_sub
+        #: The landscape (``sim.solid.Land``), None: flat ground. ``terrain``: the piece of it
+        #: around the aircraft, or flat ground in the same shape.
+        self.land = None
+        self._reach = float(np.linalg.norm(self.body_points[:, :2], axis=1).max(initial=0.0))
+        self._grid = GRID * max(1.0, self._reach / 6.0)
+        self._flat = self.terrain = Terrain.flat(n=WINDOW)
+        self._middle = None  # of this piece
+        v, dt, n = self.vehicle, self.dt, self.n_sub
         # Contact peaks over the substeps of a frame feed the crash detector (game logic).
         # (With an explicit type: a "weakly typed" default would mean another compilation later.)
         self.tune = jax.tree.map(lambda x: jnp.asarray(x, x.dtype), _tunables(v))
         # The mode lock of a quad is applied to the command, so it may change, too.
         free = dataclasses.replace(v, mode_lock=None) if isinstance(v, Multirotor) else v
-        with_ = lambda p: eqx.tree_at(_tunables, free, p) if p else free
+        # What every compiled function gets first: ``given``, the pair (tune, terrain).
+        with_ = lambda p: eqx.tree_at(_tunables, free, p[0]) if p[0] else free
+        around = self.around
         self._step = jax.jit(
-            lambda p, s, c, k: substeps(with_(p), env_, s, c, k, dt, n, peaks=contact_peaks)
+            lambda p, s, c, k: substeps(with_(p), around(p), s, c, k, dt, n, peaks=contact_peaks)
         )
         # Outputs at the current state (RK4 stage-1 outputs of one step), for reset frames.
-        self._peek = jax.jit(lambda p, s, c, k: fdm_step(with_(p), env_, s, c, k, dt))
+        self._peek = jax.jit(lambda p, s, c, k: fdm_step(with_(p), around(p), s, c, k, dt))
         self.mode_lock = getattr(v, "mode_lock", None)
         self.endless = False
         self._drain = self.tune[-1] if battery_of(v) is not None else None
@@ -103,10 +120,42 @@ class FDMSource:
         self._sense = jax.jit(self._first_look)
         self._chunk = jax.jit(self._commanded, static_argnums=0)
         self._look = jax.jit(
-            lambda p, s, sensed, c, dt_, frame: observe(s, sensed, c, env_, dt_, frame)
+            lambda p, s, sensed, c, dt_, frame: observe(s, sensed, c, around(p), dt_, frame)
         )
         self._closed = eqx.filter_jit(self._jax_frame)
         self._outside: dict[int, OutsideFlight] = {}  # for diagrams with programs outside of it
+
+    # ----------------------------------------------------------------- ground
+    @property
+    def given(self) -> tuple:
+        return self.tune, self.terrain
+
+    def around(self, given) -> Environment:
+        """The environment with the ground around the aircraft."""
+        return dataclasses.replace(self.env, terrain=given[1])
+
+    def stand_on(self, land):
+        """The ground from now on: a landscape, or None for flat ground at height 0."""
+        if land is not self.land:
+            self.land, self._middle, self.terrain = land, None, self._flat
+
+    def _follow(self, pos):
+        """Keep the piece of ground around the aircraft. Its points lie on a fixed grid, so a new
+        piece has the same heights where it overlaps the old one."""
+        if self.land is None:
+            return
+        at = np.asarray(pos, float)[:2]
+        if not np.isfinite(at).all():
+            return
+        room = (WINDOW / 2 - 2) * self._grid - self._reach - PER_FRAME
+        if self._middle is not None and np.abs(at - self._middle).max() <= room:
+            return
+        first = np.round(at / self._grid).astype(int) - WINDOW // 2
+        n, e = (first[:, None] + np.arange(WINDOW)) * self._grid
+        z = -self.land.heights(n[:, None], e[None])
+        self._middle = (first + WINDOW // 2) * self._grid
+        f = lambda x: jnp.asarray(x, jnp.float32)
+        self.terrain = Terrain(f(z), f(first * self._grid), f(self._grid))
 
     # ----------------------------------------------------------- control setups
     def set_book(self, book: setups.Book, ident: str | None = None):
@@ -226,18 +275,18 @@ class FDMSource:
         c.busy.clear()
         self.code = before
 
-    def _first_look(self, tune, s, cmd, key):
-        after, out = fdm_step(self._with(tune), self.env, s, cmd, key, self.dt)
+    def _first_look(self, given, s, cmd, key):
+        after, out = fdm_step(self._with(given), self.around(given), s, cmd, key, self.dt)
         return felt(s, after, out, self.env, self.dt)
 
-    def _commanded(self, level, n, every, tune, s, sensed, cmd, u, lock, frame, key):
+    def _commanded(self, level, n, every, given, s, sensed, cmd, u, lock, frame, key):
         """``n`` physics steps under one command, and the channels after them. (Together, because
         every call from Python costs more than the physics in it.) ``n`` is an ordinary number for
         the compiler: with rates that don't fit into a frame it changes from call to call."""
-        v = self._with(tune)
+        v, env = self._with(given), self.around(given)
 
         def one(s, k):
-            s, sensed, out = commanded_step(v, self.env, s, cmd, u, level, k, self.dt, lock)
+            s, sensed, out = commanded_step(v, env, s, cmd, u, level, k, self.dt, lock)
             return s, sensed, out, contact_peaks(out)
 
         def body(_, carry):
@@ -251,18 +300,18 @@ class FDMSource:
         least = jax.tree.map(lambda x: jnp.full(x.shape, -jnp.inf, x.dtype), like[3])
         s, sensed, out, peaks, key = jax.lax.fori_loop(0, n, body, (s, sensed, blank, least, key))
         out["peaks"] = peaks
-        return s, sensed, out, observe(s, sensed, cmd, self.env, every * self.dt, frame), key
+        return s, sensed, out, observe(s, sensed, cmd, env, every * self.dt, frame), key
 
     def _jax_frame(
-        self, controller, every, tune, s, sensed, memory, u, debug, k, cmd, frame, lock, key
+        self, controller, every, given, s, sensed, memory, u, debug, k, cmd, frame, lock, key
     ):
         """One frame with a JAX controller in the loop. ``seen``: its signals in every step."""
-        v = self._with(tune)
+        v, env = self._with(given), self.around(given)
         xs = (k + jnp.arange(self.n_sub), jax.random.split(key, self.n_sub))
 
         def body(carry, x):
             carry, (_, _, out) = closed_step(
-                v, self.env, controller, every, self.dt, frame, carry, (x[0], cmd, x[1]), lock
+                v, env, controller, every, self.dt, frame, carry, (x[0], cmd, x[1]), lock
             )
             return carry, (out, contact_peaks(out), carry[4])
 
@@ -276,7 +325,7 @@ class FDMSource:
         rest of the frame with the pilot's sticks."""
         c = self.code
         if self._sensed is None:  # it takes over now
-            self._sensed = self._sense(self.tune, self.state, cmd, key)
+            self._sensed = self._sense(self.given, self.state, cmd, key)
             self._k, self._u = 0, jnp.zeros(N_OUT)
             if c.jax is not None:
                 self._memory, self._debug = c.jax.init(), jnp.zeros(len(c.names))
@@ -285,7 +334,7 @@ class FDMSource:
             return self._step_jax(cmd, lock, key)
         left, peaks, level, out = self.n_sub, None, c.level, None
         frame = jnp.asarray(self.surroundings)
-        look = self._look(self.tune, self.state, self._sensed, cmd, c.every * self.dt, frame)
+        look = self._look(self.given, self.state, self._sensed, cmd, c.every * self.dt, frame)
         while left:
             if self._k % c.every == 0 and c.on:
                 try:
@@ -297,7 +346,7 @@ class FDMSource:
                     self._u[:5] = [*np.asarray(cmd.sticks), float(cmd.mode)]
             n = min(left, c.every - self._k % c.every) if c.on else left
             self.state, self._sensed, out, look, key = self._chunk(
-                level, n, c.every, self.tune, self.state, self._sensed, cmd, self._u, lock,
+                level, n, c.every, self.given, self.state, self._sensed, cmd, self._u, lock,
                 frame, key,
             )  # fmt: skip
             pk = out.pop("peaks")
@@ -315,7 +364,7 @@ class FDMSource:
                 carry, out, seen = self._fly_outside(c, cmd, key)
             else:
                 carry, out, seen = self._closed(
-                    c.jax, c.every, self.tune, self.state, self._sensed, self._memory, self._u,
+                    c.jax, c.every, self.given, self.state, self._sensed, self._memory, self._u,
                     self._debug, jnp.asarray(self._k % c.every), cmd,
                     jnp.asarray(self.surroundings), lock, key,
                 )  # fmt: skip
@@ -330,7 +379,7 @@ class FDMSource:
         except Exception as e:  # noqa: BLE001 - whatever the controller does while it is traced
             c.fail(str(e) if isinstance(e, CodeError) else f"{type(e).__name__}: {e}"[:2000])
             self.state = before
-            self.state, out = self._step(self.tune, before, cmd, key)
+            self.state, out = self._step(self.given, before, cmd, key)
         self._k += self.n_sub
         return out
 
@@ -345,7 +394,7 @@ class FDMSource:
 
     def _fly_outside(self, c: FlightDiagram, cmd, key):
         now = (self.state, self._sensed, self._memory, self._u, self._debug)
-        given = (eqx.filter(c.jax, eqx.is_array), self.tune, cmd, jnp.asarray(self.surroundings),
+        given = (eqx.filter(c.jax, eqx.is_array), self.given, cmd, jnp.asarray(self.surroundings),
                  key)  # fmt: skip
         flight = self._outside.get(id(c.jax.plan))
         if flight is None:
@@ -429,10 +478,47 @@ class FDMSource:
             step()
 
     def _floor_state(self, start):
-        """Resting on the ground at a place, turned to a heading."""
+        """Resting on the ground at a place, turned to a heading. On a slope it leans with it."""
         (north, east, _), heading = start
         s = self._ground_state()
-        return self._placed(s, ((north, east, s.rb.pos[2]), heading))
+        s = self._placed(s, ((north, east, s.rb.pos[2]), heading))
+        if self.land is None:
+            return s
+        points = self.body_points
+        flat = points @ body_to_ned(s.rb.quat).T
+        sunk = float(s.rb.pos[2]) + flat[:, 2].max()  # how deep the lowest point stands in it
+        feet = flat[flat[:, 2] > flat[:, 2].max() - 0.05 * max(self._reach, 0.1)]
+        rise = self.land.slope(north, east, max(float(np.abs(feet[:, :2]).max()), 0.3))
+        up = np.array([-rise[0], -rise[1], -1.0]) / math.sqrt(1 + rise @ rise)  # of the slope
+        # The shortest turn from straight up to there: 1 + cos, and the axis between both.
+        turn = np.array([1 - up[2], up[1], -up[0], 0.0])
+        s = self._turned(s, turn / np.linalg.norm(turn))
+        place = points @ body_to_ned(s.rb.quat).T
+        ground = -self.land.heights(north + place[:, 0], east + place[:, 1])
+        down = sunk + float((ground - place[:, 2]).min())
+        return eqx.tree_at(lambda s_: s_.rb.pos, s, s.rb.pos.at[2].set(down))
+
+    @staticmethod
+    def _turned(s, q):
+        """A state turned about its CG, by a quaternion in NED."""
+        a, b, c, d = (float(x) for x in q)
+        w, x, y, z = s.rb.quat
+        quat = jnp.stack(
+            [
+                a * w - b * x - c * y - d * z,
+                a * x + b * w + c * z - d * y,
+                a * y - b * z + c * w + d * x,
+                a * z + b * y - c * x + d * w,
+            ]
+        )
+        return eqx.tree_at(lambda s_: s_.rb.quat, s, quat)
+
+    def _above(self, s, start):
+        """A state over flat ground, moved to another place."""
+        if start is None:
+            return s
+        (north, east, down), heading = start
+        return self._placed(s, ((north, east, down + s.rb.pos[2]), heading))
 
     @staticmethod
     def _placed(s, start):
@@ -446,6 +532,8 @@ class FDMSource:
         return eqx.tree_at(lambda s_: (s_.rb.pos, s_.rb.quat), s, (pos, quat))
 
     def reset(self, spawn: str = "air", start=None) -> dict:
+        """``start``: position [NED] and heading. For a start in the gate the place of the
+        aircraft, for all others the ground below it (default: the origin, to the north)."""
         if spawn in ("gate", "floor") and start is not None:
             self.spawn = spawn
         else:
@@ -455,11 +543,11 @@ class FDMSource:
         elif self.spawn == "floor":
             self.state = self._floor_state(start)
         elif self.spawn == "air":
-            self.state = self._air_state()
+            self.state = self._above(self._air_state(), start)
         elif self.spawn == "launch":
-            self.state = self._launch_state()
+            self.state = self._above(self._launch_state(), start)
         else:
-            self.state = self._ground_state()
+            self.state = self._ground_state() if start is None else self._floor_state(start)
         self.state = eqx.tree_at(lambda s: s.t, self.state, jnp.zeros(()))
         self._sensed = None
         for code in self.codes.values():
@@ -482,6 +570,7 @@ class FDMSource:
 
     def step(self, control: ControlFrame, frame_dt: float, advance: bool = True) -> dict:
         self.seen = None
+        self._follow(self.state.rb.pos)
         cmd = self.make_command(control)
         self._key, k = jax.random.split(self._key)
         code = self.code
@@ -495,9 +584,9 @@ class FDMSource:
         if advance and code is not None and code.on:
             out = self._step_code(cmd, k)
         elif advance:
-            self.state, out = self._step(self.tune, self.state, cmd, k)
+            self.state, out = self._step(self.given, self.state, cmd, k)
         else:
-            _, out = self._peek(self.tune, self.state, cmd, k)
+            _, out = self._peek(self.given, self.state, cmd, k)
         frame = self._frame(control, self.state, out)
         frame["code"] = None if code is None else code.flag()
         frame["setup"] = self.setup

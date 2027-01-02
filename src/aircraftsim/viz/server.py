@@ -8,6 +8,7 @@ GET  /api/trajectories  ghosts and lines available for a world and aircraft
 GET  /api/trajectory    one of them, by id
      /api/code          the user's flight code, see code_api.py
      /api/maps          the map editor, see maps_api.py
+     /landscapes/{name}/{file}   finished landscapes of maps/landscapes/
      /api/hangar, /api/parts   the aircraft editor (``hangar_api.py``)
 """
 
@@ -21,10 +22,11 @@ import logging
 import re
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
+from ..sim import landscapes
 from ..sim.maps import WORLDS
 from .diagrams_api import diagrams_router
 from .hangar_api import create_router
@@ -85,6 +87,7 @@ def create_app(session=None, log_dir: str | Path = "logs") -> FastAPI:
         finally:
             if task is not None:
                 hangar.jobs.stop_all()
+                map_maker.builder.stop()
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
@@ -97,7 +100,24 @@ def create_app(session=None, log_dir: str | Path = "logs") -> FastAPI:
     app.include_router(hangar)
     app.include_router(setups_router(session))
     app.include_router(diagrams_router(session))
-    app.include_router(maps_router(session))
+    map_maker = maps_router(session)
+    app.include_router(map_maker)
+
+    @app.get("/landscapes/{name}/{file}")
+    def landscape(name: str, file: str, request: Request):
+        """One file of a landscape. Browsers ask each time whether it is still the same."""
+        try:
+            path = landscapes.folder(name) / Path(file).name
+        except KeyError:
+            raise HTTPException(404) from None
+        if file.startswith(".") or not path.is_file():
+            raise HTTPException(404, f"no {file} in the landscape {name}")
+        known = path.stat()
+        tag = f'"{known.st_mtime_ns:x}-{known.st_size:x}"'
+        headers = {"Cache-Control": "no-cache", "ETag": tag}
+        if request.headers.get("if-none-match") == tag:
+            return Response(status_code=304, headers=headers)
+        return FileResponse(path, headers=headers)
 
     @app.get("/")
     async def index():
@@ -111,7 +131,7 @@ def create_app(session=None, log_dir: str | Path = "logs") -> FastAPI:
         stop = getattr(app.state, "stop", None)
         if stop is None:
             raise HTTPException(409, "this server can't be stopped from here")
-        if (busy := hangar.jobs.running()) and not sure:
+        if (busy := hangar.jobs.running() + map_maker.builder.running()) and not sure:
             return {"closing": False, "running": busy}
         stop()
         return {"closing": True}

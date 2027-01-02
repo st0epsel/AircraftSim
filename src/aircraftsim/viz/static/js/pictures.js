@@ -10,7 +10,7 @@ let renderer = null;
 
 function shoot(scene, camera, w = W, h = H) {
   if (!renderer) {
-    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true, logarithmicDepthBuffer: true });
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.VSMShadowMap; // soft edges
   }
@@ -85,17 +85,57 @@ export async function aircraftPicture(visual, aspect = W / H) {
   return cache.get(key);
 }
 
-export function worldPicture(world) {
+// The camera of a map's picture. On a landscape it has to be above the ground there.
+function viewer(world, aspect, model) {
+  const camera = new THREE.PerspectiveCamera(42, aspect, 0.5, 60000), land = model.land, over = (p, by) => { if (land) p.y = Math.max(p.y, land.ground(p.x, p.z) + by); return p; };
+  let [from, to] = world.view.map(nedToThree);
+  if (land && !(world.gates || []).length) { const s = land.info.size; [from, to] = [new THREE.Vector3(0.12 * s, 0.16 * s, 0.34 * s), new THREE.Vector3(0, 0, -0.05 * s)]; over(from, 0.06 * s); }
+  // A mast close in front of it would fill the picture: then from further round the same place.
+  const away = from.clone().sub(to), free = (p) => !(land && land.masts || []).some((m) => {
+    const way = [to.x - p.x, to.z - p.z], far = Math.hypot(...way), ahead = ((m.x - p.x) * way[0] + (m.z - p.z) * way[1]) / far, side = Math.abs((m.x - p.x) * way[1] - (m.z - p.z) * way[0]) / far;
+    return ahead > 0 && ahead < 120 && side < 3 + 0.6 * ahead && m.y + m.h > p.y - 20;
+  });
+  for (const turn of [0, 25, -25, 50, -50, 80, -80, 180]) { const p = over(away.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), turn * Math.PI / 180).add(to), 2); if (free(p)) { from = p; break; } }
+  camera.position.copy(over(from, 2)); camera.lookAt(over(to, 0)); camera.updateMatrixWorld();
+  return camera;
+}
+
+const address = (world) => `/api/maps/${encodeURIComponent(world.name)}/picture`;
+async function keep(world, blob) { // on the server, next to the map's file
+  const r = await fetch(`${address(world)}?revision=${encodeURIComponent(world.revision || "")}`, { method: "PUT", headers: { "X-AircraftSim": "1" }, body: blob });
+  if (r.ok) document.dispatchEvent(new CustomEvent("map-picture", { detail: world.name }));
+  return r.ok;
+}
+const jpeg = (canvas) => new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.86));
+
+// Of a landscape: taken where it is loaded anyway. hide: what doesn't belong to the map.
+export async function takePicture(renderer, scene, model, hide = []) {
+  const { world } = model, { width, height } = renderer.domElement, was = hide.map((o) => o.visible), aspect = width / height, camera = viewer(world, aspect, model);
+  if (!width || !height) return false;
+  if (aspect < W / H) { camera.fov = 2 * Math.atan(Math.tan(camera.fov * Math.PI / 360) * W / H / aspect) * 180 / Math.PI; camera.updateProjectionMatrix(); } // as wide as it will be shown
+  hide.forEach((o) => { o.visible = false; });
+  for (let k = 0; k < 3; k++) { model.prepare(camera, 0.016); renderer.render(scene, camera); } // trees and shadows take their places
+  hide.forEach((o, i) => { o.visible = was[i]; });
+  const out = document.createElement("canvas"), w = Math.min(width, height * W / H), h = w * H / W; out.width = W; out.height = H;
+  out.getContext("2d").drawImage(renderer.domElement, (width - w) / 2, (height - h) / 2, w, h, 0, 0, W, H);
+  return keep(world, await jpeg(out));
+}
+
+// The picture that is kept beside the map. If it is missing or too old, a map on flat ground is
+// drawn now; a landscape shows its aerial photo until the map is opened once.
+export async function worldPicture(world) {
+  const kept = await fetch(address(world)).catch(() => null);
+  if (kept && kept.ok) return URL.createObjectURL(await kept.blob());
+  if (world.landscape) return `/landscapes/${encodeURIComponent(world.landscape)}/area.jpg`;
   const key = `world ${world.name} ${world.revision || ""}`;
   if (!cache.has(key)) {
     const scene = new THREE.Scene();
     const model = new WorldModel(scene);
     model.set(world);
-    const camera = new THREE.PerspectiveCamera(42, W / H, 0.5, 20000);
-    camera.position.copy(nedToThree(world.view[0]));
-    camera.lookAt(nedToThree(world.view[1]));
-    cache.set(key, shoot(scene, camera));
+    cache.set(key, shoot(scene, viewer(world, W / H, model)));
+    const copy = document.createElement("canvas"); copy.width = W; copy.height = H; copy.getContext("2d").drawImage(renderer.domElement, 0, 0);
     model.dispose();
+    jpeg(copy).then((blob) => keep(world, blob)).catch(() => {}); // without a hangar there is no place for it
   }
   return cache.get(key);
 }

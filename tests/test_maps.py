@@ -11,12 +11,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from aircraftsim.app.live import LiveSession
-from aircraftsim.sim import maps
+from aircraftsim.sim import landscapes, maps
 from aircraftsim.sim.maps import MapError, Maps, read
 from aircraftsim.sim.obstacles import Box
 from aircraftsim.sim.race import course_line
 from aircraftsim.viz import maps_api
-from aircraftsim.viz.server import create_app
+from aircraftsim.viz.server import STATIC, create_app
 
 GUIDE = (Path(__file__).parents[1] / "docs/making-maps.md").read_text(encoding="utf-8")
 EXAMPLES = re.findall(r"^```json\n(.*?)^```", GUIDE, re.M | re.S)
@@ -396,3 +396,48 @@ def test_obstacle_distances():
     b = Box("b", (0, 0, -5), (4, 2, 10), math.pi / 2)
     p = np.array([[0, 5, -5], [3, 0, -5], [0, 0, -5], [0, 0, -14]], float)
     assert np.allclose(maps_api.distances(b, p), [3, 2, 0, 4])
+
+
+# ------------------------------------------------------------------------------ landscapes
+def _landscape(folder, number):
+    there = folder / "landscapes" / "valley"
+    there.mkdir(parents=True)
+    (there / "landscape.json").write_text(json.dumps({"format": number}))
+
+
+def test_a_landscape_takes_the_place_of_ground_and_trees():
+    w = maps.read(text(landscape="valley"), "x").world
+    assert w.landscape == "valley" and not w.runway and not w.trees
+    assert w.as_dict()["landscape"] == "valley"
+    with pytest.raises(maps.MapError):
+        maps.read(text(landscape="../valley"), "x")
+
+
+def test_landscapes_that_can_not_be_used(folder):
+    assert "no landscape" in landscapes.problem("valley")
+    _landscape(folder, 1)
+    assert "make it again" in landscapes.problem("valley")
+    (folder / "landscapes/valley/landscape.json").write_text("{")
+    assert "can't be read" in landscapes.problem("valley")
+    (folder / "landscapes/valley/landscape.json").write_text(
+        json.dumps({"format": landscapes.FORMAT})
+    )
+    assert landscapes.problem("valley") is None
+
+
+def test_the_viewer_reads_the_same_format():
+    script = (STATIC / "js/landscape/index.js").read_text()
+    assert f"export const FORMAT = {landscapes.FORMAT}," in script
+
+
+def test_files_of_a_landscape_are_served(folder):
+    _landscape(folder, landscapes.FORMAT)
+    with TestClient(create_app()) as client:
+        got = client.get("/landscapes/valley/landscape.json")
+        assert got.json() == {"format": landscapes.FORMAT}
+        again = client.get(
+            "/landscapes/valley/landscape.json", headers={"If-None-Match": got.headers["etag"]}
+        )
+        assert again.status_code == 304
+        for bad in ("valley/none", "none/landscape.json", "..%2Fmaps/flat.json", "valley/..%2Fx"):
+            assert client.get(f"/landscapes/{bad}").status_code == 404

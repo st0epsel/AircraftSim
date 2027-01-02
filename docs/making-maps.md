@@ -1,16 +1,27 @@
 # Making maps
 
-A map is a text file. You change it in VS Code; the program shows it next to it and tells you when something is wrong. What every field means exactly is in [Map files](concepts/maps.md).
+A map is a text file. You place its gates with the mouse on the map page, and change everything else in VS Code; the program shows it and tells you when something is wrong. What every field means exactly is in [Map files](concepts/maps.md).
 
 ## 1. The first map
 
-1. Start screen → *Map* → **New map** (or **Edit** or **Copy** on any other one).
+1. Start screen → *Map* → **New map** → **Manual** (or **Edit** or **Copy** on any other map). **Switzerland** is explained [below](#a-real-place-in-switzerland).
 2. The page shows the map and, on the right, the path of its file in `maps/`. **Copy: open in VS Code** gives you a command for the terminal inside VS Code.
 3. Change a number, save, and look at the picture: what changed lights up in yellow for a moment.
 
 Switch on *File → Auto Save* in VS Code and the picture follows while you type.
 
-**In the picture** you can only look: turn with the left mouse button, move with the right one, zoom with the wheel; *From above*; *Along the course* with the slider. The numbers at the bottom left are north and east under the pointer, for typing into the file. A click on something shows its line in the file.
+**Gates.** Every change is written into the file at once, and **Undo** takes it back.
+
+| | |
+|---|---|
+| add | **Add gates**, then click on the ground, once for each. They come after the chosen gate, or last, and look along the course. Esc ends it |
+| move | drag; the height above the ground stays |
+| raise | drag with Shift, or arrow up and down |
+| turn | drag the yellow ball in front of the chosen gate, or arrow left and right; with Shift in larger steps |
+| delete | `Del` |
+| exact values, climb, size, laps | on the right |
+
+**Looking around:** turn with the left mouse button, move with the right one, zoom with the wheel; *From above*; *Along the course* with the slider. The numbers at the bottom left are north and east under the pointer, for typing into the file. A click on something shows its line in the file.
 
 ## 2. A whole map
 
@@ -71,7 +82,24 @@ VS Code itself underlines unknown fields and wrong values and suggests names whi
 
 **Hints** are no errors: something is very close to the course line, or a bend is tight for the aircraft in `made_for`. The map flies all the same.
 
-## 5. Flying it
+## 5. Real country
+
+### A real place in Switzerland
+
+1. Start screen → *Map* → **New map** → **Switzerland**: type the coordinates of the middle, as Swiss coordinates or as latitude and longitude, and choose a size. This needs the program swissloader in the folder next to AircraftSim, and the internet.
+2. After some seconds you see the preview: real terrain with its photo, trees, houses and power lines as simple shapes. Place the gates on it. Hints on the right name gates in the ground, a tree or a house, and where the course line runs into something.
+3. **Build the landscape** makes the finished one, with full detail along the course. It takes some minutes and up to 5 GB of memory; you can leave the page or fly another map in the meantime, or cancel.
+4. If you move the course far away later, **Build again**.
+
+In the file, `"landscape": "buergenstock"` puts the map on a square of Switzerland, with its hills, woods, houses and sky. The folder of this name has to be in `maps/landscapes/`; by hand, swissloader makes it with:
+
+```bash
+uv run maploader --out ../AircraftSim/maps/landscapes piece buergenstock
+```
+
+Heights then count from the ground in the middle of the square, and hills can be much higher. Ground, trees, houses and wires are solid, and the map page warns when a gate or the course line touches them ([Map files, section 7](concepts/maps.md#7-landscapes)).
+
+## 6. Flying it
 
 **Fly this map**, or choose it on the page *Map*. If you save a change during a flight, it counts from the next reset. When you move gates, your earlier times don't count any more, because it is another course; when you only change obstacles, they do.
 

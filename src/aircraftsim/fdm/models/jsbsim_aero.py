@@ -1,7 +1,7 @@
 """Differentiable evaluation of JSBSim aerodynamics function trees.
 
-``aircraftsim.importers.jsbsim`` turns an aircraft's ``<aerodynamics>`` XML into a JSON
-spec; ``JSBSimAero.from_spec`` turns that into an ``equinox.Module`` in which every
+``aircraft/data/c172p.json`` holds an aircraft's ``<aerodynamics>`` XML as JSON;
+``JSBSimAero.from_spec`` turns that into an ``equinox.Module`` in which every
 ``<value>`` constant and every table is a differentiable array leaf, while the tree
 structure is static. Evaluating the tree with JAX ops reproduces JSBSim's
 ``FGAerodynamics`` (wind-axis DRAG/SIDE/LIFT, body-axis ROLL/PITCH/YAW about the

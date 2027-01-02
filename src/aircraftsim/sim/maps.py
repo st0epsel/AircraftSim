@@ -11,10 +11,12 @@ import logging
 import math
 import os
 import re
+import shutil
 import threading
 import time
+import zlib
 from collections.abc import MutableMapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from json.decoder import scanstring
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -68,7 +70,9 @@ Height = Annotated[float, Field(ge=0, le=5000)]
 Share = Annotated[float, Field(ge=0, le=1)]
 Degrees = Annotated[float, Field(ge=-360, le=360)]
 Point = tuple[Coord, Coord]
-Point3 = tuple[Coord, Coord, Height]
+# Above the flat ground; in a landscape above the ground in its middle, so it can be negative.
+Up = Annotated[float, Field(ge=-5000, le=5000)]
+Point3 = tuple[Coord, Coord, Up]
 Span = Annotated[
     tuple[Length, Length], Field(description="Smallest and largest value, chosen at random.")
 ]
@@ -109,6 +113,9 @@ Bottom = Annotated[Height, Field(description="Height of the lower side above the
 class GateEntry(Noted):
     at: Point3 = Field(description="North, east, up [m]: the middle of the opening.")
     heading: Degrees = Field(description="Direction of flight, degrees from north.")
+    tilt: Annotated[float, Field(ge=-80, le=80)] = Field(
+        0.0, description="The way through climbs by so many degrees, negative: falls."
+    )
     size: tuple[Length, Length] | None = Field(None, description="Opening: width, height [m].")
 
 
@@ -247,6 +254,11 @@ class Map(Noted):
     title: str = Field(min_length=1, max_length=60)
     description: str = Field("", max_length=400)
     ground: Ground = "grass"
+    landscape: str | None = Field(
+        None,
+        pattern=f"^{NAME.pattern}$",
+        description="A finished landscape in maps/landscapes/, in place of ground and trees.",
+    )
     runway: bool = Field(True, description="800 x 30 m, from the origin to the north.")
     trees: bool = Field(True, description="Scattered trees, only decoration.")
     gate_size: tuple[Length, Length] = Field((8.0, 5.0), description="Width, height [m].")
@@ -524,7 +536,9 @@ class _Maker:
         for i, g in enumerate(m.gates):
             width, height = g.size or m.gate_size
             north, east, up = g.at
-            if up < height / 2:
+            tilt = math.radians(g.tilt)
+            # In a landscape 0 is the ground in its middle; the editor says what is buried.
+            if not m.landscape and up < height / 2 * math.cos(tilt):
                 self.fail(("gates", i), "the opening reaches below the ground")
             before = m.gates[i - 1] if i or m.laps else None
             if before is not None and n > 1 and math.dist(before.at, g.at) < 1:
@@ -532,7 +546,8 @@ class _Maker:
             role = "start" if i == 0 else "finish" if i == n - 1 and not m.laps else "gate"
             name = f"gate {i}" if role == "gate" else role
             heading = math.radians(g.heading)
-            out.append(Gate(name, (north, east, -up), heading, width, height, role=role))
+            at = (north, east, -up)
+            out.append(Gate(name, at, heading, width, height, role=role, tilt=tilt))
         return tuple(out)
 
     def part(self, path: tuple, a: int | None, b: int | None):
@@ -594,9 +609,10 @@ class _Maker:
             flags=tuple(self.flags),
             suits=tuple(m.made_for),
             ground=m.ground,
+            landscape=m.landscape,
             patches=tuple(patches),
-            runway=m.runway,
-            trees=m.trees,
+            runway=m.runway and not m.landscape,
+            trees=m.trees and not m.landscape,
             pilot_pos=up(m.pilot),
             view=(up(m.picture.from_), up(m.picture.to)) if m.picture else self._view(),
             clear=m.tree_free or self._tree_free(),
@@ -811,6 +827,7 @@ class State:
     text: str | None = None
     problems: list[Problem] = field(default_factory=list)
     valid: Loaded | None = None  # the last valid version; the file itself if no problems
+    land: tuple[int, int] | None = None  # time and size of its landscape's file
 
 
 NEW = """{
@@ -836,6 +853,40 @@ NEW = """{
   ]
 }
 """  # noqa: E501
+
+
+SWISS = """{
+  "$schema": "./map.schema.json",
+  "format": 1,
+  "title": "TITLE",
+  "description": "",
+  "landscape": "NAME",
+  "gate_size": [8, 5],
+  "gates": []
+}
+"""
+
+
+def changed(text: str, values: dict) -> str:
+    """A correct JSON object with other values for some of its keys. The rest of the text, its
+    order and its lines stay."""
+    for key, value in values.items():
+        where, _ = positions(text)
+        if isinstance(value, list) and value and all(isinstance(v, dict) for v in value):
+            rows = ",\n".join(f"    {json.dumps(v, ensure_ascii=False)}" for v in value)
+            new = f"[\n{rows}\n  ]"
+        else:
+            new = json.dumps(value, ensure_ascii=False)
+        if (start := where.get((key,))) is None:
+            first = where[()] + 1
+            comma = "," if len(where) > 1 else ""
+            text = f'{text[:first]}\n  "{key}": {new}{comma}{text[first:]}'
+            continue
+        if text[start] == '"' and re.match(rf'"{re.escape(key)}"\s*:', text[start:]):
+            start = _SPACE.match(text, text.index(":", start + len(key) + 2) + 1).end()
+        end = json.JSONDecoder().raw_decode(text, start)[1]
+        text = text[:start] + new + text[end:]
+    return text
 
 
 class Maps(MutableMapping):
@@ -914,12 +965,29 @@ class Maps(MutableMapping):
             st = self._states.setdefault(path.absolute(), State(path))
             stamp = _stamp(path)
             if stamp == st.stamp:
-                return st
+                return self._landed(st)
             text = _read(path)
             if text != st.text:
                 text = self._take(st, name, text)
             st.stamp, st.text = stamp, text
+            return self._landed(st)
+
+    @staticmethod
+    def _landed(st: State) -> State:
+        """A landscape that was built again makes another world, with another revision."""
+        w = st.valid.world if st.valid else None
+        if w is None or w.landscape is None:
             return st
+        try:
+            land = _stamp(_root / "landscapes" / w.landscape / "landscape.json")
+        except OSError:
+            land = None
+        text, _, mark = w.revision.partition("-")
+        if land != st.land or bool(mark) != bool(land):
+            st.land = land
+            new = f"{text}-{zlib.crc32(repr(land).encode()):08x}" if land else text
+            st.valid = replace(st.valid, world=replace(w, revision=new))
+        return st
 
     def _take(self, st: State, name: str, text: str) -> str:
         try:
@@ -957,15 +1025,23 @@ class Maps(MutableMapping):
         write_text(_root / f"{name}.json", text)
         write_text(_root / SCHEMA, schema())
 
-    def _free(self, title: str) -> str:
+    def free(self, title: str) -> str:
+        """A name for a new map that no map and no landscape has."""
         stem = re.sub(r"[^a-z0-9]+", "_", title.lower()).strip("_")[:40] or "map"
-        taken, name, n = set(self.names()), stem, 2
+        folders = {p.name for p in (_root / "landscapes").glob("*")}
+        taken, name, n = set(self.names()) | folders, stem, 2
         while name in taken:
             name, n = f"{stem}_{n}", n + 1
         return name
 
-    def create(self, title: str, like: str | None = None) -> str:
-        """A new map, or a copy of another one's last valid version."""
+    def users(self, landscape: str) -> list[str]:
+        """The maps with this landscape."""
+        worlds = ((n, self._try(n)) for n in self.names() if n not in self._extra)
+        return [n for n, v in worlds if v and v.world.landscape == landscape]
+
+    def create(self, title: str, like: str | None = None, landscape: str | None = None) -> str:
+        """A new map, or a copy of another one's last valid version. ``landscape``: a new one that
+        is there already; the map gets its name."""
         title = title.strip()[:60] or "My map"
         with self._lock:
             text = NEW
@@ -974,14 +1050,53 @@ class Maps(MutableMapping):
                 if valid is None:
                     raise ValueError("this map was never valid, so it can't be copied")
                 text = valid.text
+            elif landscape is not None:
+                text = SWISS.replace("NAME", landscape)
             quoted = json.dumps(title, ensure_ascii=False)
             entry = re.compile(r'("title"\s*:\s*)"(?:[^"\\]|\\.)*"')
             text = entry.sub(lambda m: m[1] + quoted, text, count=1)
-            name = self._free(title)
+            name = landscape or self.free(title)
             for which in ("", "opened", "replaced"):
                 self.version(name, which).unlink(missing_ok=True)
             self._write(name, text)
             return name
+
+    def change(self, name: str, values: dict, seen: str | None = None) -> State:
+        """Writes other values for some keys, for example the gates, into the user's file, if the
+        result is valid. ``seen``: the revision these changes were made on."""
+        with self._lock:
+            if not self.is_own(name):
+                raise ValueError("this map comes with the program: open it for editing first")
+            st = self.state(name)
+            if st.problems or st.valid is None:
+                raise ValueError("the file has errors: correct them first")
+            if seen is not None and seen != st.valid.world.revision:
+                raise ValueError("the file has changed in the meantime: please try again")
+            text = changed(st.text.removeprefix("\ufeff"), values)
+            try:
+                read(text, name)
+            except MapError as e:
+                raise ValueError("; ".join(p.text for p in e.problems[:3])) from None
+            if text != st.text:
+                write_text(self.path(name), text)
+            return self.state(name)
+
+    # A still picture for the start window, drawn by the viewer, next to the map's file.
+    @staticmethod
+    def picture(name: str) -> Path:
+        if not NAME.fullmatch(name):
+            raise KeyError(name)
+        return _root / f"{name}.jpg"
+
+    def pictured(self, name: str) -> Path | None:
+        """The picture, unless the map or its landscape is newer."""
+        picture, newest = self.picture(name), self.path(name).stat().st_mtime_ns
+        if not picture.is_file():
+            return None
+        st = self.state(name)
+        if st.land:
+            newest = max(newest, st.land[0])
+        return picture if picture.stat().st_mtime_ns >= newest else None
 
     def open(self, name: str) -> State:
         """Begin to edit: a shipped map gets a file of yours; how it is now is kept."""
@@ -1009,12 +1124,18 @@ class Maps(MutableMapping):
                 self._write(name, text)
             return self.state(name)
 
-    def remove(self, name: str):
-        """Take your file away; a shipped map is as delivered again."""
+    def remove(self, name: str, landscape: bool = False):
+        """Take your file away; a shipped map is as delivered again. ``landscape``: its landscape,
+        too, if no other map uses it."""
         with self._lock:
             path = self.path(name)
             if path.parent == SHIPPED:
                 raise ValueError("this map comes with the program")
+            valid = self.state(name).valid
+            land = valid.world.landscape if valid else None
+            if landscape and land and self.users(land) == [name]:
+                shutil.rmtree(_root / "landscapes" / land)
+            self.picture(name).unlink(missing_ok=True)
             gone = self.version(name, "deleted")
             gone.parent.mkdir(parents=True, exist_ok=True)
             path.replace(gone)

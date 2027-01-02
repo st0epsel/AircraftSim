@@ -224,11 +224,6 @@ def own_ballast(name: str, mass: float, keep: bool = False) -> dict:
 
 
 # --------------------------------------------------------------------- derived quantities
-def pack_resistance(cells: float, capacity: float, c_rating: float) -> float:
-    """[ohm], if the data sheet doesn't say: 0.5 V per cell of sag at the rated current."""
-    return 0.5 * cells / max(c_rating * capacity, 1.0)
-
-
 def rotor_inertia(motor_mass: float, motor_diameter: float, prop_mass: float, d: float) -> float:
     """[kg m^2] of bell and propeller. The bell is half the motor's weight on 42 % of its
     diameter; a propeller has 0.8 of the inertia of a rod, because its hub is heavy."""

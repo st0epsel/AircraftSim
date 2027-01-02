@@ -253,6 +253,9 @@ td.num { text-align: right !important; font-variant-numeric: tabular-nums; }
 #ghost-table tr:not(:first-child):hover td { background: #ffffff0d; }
 #ghost-table small { display: block; color: var(--muted); }
 #ghost-table .swatch { display: inline-block; width: 18px; height: 4px; border-radius: 2px; margin-left: 8px; vertical-align: middle; }
+#land-note, #land-source { position: absolute; left: 50%; transform: translateX(-50%); pointer-events: none; color: #fff; text-shadow: 0 1px 3px #000b; }
+#land-note { top: 30%; font-size: 15px; }
+#land-source { bottom: 2px; font-size: 10px; opacity: .75; white-space: nowrap; max-width: 98%; overflow: hidden; text-overflow: ellipsis; }
 #tab-live.light .toast { top: 46px; } /* below the flight state */
 
 /* Aircraft editor */
@@ -336,8 +339,8 @@ td.num { text-align: right !important; font-variant-numeric: tabular-nums; }
 #ed-inset { position: absolute; right: 12px; top: 74px; width: 32%; aspect-ratio: 16 / 10; border: 2px solid #b9a6ff; border-radius: 6px; pointer-events: none; } #ed-inset span { position: absolute; left: 0; bottom: 100%; margin-bottom: 4px; font-size: 12px; color: #d9cfff; }
 .ed-job { margin: 8px 0; } .ed-job .bar { margin: 6px 0; } .ed-job .fill { left: 0; }
 .note { margin: 6px 0; padding: 8px 12px; border-left: 3px solid; border-radius: 4px; background: #ffffff0a; } .note.bad { border-color: var(--bad); } .note.warn { border-color: var(--warn); color: var(--fg) !important; } .note.good { border-color: var(--good); }
-#new-aircraft { width: min(560px, 92vw); padding: 20px 24px; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 14px; } #new-aircraft::backdrop { background: rgba(0, 0, 0, .55); }
-#new-aircraft h2 { margin: 0 0 14px; } #new-aircraft .choices { margin: 14px 0 6px; } #new-aircraft form { text-align: right; }
+#new-aircraft, #new-map { width: min(560px, 92vw); padding: 20px 24px; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 14px; } #new-aircraft::backdrop , #new-map::backdrop { background: rgba(0, 0, 0, .55); }
+#new-aircraft h2, #new-map h2 { margin: 0 0 14px; } #new-aircraft .choices , #new-map .choices { margin: 14px 0 6px; } #new-aircraft form , #new-map form { text-align: right; }
 .option.own { padding: 0; cursor: default; } .option-main { display: flex; flex-direction: column; gap: 8px; padding: 14px 14px 0; width: 100%; flex: 1; font: inherit; text-align: left; color: inherit; background: none; border: 0; cursor: pointer; }
 .option.own .btnrow { margin: 0; padding: 0 14px 14px; } .option.new { align-items: center; justify-content: center; min-height: 200px; border-style: dashed; text-align: center; background: transparent; } .plus { font-size: 46px; line-height: 1; color: var(--accent); }
 @media (max-width: 1200px) { #tab-editor.active { grid-template-columns: 170px minmax(0, 1fr) 340px; } }
@@ -450,5 +453,21 @@ td.num { text-align: right !important; font-variant-numeric: tabular-nums; }
 .mp-grid { display: flex; align-items: center; gap: 5px; } .mp-path { overflow-wrap: anywhere; user-select: all; }
 .mp-item { display: flex; gap: 8px; align-items: baseline; margin: 5px 0; } .mp-line { flex: none; padding: 1px 7px; font: inherit; font-size: 12px; color: var(--fg); background: #252d3a; border: 1px solid var(--line); border-radius: 5px; cursor: pointer; }
 .mp-fact { display: flex; justify-content: space-between; margin: 3px 0; } .mp-fact span { color: var(--muted); } #map-page .btnrow { display: flex; flex-wrap: wrap; gap: 6px; }
+.mp-bar { width: 100%; height: 10px; accent-color: var(--accent); } #new-map h3 { margin: 14px 0 6px; } #new-map #new-map-swiss { text-align: left; } .field input[type=text] { width: 100%; padding: 6px 9px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; font: inherit; } #new-map .field { margin: 8px 0; }
 #closed { position: fixed; inset: 0; z-index: 90; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: var(--bg); } #closed.hidden { display: none; }
 #menu-quit.danger { border-color: #f85149; color: #ff8a80; }
+
+/* ---- loading screens: one at the program's start, one before a flight ---- */
+.loading-screen { position: fixed; inset: 0; z-index: 80; display: flex; align-items: flex-end; background: #1b2634 center / cover; transition: opacity .5s; }
+#splash { background-image: url(img/start.jpg); z-index: 85; } #splash.gone { opacity: 0; pointer-events: none; }
+#boarding { background-image: url(img/flight.jpg); }
+.loading-screen div { width: 100%; padding: 90px 48px 44px; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; background: linear-gradient(transparent, rgba(8, 12, 18, .85)); }
+.loading-screen b { font-size: 34px; letter-spacing: .5px; } .loading-screen small { font-size: 15px; color: #dfe6f0; }
+.loading-screen i { position: absolute; right: 12px; bottom: 8px; font-size: 11px; font-style: normal; color: #cfd6e2; opacity: .8; }
+.loading-screen .bar { width: min(420px, 60vw); height: 4px; border: 0; background: #ffffff33; }
+.loading-screen .bar::after { content: ""; position: absolute; inset: 0 70% 0 0; border-radius: 2px; background: var(--accent); animation: along 1.6s ease-in-out infinite alternate; }
+.loading-screen.failed .bar { display: none; } .loading-screen .menu-button { margin: 6px 0 0; align-self: flex-start; }
+@keyframes along { to { left: 70%; right: 0; } }
+@media (prefers-reduced-motion: reduce) { .loading-screen .bar::after { animation: none; right: 0; opacity: .6; } }
+#tab-live.crashed :is(.hud, #flags, #board, #code-watch, .toast) { display: none; } #tab-live.board.crashed { left: 0; } #tab-live.crashed #result { left: auto; right: 4%; transform: none; }
+#menu-loading { inset: auto 8px 8px auto; flex-direction: row; padding: 6px 10px; border-radius: 8px; } #menu-loading .spinner { width: 14px; height: 14px; border-width: 2px; }

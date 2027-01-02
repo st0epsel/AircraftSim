@@ -271,7 +271,7 @@ class Multirotor(Vehicle):
         f_body_drag = -0.5 * ad.rho * self.cd_area * safe_norm(v) * v
 
         f_c, m_c, normal, cinfo = contact_wrench(
-            self.contacts, rb.pos, rb.vel, rb.quat, rb.omega, 0.0, 0.0, env.ground_z
+            self.contacts, rb.pos, rb.vel, rb.quat, rb.omega, 0.0, 0.0, env.terrain
         )
         force = jnp.sum(f_rotors, axis=0) + f_rotor_drag + f_body_drag + f_c + env.ext_force_b
         moment = (

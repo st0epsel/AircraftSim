@@ -6,17 +6,18 @@ Gates are a game element: rectangles in the world to fly through. In a fixed ord
 
 ## 1. Geometry
 
-A gate is a vertical rectangle:
+A gate is a rectangle, upright unless it is tilted:
 
 | Field | Meaning |
 |---|---|
 | `center` | centre of the opening, NED [m] (z < 0 is above the ground) |
 | `heading` | direction in which it is meant to be passed [rad]: 0 north, π/2 east; the gate's plane is perpendicular to it |
+| `tilt` | angle by which the way through climbs [rad], negative: falls; the gate leans with it |
 | `width`, `height` | inner opening [m] |
 | `bar` | thickness of the frame [m], drawn and tested; 0 means 8 % of the smaller side |
 | `role` | `start`, `gate` or `finish` ([races](races.md#1-the-course)) |
 
-With the plane normal `n = (cos ψ, sin ψ, 0)` and the lateral axis `u = (−sin ψ, cos ψ, 0)`, a point `p` is in front of the plane when `n·(p − c) < 0` and behind it when `> 0`.
+With the heading ψ and the tilt θ, the plane normal is `n = (cos θ cos ψ, cos θ sin ψ, −sin θ)`, the lateral axis `u = (−sin ψ, cos ψ, 0)` and the axis towards the lower side `v = (sin θ cos ψ, sin θ sin ψ, cos θ)`. The course line goes through the gate along `n`. With these, a point `p` is in front of the plane when `n·(p − c) < 0` and behind it when `> 0`.
 
 ## 2. Passage detection
 
@@ -26,7 +27,7 @@ Each frame (60 Hz in the live app), `GateDetector` takes the straight segment fr
 s0 = n·(p0 − c),  s1 = n·(p1 − c)          signed distances to the plane
 crossing  ⇔  s0 and s1 have opposite signs
 f = s0 / (s0 − s1),   p = p0 + f (p1 − p0)   where the segment pierces the plane
-inside    ⇔  |u·(p − c)| ≤ width/2  and  |p_z − c_z| ≤ height/2
+inside    ⇔  |u·(p − c)| ≤ width/2  and  |v·(p − c)| ≤ height/2
 direction = +1 if s1 > s0 (along heading), −1 otherwise ("wrong way")
 ```
 
@@ -61,7 +62,6 @@ On approach the gap between the aircraft and its dot shows the height directly, 
 
 ## 5. Extensions (not built)
 
-- **Own courses:** loaded from a JSON file or built in an editor.
 - **Training use:** a gate reward needs a smooth surrogate, for example distance to the opening centre at the plane crossing, if it is ever used inside BPTT.
 
 ## Status

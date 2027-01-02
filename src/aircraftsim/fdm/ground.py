@@ -2,10 +2,12 @@
 
 Each contact point (wheel or skid) is a spring-damper along the ground normal
 with smooth (tanh-like) friction in the wheel's rolling and lateral directions,
-the same structure as JSBSim's FGLGear. Flat ground at NED z = ground_z.
+the same structure as JSBSim's FGLGear. The ground is any smooth surface
+(``terrain.py``); each point stands on the plane that touches it below the point.
 
-* penetration  d = z_point - ground_z  (> 0 when below ground)
-* normal force N = softplus(k * softplus(d) + c * gate(d) * z_dot)   (never pulls)
+* normal       n = (-dz/dnorth, -dz/deast, 1) / |...|        (NED, into the ground)
+* penetration  d = (z_point - z_ground) * n_z                (> 0 when below ground)
+* normal force N = softplus(k * softplus(d) + c * gate(d) * v.n)     (never pulls)
 * friction     F = -mu * N * v / sqrt(v^2 + eps^2)                     per direction
 """
 
@@ -17,6 +19,7 @@ import jax.numpy as jnp
 
 from .rotations import quat_to_dcm
 from .smooth import safe_normalize, softplus
+from .terrain import Terrain, ground
 
 Array = jax.Array
 
@@ -96,11 +99,12 @@ def contact_wrench(
     omega: Array,
     steer: Array,
     brake: Array,
-    ground_z: Array | float = 0.0,
+    terrain: Terrain | None = None,
 ):
     """Total contact force and moment (body axes, about CG), per-point normal loads and
     per-point kinematics ``{"depth": (n,) penetration [m] (> 0 below ground),
-    "vn": (n,) velocity into the ground [m/s] (> 0 moving down)}``.
+    "vn": (n,) velocity into the ground [m/s], at right angles to it}``. Without ``terrain``
+    the ground is flat at 0.
 
     The kinematics are diagnostics (crash / touchdown detection in ``sim/crash.py``); they
     do not feed back into the dynamics."""
@@ -109,28 +113,30 @@ def contact_wrench(
     v_b_pts = vel_b[None, :] + jnp.cross(omega[None, :], c.points)
     v_ned = v_b_pts @ r.T  # (n, 3)
 
-    d = p_ned[:, 2] - ground_z
+    z, slope = ground(Terrain.flat() if terrain is None else terrain, p_ned[:, :2])
+    into = jnp.concatenate([-slope, jnp.ones_like(z)[:, None]], -1)
+    into = into / jnp.sqrt(jnp.sum(into * into, -1, keepdims=True))
+    d = (p_ned[:, 2] - z) * into[:, 2]
+    vn = jnp.sum(v_ned * into, -1)
     pen = softplus(d, 1.0 / c.pen_scale)
     gate = jax.nn.sigmoid(d / c.pen_scale)
-    n_raw = c.stiffness * pen + c.damping * gate * v_ned[:, 2]
+    n_raw = c.stiffness * pen + c.damping * gate * vn
     normal = softplus(n_raw, 1.0 / c.force_scale) * gate
 
-    # Wheel rolling direction: body x rotated by the steering angle, projected on ground.
+    # Wheel rolling direction: body x rotated by the steering angle, laid on the ground.
     ang = c.steer_gain * steer
     dir_b = jnp.stack([jnp.cos(ang), jnp.sin(ang), jnp.zeros_like(ang)], -1)
     dir_ned = dir_b @ r.T
-    dir_h = safe_normalize(dir_ned[:, :2])
-    lat_h = jnp.stack([-dir_h[:, 1], dir_h[:, 0]], -1)
-    v_h = v_ned[:, :2]
-    v_long = jnp.sum(v_h * dir_h, -1)
-    v_lat = jnp.sum(v_h * lat_h, -1)
+    ahead = safe_normalize(dir_ned - jnp.sum(dir_ned * into, -1, keepdims=True) * into)
+    aside = jnp.cross(into, ahead)
+    v_long = jnp.sum(v_ned * ahead, -1)
+    v_lat = jnp.sum(v_ned * aside, -1)
     mu_long = c.mu_roll + c.mu_brake * brake
     eps = c.v_eps
     f_long = -mu_long * normal * v_long / jnp.sqrt(v_long * v_long + eps * eps)
     f_lat = -c.mu_lat * normal * v_lat / jnp.sqrt(v_lat * v_lat + eps * eps)
-    f_h = f_long[:, None] * dir_h + f_lat[:, None] * lat_h
-    f_ned = jnp.concatenate([f_h, -normal[:, None]], -1)
+    f_ned = f_long[:, None] * ahead + f_lat[:, None] * aside - normal[:, None] * into
     f_b = f_ned @ r  # rows: R^T f
     force = jnp.sum(f_b, 0)
     moment = jnp.sum(jnp.cross(c.points, f_b), 0)
-    return force, moment, normal, {"depth": d, "vn": v_ned[:, 2]}
+    return force, moment, normal, {"depth": d, "vn": vn}

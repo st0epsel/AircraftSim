@@ -22,21 +22,18 @@ class Surroundings:
         tubes = [s for s in shapes if not isinstance(s, Box)]
         self._mid = np.array([s.middle for s in [*boxes, *tubes]]).reshape(-1, 3)
         self._half = np.array([s.size for s in boxes]).reshape(-1, 3) / 2
-        self._yaw = np.array([s.yaw for s in boxes])
+        self._axes = np.array([s.axes for s in boxes]).reshape(-1, 3, 3)
         self._r = np.array([s.r for s in tubes])
         self._h = np.array([s.height for s in tubes]) / 2
 
     def nearest(self, pos) -> tuple[float, np.ndarray]:
         """Distance to the nearest surface (0 inside) and the unit vector towards it."""
         d = np.asarray(pos, float) - self._mid
-        n = len(self._yaw)
-        c, s = np.cos(self._yaw), np.sin(self._yaw)
+        n = len(self._axes)
         b, t = d[:n], d[n:]
-        local = np.stack([c * b[:, 0] + s * b[:, 1], c * b[:, 1] - s * b[:, 0], b[:, 2]], axis=1)
+        local = np.einsum("nij,ni->nj", self._axes, b)
         local -= np.clip(local, -self._half, self._half)
-        away_b = np.stack(
-            [c * local[:, 0] - s * local[:, 1], s * local[:, 0] + c * local[:, 1], local[:, 2]], 1
-        )
+        away_b = np.einsum("nij,nj->ni", self._axes, local)
         out = np.hypot(t[:, 0], t[:, 1])
         k = np.maximum(out - self._r, 0.0) / np.maximum(out, 1e-9)
         dz = t[:, 2] - np.clip(t[:, 2], -self._h, self._h)

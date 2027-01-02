@@ -1,30 +1,38 @@
-"""Routes of the map editor. The file is edited in an editor of the user's choice; the page asks
-five times a second for its state. Concept: docs/concepts/maps.md.
+"""Routes of the map editor. Gates are moved on the page, everything else is edited in the file
+with an editor of the user's choice; the page asks five times a second for its state. Concept:
+docs/concepts/maps.md.
 
 GET    /api/maps                  all maps: name, title, own, shipped, changed, problems
 POST   /api/maps                  {title, like?}: a new one, or a copy
+                                  {title, place, size}: with the preview of a place in Switzerland
 POST   /api/maps/{name}/open      begin to edit: a shipped map gets a file in maps/
 GET    /api/maps/{name}?seen=     path, problems and hints; the world if it isn't ``seen``
 POST   /api/maps/{name}/revert    {to: "valid" | "opened"}
-DELETE /api/maps/{name}           take the user's file away
+PUT    /api/maps/{name}/gates     {gates, laps, seen}: writes them into the file
+POST   /api/maps/{name}/build     make its landscape, in the background; DELETE: stop that
+GET    /api/maps/{name}/picture   for the start window, 404 if the map is newer; PUT: a new one
+DELETE /api/maps/{name}?landscape=1   take the user's file away, and its landscape
 """
 
 from __future__ import annotations
 
 import functools
+import json
 import math
 from typing import Annotated
 
 import numpy as np
-from fastapi import APIRouter, Body, HTTPException, Request
+from fastapi import APIRouter, Body, HTTPException, Request, Response
 
 from ..aircraft import lookup
-from ..sim import maps
+from ..sim import landscapes, maps
 from ..sim.maps import WORLDS, Loaded
-from ..sim.obstacles import Box
+from ..sim.obstacles import Box, ObstacleDetector
 from ..sim.race import G0, course_line, curvature
+from . import swiss
 
 MIN_ROOM = 3.0  # [m] between the course line and an obstacle; less where gates are small
+MAX_PICTURE = 2_000_000  # bytes
 MAX_BANK = 60.0  # [deg] in a bend at cruise speed
 Json = Annotated[dict, Body(default_factory=dict)]
 
@@ -33,8 +41,7 @@ def distances(shape, points: np.ndarray) -> np.ndarray:
     """From points (n, 3) to the surface of a box or cylinder, 0 inside."""
     d = points - shape.middle
     if isinstance(shape, Box):
-        c, s = math.cos(shape.yaw), math.sin(shape.yaw)
-        local = np.stack([c * d[:, 0] + s * d[:, 1], c * d[:, 1] - s * d[:, 0], d[:, 2]], 1)
+        local = d @ shape.axes
         return np.linalg.norm(np.maximum(np.abs(local) - np.array(shape.size) / 2, 0), axis=1)
     out = np.maximum(np.hypot(d[:, 0], d[:, 1]) - shape.r, 0)
     return np.hypot(out, np.maximum(np.abs(d[:, 2]) - shape.height / 2, 0))
@@ -50,13 +57,12 @@ def hints(loaded: Loaded) -> list[dict]:
         try:
             craft[name] = lookup(name)
         except (KeyError, ValueError, OSError):
-            if name != "jsbsim_c172p":
-                say(loaded.made_for, f"made_for: there is no aircraft “{name}”")
+            say(loaded.made_for, f"made_for: there is no aircraft “{name}”")
     if w.course is None:
         return out
     line = course_line(w.loop, 1.0)
     line = line[:: max(1, len(line) // 4000)]
-    floor = np.array(w.floor_start[0]) + [0.0, 0.0, -0.3]
+    floor = np.array((w.floor_start or w.start)[0]) + [0.0, 0.0, -0.3]
     near: dict[int, float] = {}
     for o, at in zip(w.obstacles, loaded.objects, strict=True):
         near[at] = min(near.get(at, math.inf), float(distances(o, line).min()))
@@ -86,8 +92,59 @@ def hints(loaded: Loaded) -> list[dict]:
     return sorted(out, key=lambda h: h["line"])
 
 
+def land_hints(loaded: Loaded) -> list[dict]:
+    """Not cached: the landscape can be made while the page is open."""
+    name = loaded.world.landscape
+    text = landscapes.problem(name) if name else None
+    line = loaded.text[: max(loaded.text.find('"landscape"'), 0)].count("\n") + 1
+    if text:
+        return [{"line": line, "text": text}]
+    if not name:
+        return []
+    out = [*solid_hints(loaded, loaded.world.land)]
+    if landscapes.about(name).get("preview"):
+        out.append({"line": line, "text": "the landscape is only a preview so far: build it"})
+    return out
+
+
+@functools.lru_cache(maxsize=8)
+def solid_hints(loaded: Loaded, land) -> tuple[dict, ...]:
+    """Gates in the ground, and what the course line runs into."""
+    w, out = loaded.world, []
+    say = lambda i, text: out.append({"line": loaded.gates[i], "text": text})
+    for i, g in enumerate(w.gates):
+        aside = np.array([-math.sin(g.heading), math.cos(g.heading), 0.0])
+        low = np.asarray(g.center) + 0.5 * g.height * g.under
+        across = np.linspace(-0.5, 0.5, 9)[:, None] * g.width * aside + low
+        deep = float((land.heights(across[:, 0], across[:, 1]) + across[:, 2]).max())
+        if deep > 0.2:
+            say(i, f"gate {i} stands {deep:.1f} m deep in the ground")
+            continue
+        corners = [low + k * g.width * aside - h * g.height * g.under
+                   for k, h in ((-0.5, 0), (0.5, 0), (-0.5, 1), (0.5, 1))]  # fmt: skip
+        hit = ObstacleDetector(land=land)
+        for a, b in ((0, 3), (1, 2), (0, 1), (2, 3), (0, 2), (1, 3)):
+            hit.reset(corners[a])
+            if found := hit.update(0.0, corners[b], (1, 0, 0, 0)):
+                say(i, f"gate {i} stands in {found[0]['object']}")
+                break
+    order = [*range(len(w.gates)), *([0] if w.laps else [])]
+    for a, b in zip(order[:-1], order[1:], strict=True):
+        line = course_line((w.gates[a], w.gates[b]), 1.0)
+        if (-line[:, 2] < land.heights(line[:, 0], line[:, 1])).any():
+            say(b, f"from gate {a} to {b} the course line runs through the ground")
+            continue
+        hit = ObstacleDetector(land=land)
+        hit.reset(line[0])
+        found = next((h for p in line[1:] for h in hit.update(0.0, p, (1, 0, 0, 0))), None)
+        if found:
+            say(b, f"from gate {a} to {b} the course line runs into {found['object']}")
+    return tuple(out)
+
+
 def maps_router(session=None) -> APIRouter:
     api = APIRouter(prefix="/api")
+    api.builder = builder = swiss.Builder()
 
     def may_write(request: Request):
         if session is None:
@@ -113,18 +170,29 @@ def maps_router(session=None) -> APIRouter:
             "name": name, "path": str(st.path.absolute()), "own": WORLDS.is_own(name),
             "shipped": name in maps.ORDER, "changed": WORLDS.changed(name),
             "valid": not st.problems, "problems": [p.as_dict() for p in st.problems],
-            "hints": [], "revision": None, "opened": False,
+            "hints": [], "revision": None, "opened": False, "job": builder.state(name),
         }  # fmt: skip
         if st.valid is None:
             return out
         w = st.valid.world
-        out |= {"title": w.title, "revision": w.revision, "hints": hints(st.valid)}
+        said = land_hints(st.valid) + hints(st.valid)
+        out |= {"title": w.title, "revision": w.revision, "hints": said}
         # Both are only of use if they would change something.
         opened = maps.WORLDS.version(name, "opened")
         out["opened"] = out["own"] and opened.is_file() and maps._read(opened) != st.text
+        out["picture"] = WORLDS.pictured(name) is not None
         if seen != w.revision:
             out["world"] = w.as_dict()
             out["lines"] = {"obstacles": st.valid.objects, "gates": st.valid.gates}
+            # The entries of the file, as the page sends them back.
+            raw = json.loads(st.valid.text.removeprefix("\ufeff"))
+            out["gates"], out["laps"] = raw.get("gates", []), w.laps
+            out["gate_size"] = raw.get("gate_size", [8, 5])
+            if w.landscape and not landscapes.problem(w.landscape):
+                about = landscapes.about(w.landscape)
+                keys = ("size", "place", "preview")
+                out["landscape"] = {k: about.get(k) for k in keys} | {"name": w.landscape}
+                out["landscape"]["shared"] = len(WORLDS.users(w.landscape)) > 1
         return out
 
     @api.get("/maps")
@@ -139,14 +207,18 @@ def maps_router(session=None) -> APIRouter:
             out.append({"name": name, "title": st.valid.world.title if st.valid else name,
                         "own": WORLDS.is_own(name), "shipped": name in maps.ORDER,
                         "changed": WORLDS.changed(name), "flies": st.valid is not None,
+                        "building": bool((builder.state(name) or {}).get("running")),
                         "problems": [p.as_dict() for p in st.problems]})  # fmt: skip
-        return {"maps": out, "editable": session is not None}
+        return {"maps": out, "editable": session is not None, "swiss": swiss.missing()}
 
     @api.post("/maps")
     @guarded
     def create(request: Request, data: Json):
         may_write(request)
-        return {"name": WORLDS.create(str(data.get("title") or ""), data.get("like"))}
+        title = str(data.get("title") or "")
+        if data.get("place"):
+            return {"name": builder.create(title, str(data["place"]), float(data.get("size", 0)))}
+        return {"name": WORLDS.create(title, data.get("like"))}
 
     @api.post("/maps/{name}/open")
     @guarded
@@ -169,11 +241,64 @@ def maps_router(session=None) -> APIRouter:
         WORLDS.revert(name, data["to"])
         return page(name)
 
+    @api.put("/maps/{name}/gates")
+    @guarded
+    def gates(name: str, request: Request, data: Json):
+        may_write(request)
+        known = WORLDS.state(name).valid
+        new = {"gates": data.get("gates")}
+        if known and "laps" in data and data["laps"] != known.world.laps:
+            new["laps"] = data["laps"]
+        WORLDS.change(name, new, data.get("seen"))
+        return page(name)
+
+    @api.post("/maps/{name}/build")
+    @guarded
+    def build(name: str, request: Request):
+        may_write(request)
+        builder.build(name)
+        return page(name)
+
+    @api.delete("/maps/{name}/build")
+    @guarded
+    def stop(name: str, request: Request):
+        may_write(request)
+        builder.cancel(name)
+        return page(name)
+
+    @api.get("/maps/{name}/picture")
+    @guarded
+    def picture(name: str):
+        if (path := WORLDS.pictured(name)) is None:
+            raise HTTPException(404, "no picture of this version yet")
+        return Response(path.read_bytes(), media_type="image/jpeg",
+                        headers={"Cache-Control": "no-store"})  # fmt: skip
+
+    @api.put("/maps/{name}/picture")
+    async def pictured(name: str, request: Request, revision: str = ""):
+        may_write(request)
+        data = await request.body()
+        try:
+            st = WORLDS.state(name)
+        except KeyError:
+            raise HTTPException(404, f"no map {name}") from None
+        if not data.startswith(b"\xff\xd8\xff") or len(data) > MAX_PICTURE:
+            raise HTTPException(422, "a JPEG of at most 2 MB is expected")
+        if st.valid is None or st.valid.world.revision != revision:
+            raise HTTPException(409, "the map has changed in the meantime")
+        path = WORLDS.picture(name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        part = path.with_suffix(".jpg.part")
+        part.write_bytes(data)
+        part.replace(path)
+        return {"ok": True}
+
     @api.delete("/maps/{name}")
     @guarded
-    def remove(name: str, request: Request):
+    def remove(name: str, request: Request, landscape: bool = False):
         may_write(request)
-        WORLDS.remove(name)
+        builder.cancel(name)
+        WORLDS.remove(name, landscape)
         return {"ok": True}
 
     return api

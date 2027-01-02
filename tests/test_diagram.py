@@ -16,9 +16,10 @@ from fastapi.testclient import TestClient
 from aircraftsim.aircraft import lookup
 from aircraftsim.app.live import LiveSession
 from aircraftsim.control import blocks, diagram, functions, program, sensors
-from aircraftsim.control.channels import FIELDS, N_IN, SLICES, unpack
+from aircraftsim.control.channels import EARTH_FIELD, FIELDS, N_IN, SLICES, unpack
 from aircraftsim.control.diagram import Aircraft, build
 from aircraftsim.control.loop import rollout
+from aircraftsim.fdm.rotations import euler_from_quat
 from aircraftsim.fdm.types import Command, Environment
 from aircraftsim.hangar import setups
 from aircraftsim.hangar.spec import Setup
@@ -50,13 +51,13 @@ def doc(blocks_, lines, **more):
         values = {k: v for k, v in x.items() if k in known or k in x.get("_values", ())}
         sets = {k: v for k, v in x.items() if k not in values and k != "_values"}
         out.append({"id": ident, "type": kind, "at": [0, 0], "set": sets, "values": values})
-    return {"format": 1, "blocks": out, "lines": [x.split() for x in lines], **more}
+    return {"format": 2, "blocks": out, "lines": [x.split() for x in lines], **more}
 
 
 def one(kind, inputs, **settings):
     """The output of one block for a list of inputs {port: [..]} over time."""
     ports = list(inputs[0])
-    d = doc({**{f"in{i} rc": {"reading": "true"} for i in range(1)}, f"b {kind}": settings,
+    d = doc({**{f"in{i} rc": {} for i in range(1)}, f"b {kind}": settings,
              "out out_torque": {}}, [])  # fmt: skip
     built = build(d, QUAD)
     assert not built.problems, built.problems
@@ -177,7 +178,7 @@ def test_lines_can_be_led_around_something():
 
 def test_wrong_files_are_refused():
     good = doc({"out out_torque": {}}, [])
-    for bad in ({**good, "format": 2}, {**good, "rate": 0}, {**good, "seed": -1}, [], {},
+    for bad in ({**good, "format": 3}, {**good, "rate": 0}, {**good, "seed": -1}, [], {},
                 {**good, "blocks": good["blocks"] * 2}, {**good, "lines": [["a"]]},
                 {**good, "blocks": [{**good["blocks"][0], "values": {"x": np.nan}}]}):  # fmt: skip
         with pytest.raises(ValueError):
@@ -238,8 +239,8 @@ def test_noisy_attitude_is_still_an_attitude():
     assert np.sqrt((turned**2).mean() / 3) == pytest.approx(0.02, rel=0.05)
 
 
-def test_every_channel_has_a_model():
-    assert set(sensors.MODELS) == set(FIELDS) - {"time"}
+def test_every_sensor_has_a_model():
+    assert set(sensors.MODELS) == set(diagram.SENSORS)
     for name, (parts, *_) in sensors.MODELS.items():
         assert {f for p in parts.values() for f in p[2]} <= FIELDS[name].keys()
 
@@ -288,9 +289,13 @@ def test_wrong_functions_say_what_is_wrong(folder):
         functions.tried(b / "g.py", "f", [1])
 
 
+#: A sensor without faults.
+QUIET = {"_values": tuple(sensors.values("gps")), **dict.fromkeys(sensors.values("gps"), 0.0)}
+
+
 def through_filter(file, **more):
     return doc(
-        {"gps gps": {"reading": "true"}, "f own": {"file": file, "name": "my_filter", **more},
+        {"gps gps": QUIET, "f own": {"file": file, "name": "my_filter", **more},
          "s split": {}, "out out_torque": {}},
         ["gps ned f position", "gps fresh f fresh",
          f"f {'out' if file.endswith('cpp') else 'position'} s x", "s 1 out roll"],
@@ -302,7 +307,7 @@ def test_templates_give_the_same_in_all_languages():
     files = [functions.new(x) for x in ("jax", "python", "cpp")]
     assert files == ["my_filter.py", "my_filter_2.py", "my_filter.cpp"]
     x = np.zeros((6, N_IN), np.float32)
-    x[:, SLICES["gps"]["ned"]] = np.random.default_rng(0).normal(size=(6, 3))
+    x[:, SLICES["position"]["ned"]] = np.random.default_rng(0).normal(size=(6, 3))
     x[::2, SLICES["gps"]["fresh"]] = 1
     results = []
     for f in files:
@@ -335,10 +340,11 @@ def fly(src, setup, n=90, stick=0.4):
 
 
 def true_only(d):
+    """All sensors without faults."""
     d = copy.deepcopy(d)
     for b in d["blocks"]:
-        if "reading" in b["set"]:
-            b["set"]["reading"] = "true"
+        if b["type"] in diagram.SENSORS:
+            b["values"] = dict.fromkeys(sensors.values(b["type"]), 0.0)
     return d
 
 
@@ -361,6 +367,50 @@ def test_ready_made_diagrams_fly_like_the_setups_they_show():
         assert np.allclose(x[:, :3], y[:, :3], atol=0.03) and np.allclose(x, y, atol=0.03)
         assert src.code.error is None
     src.close()
+
+
+def test_sensors_measure_the_true_state_of_the_aircraft():
+    """Without faults every sensor gives what its channel gives, with a line or without."""
+    q = np.array([0.8, 0.2, -0.4, 0.4])
+    q = jnp.asarray(q / np.linalg.norm(q), jnp.float32)
+    x = np.random.default_rng(0).normal(size=N_IN).astype(np.float32)
+    x[SLICES["attitude"]["quat"]], x[SLICES["attitude"]["euler"]] = q, euler_from_quat(q)
+    field = blocks.quat_to_dcm(q).T @ jnp.asarray(EARTH_FIELD)
+    x[SLICES["magnetometer"]["field"]] = field
+    for of in ("ned", "velocity"):
+        x[SLICES["gps"][of]] = x[SLICES["position" if of == "ned" else "velocity"]["ned"]]
+    x[SLICES["gps"]["fresh"]] = 1.0
+    for kind, needs in diagram.SENSORS.items():
+        quiet = dict.fromkeys(sensors.values(kind), 0.0)
+        for lines in ([], [f"a {k} s {k}" for k in needs]):
+            d = doc({"a aircraft": {}, f"s {kind}": {"_values": tuple(quiet), **quiet},
+                     "out out_torque": {}}, lines)  # fmt: skip
+            built = build(d, QUAD)
+            assert not built.problems, built.problems
+            c = built.diagram
+            _, _, seen = c.fly(c.init(), unpack(jnp.asarray(x)), 1 / 480, None)
+            at = dict(zip(c.debug, np.asarray(seen), strict=False))
+            for field_, n in FIELDS[kind].items():
+                got = [at[f"s.{field_}.{i}"] for i in range(n)]
+                assert np.allclose(got, x[SLICES[kind][field_]], atol=1e-4), (kind, field_)
+    assert not built.nodes["a"].real and built.nodes["s"].real
+
+
+def test_files_from_before_the_aircraft_block():
+    old = {**doc({"r rc": {"reading": "true"}, "i imu": {"reading": "noisy", "gyro_noise": 0.5,
+                  "_values": ("gyro_noise",)}, "p position": {"reading": "true"},
+                  "g gps": {"reading": "true"}, "s split": {}, "out out_torque": {}},
+                 ["i gyro s x", "s 1 out roll", "p height out pitch", "g fresh out yaw"]),
+           "format": 1}  # fmt: skip
+    new = diagram.checked(old)
+    types = {b["id"]: b["type"] for b in new["blocks"]}
+    assert new["format"] == 2 and "p" not in types and types["aircraft"] == "aircraft"
+    assert ["aircraft", "height", "out", "pitch"] in new["lines"]
+    assert ["aircraft", "rates", "i", "rates"] in new["lines"]
+    values = {b["id"]: b["values"] for b in new["blocks"]}
+    assert values["i"] == {"gyro_noise": 0.5} and set(values["g"].values()) == {0.0}
+    assert all("reading" not in b["set"] for b in new["blocks"])
+    assert diagram.checked(new) == new and not build(new, QUAD).problems
 
 
 def test_quad_diagrams_against_the_code_they_repeat():
@@ -413,7 +463,7 @@ def test_failures_give_the_controls_back(folder):
         "n = [0]\ndef f(x):\n    n[0] += 1\n"
         "    return float('nan') if n[0] > 300 else float(x) * 0\n"
     )
-    d = doc({"r rc": {"reading": "true"}, "f own": {"file": "bad.py", "name": "f"},
+    d = doc({"r rc": {}, "f own": {"file": "bad.py", "name": "f"},
              "o out_torque": {}}, ["r roll f x", "f out o roll",
              "r throttle o throttle"])  # fmt: skip
     diagram.write("own/bad", d)
@@ -462,9 +512,9 @@ def test_the_mark(folder):
         return look(e, built)
 
     def using(name, port):
-        return doc({"i imu": {"reading": "true"}, "s split": {},
+        return doc({"a aircraft": {}, "s split": {},
                     "f own": {"file": "m.py", "name": name}, "o out_torque": {}},
-                   ["i gyro s x", f"{'i gyro' if port == 'v' else 's 1'} f {port}",
+                   ["a rates s x", f"{'a rates' if port == 'v' else 's 1'} f {port}",
                     "f out o roll", "s 2 o pitch"])  # fmt: skip
 
     assert mark(diagram.read("example/quad_rates")) == {"yes": True, "reasons": [], "notes": []}

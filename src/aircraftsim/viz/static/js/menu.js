@@ -58,6 +58,9 @@ export class Menu {
     document.querySelectorAll("#new-aircraft [data-start]").forEach((b) => b.addEventListener("click", () => this._create(b.dataset.start)));
     $("card-aircraft").addEventListener("click", () => this.show("aircraft"));
     $("card-map").addEventListener("click", () => this.show("map"));
+    document.addEventListener("map-picture", (e) => this._pictured(e.detail));
+    $("new-map-plain").addEventListener("click", () => this._newMap($("new-map-name").value.trim() || "My map"));
+    $("new-map-swiss").addEventListener("submit", (e) => { e.preventDefault(); this._newSwiss(); });
     $("card-fly").addEventListener("click", () => actions.fly());
     $("card-analyze").addEventListener("click", () => actions.analyze());
     $("menu-controllers").addEventListener("click", () => actions.controllers());
@@ -97,12 +100,14 @@ export class Menu {
     return [...new Set(names)].join(", ");
   }
 
-  // While an aircraft is being loaded: the note covers its picture, on the card (which already
-  // shows the new one) and on its tile. Only flying has to wait for it.
+  // The cards of the start window have their pictures, or none are to be had.
+  pictured() { return !!this.hello && !queue.length; }
+
+  // While an aircraft is being loaded: a small note on its picture, on the card (which already
+  // shows the new one) and on its tile. Nothing has to wait for it: Fly has its own screen.
   setLoading(vehicle) {
     this.loading = vehicle ? vehicle.name : null;
     $("menu-loading").classList.toggle("hidden", !vehicle);
-    $("card-fly").disabled = !!vehicle;
     if (vehicle) this._aircraftCard(vehicle);
     else if (this.hello) { const v = this.hello.vehicles.find((x) => x.name === this.hello.current); if (v) this._aircraftCard(v); }
     this._marks();
@@ -169,7 +174,7 @@ export class Menu {
     add.addEventListener("click", () => { $("new-name").value = ""; $("new-message").textContent = ""; $("new-aircraft").showModal(); });
     this._groups();
     const sorted = [...this.list].sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }));
-    // What another program computes (JSBSim) has nothing to edit; neither has one just deleted.
+    // One that was just deleted has nothing to edit.
     const others = h.vehicles.filter((v) => !known.has(v.name)).map((v) => {
       const b = this._option(false, () => aircraftPicture(v.visual), v.title, v.description || "", facts(v), () => this._choose(v.name));
       b.dataset.aircraft = v.name;
@@ -257,10 +262,11 @@ export class Menu {
     row.append(button("Edit", () => this._editMap(f.name)));
     if (f.flies) row.append(button("Copy", () => this._newMap(`${f.title} (copy)`, f.name)));
     if (f.own && (f.changed || !f.shipped)) {
-      const [text, sure] = f.shipped ? ["Reset", "Drop your changes?"] : ["Delete", "Delete this map?"];
+      const land = !f.shipped && w && w.landscape && h.worlds.filter((x) => x.landscape === w.landscape).length === 1;
+      const [text, sure] = f.shipped ? ["Reset", "Drop your changes?"] : ["Delete", land ? "Delete map and landscape?" : "Delete this map?"];
       row.append(button(text, async (b) => {
         if (!b.dataset.sure) { b.dataset.sure = "1"; b.textContent = sure; setTimeout(() => { delete b.dataset.sure; b.textContent = text; }, 4000); return; }
-        try { await api(`/maps/${f.name}`, { method: "DELETE" }); } catch (e) { return this.mapMessage(e.message); }
+        try { await api(`/maps/${f.name}${land ? "?landscape=1" : ""}`, { method: "DELETE" }); } catch (e) { return this.mapMessage(e.message); }
         if (f.name === h.world.name) this.actions.world(f.shipped ? f.name : "flat"); else this.actions.refresh();
       }, "danger"));
     }
@@ -268,13 +274,32 @@ export class Menu {
     return box;
   }
   async _newMap(title, like) {
+    $("new-map").close();
     try { this._editMap((await api("/maps", { method: "POST", json: { title, like } })).name); } catch (e) { this.mapMessage(e.message); }
+  }
+  // The server answers when the preview of the place is there.
+  async _newSwiss() {
+    const say = (text, bad) => { $("new-map-message").textContent = text; $("new-map-message").classList.toggle("warn", !!bad); }, go = $("new-map-go");
+    go.disabled = true; say("Fetching terrain, photo, trees and houses of this place. That usually takes less than half a minute…");
+    try {
+      const { name } = await api("/maps", { method: "POST", json: { title: $("new-map-name").value.trim() || "My map", place: $("new-map-place").value, size: Number($("new-map-size").value) } });
+      say(""); $("new-map").close(); this._editMap(name);
+    } catch (e) { say(e.message, true); }
+    go.disabled = false;
+  }
+  _askMap(swiss) {
+    $("new-map-message").textContent = swiss || ""; $("new-map-message").classList.remove("warn");
+    for (const id of ["new-map-place", "new-map-size", "new-map-go"]) $(id).disabled = !!swiss;
+    $("new-map").showModal();
+  }
+  _pictured(name) { // a new picture is there: show it
+    for (const img of [...document.querySelectorAll(`[data-map="${name}"] img`), ...(this.hello && this.hello.world.name === name ? [$("map-img")] : [])]) picture(img, () => worldPicture((this.hello.worlds || []).find((w) => w.name === name) || this.hello.world));
   }
   async _editMap(name) {
     this.mapMessage("");
     const current = () => this.hello.world.name === name;
     try {
-      await openMap(name, { closed: () => (current() ? this.actions.world(name) : this.actions.refresh()), fly: (n) => { if (!current()) this.actions.world(n); this.show("start"); this.actions.flySoon(); } });
+      await openMap(name, { closed: () => (current() ? this.actions.world(name) : this.actions.refresh()), fly: (n) => { if (!current()) this.actions.world(n); this.show("start"); this.actions.fly(); } });
     } catch (e) { this.mapMessage(e.message); }
   }
   mapMessage(text) { $("map-message").textContent = text; }
@@ -287,8 +312,8 @@ export class Menu {
     const tiles = files.maps.map((f) => this._map(f, worlds.get(f.name), files.editable));
     if (files.editable) {
       const add = el("button", "option new");
-      add.append(el("span", "plus", "+"), el("span", "card-name", "New map"), el("p", "", "A file with four gates to start from."));
-      add.addEventListener("click", () => this._newMap("My map"));
+      add.append(el("span", "plus", "+"), el("span", "card-name", "New map"), el("p", "", "By hand on flat ground, or a real place in Switzerland."));
+      add.addEventListener("click", () => this._askMap(files.swiss));
       tiles.unshift(add);
     }
     $("map-grid").replaceChildren(...tiles);

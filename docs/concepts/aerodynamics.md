@@ -2,15 +2,14 @@
 
 No CFD runs online. Every aircraft carries a **coefficient model**: a smooth function from flight state (α, β, rates, surface deflections, height) to six non-dimensional coefficients. Those are scaled by `q̄ S` (and by span `b` or chord `c` for moments) to give forces and moments. This page covers those models, where their numbers come from, and what happens near the stall and near the ground.
 
-Code: [fixed_wing.py](../../src/aircraftsim/fdm/models/fixed_wing.py) (`LinearAero`, `TableAero`), [assembled.py](../../src/aircraftsim/fdm/models/assembled.py) (`SweepAero`), [jsbsim_aero.py](../../src/aircraftsim/fdm/models/jsbsim_aero.py) (`JSBSimAero`), [tools/gen_flying_wing_aero.py](../../tools/gen_flying_wing_aero.py).
+Code: [fixed_wing.py](../../src/aircraftsim/fdm/models/fixed_wing.py) (`LinearAero`), [assembled.py](../../src/aircraftsim/fdm/models/assembled.py) (`SweepAero`), [jsbsim_aero.py](../../src/aircraftsim/fdm/models/jsbsim_aero.py) (`JSBSimAero`), [tools/gen_flying_wing_aero.py](../../tools/gen_flying_wing_aero.py).
 
 | Aircraft | Aero model | Source of the numbers |
 |---|---|---|
 | `aerosonde` | `LinearAero` | Beard & McLain, *Small Unmanned Aircraft*, App. E (2012 parameter set) |
 | `flying_wing` | `LinearAero` | Lift, drag and pitching moment fitted to the design's CFD runs (SolidWorks Flow Simulation virtual wind tunnel, [data/flying_wing_cfd.json](../../src/aircraftsim/aircraft/data/flying_wing_cfd.json)); damping, lateral and elevon derivatives from AeroSandbox 4.2 (vortex lattice + NeuralFoil). [data/flying_wing.json](../../src/aircraftsim/aircraft/data/flying_wing.json) records the method per coefficient |
-| `c172p` | `JSBSimAero` | JSBSim's c172p function trees, imported and evaluated in JAX |
+| `c172p` | `JSBSimAero` | JSBSim's c172p function trees, evaluated in JAX |
 | your own (editor) | `SweepAero` | tables over α and β from the quick estimate or the [wind tunnel](wind-tunnel.md); see [aircraft editor](aircraft-editor.md#5-aerodynamics) |
-| `rc_trainer` (planned) | `TableAero` | α-scheduled tables, to be generated offline |
 
 ## 1. Coefficient build-up (`LinearAero`)
 
@@ -62,7 +61,9 @@ What the figure shows:
 - **Aerosonde:** the published α0 = 0.47 rad (27°) let the linear lift grow to C_L ≈ 2.4 before the blend took over, far above any real C_L,max for this class (about 1.2–1.4); the textbook parameters were never meant for flight near the stall. We use **α0 = 0.25 rad (14°)**: C_L,max = 1.26 at 11.6°, a stall speed of about 16 m/s at 11 kg. Trim and cruise behaviour are unchanged, because the blend is ≈ 0 there.
 - **C172P:** JSBSim's tables, measured and estimated data that run through the stall break (C_L,max ≈ 1.47 at 16°).
 
-**Stall hysteresis (C172P).** Real wings stall at a higher α than the one where the flow reattaches. JSBSim models this with a flag, `aero/stall-hyst-norm`, that switches to 1 above α = 20.6° and back to 0 below 5.2°. It selects a lower, stalled lift curve. A hard switch is not differentiable, so our import replaces it with a smooth **bistable relaxation state**:
+**The C172P and JSBSim.** Aerodynamics, mass, inertia, gear, propeller tables and surface limits were taken over from [JSBSim](https://github.com/JSBSim-Team/jsbsim)'s `c172p` (version 1.3.3) into `aircraft/data/c172p.json`. The function trees stay in JSBSim's English units and are converted once at the end, because they name JSBSim's properties. Different on purpose: a smooth engine fitted to JSBSim's, the stall flag below, α̇ from a washout filter (RK4 stays explicit), and friction that stops the aircraft without a brake. JSBSim itself is no longer needed: its forces at 25 random states, four trims and the response to doublets are recorded in `tests/data/c172p_jsbsim.npz`, and the tests compare with them.
+
+**Stall hysteresis (C172P).** Real wings stall at a higher α than the one where the flow reattaches. JSBSim models this with a flag, `aero/stall-hyst-norm`, that switches to 1 above α = 20.6° and back to 0 below 5.2°. It selects a lower, stalled lift curve. A hard switch is not differentiable, so our version replaces it with a smooth **bistable relaxation state**:
 
 ```
 ḣ = k [ sig((α − α_max)/w) (1 − h)  −  sig((α_min − α)/w) h ],   k = 20 /s, w = 0.3°
@@ -110,7 +111,7 @@ The CFD wing has a slightly nose-down `C_m,ac` ≈ −0.02: the 4.5° washout al
 
 ## 4. Ground effect — is it respected?
 
-**Yes, for all three flying aircraft and for aircraft from the editor. `TableAero` doesn't have it yet.**
+**Yes, for all three flying aircraft and for aircraft from the editor.**
 
 Near the ground, the ground plane blocks the downwash and the wing-tip vortices. Induced drag falls, and the effective lift slope rises, as if the wing had a larger aspect ratio. This is the "floating" in the flare.
 
@@ -143,6 +144,6 @@ The second formula means the ground acts as an increase of the effective aspect 
 | C172 JSBSim trees, α̇ filter, smooth stall hysteresis | done, matches JSBSim to 10⁻³ q̄S | — |
 | Reynolds-dependent C_D0 | constant at design Re | optional, if sys-ID shows a need |
 | Smooth tables over α and β for aircraft from the editor | done (`SweepAero`) | — |
-| Ground effect, lift and induced drag | done: `LinearAero`, `SweepAero` (formulas), `JSBSimAero` (tables) | `TableAero`: add the same factors when the RC trainer is built |
+| Ground effect, lift and induced drag | done: `LinearAero`, `SweepAero` (formulas), `JSBSimAero` (tables) | — |
 | Ground effect: bank and pitch dependence, tail downwash | not modelled | low priority |
 | Dynamic stall, wing drop, buffet | not modelled | needed only for spin or aerobatic training |

@@ -1,8 +1,13 @@
 // The 3D world: sky and light (always the same) plus the ground, obstacles, race course and
 // decoration the server describes (sim/worlds.py). Used by the live view and the map pictures.
+// On a landscape (landscape/) its ground, sky and light take the place of these.
 // What is drawn for obstacles and gate frames is exactly what the strike detection tests.
 import * as THREE from "three";
 import { nedToThree } from "./frames.js";
+import { FAR, FORMAT, Landscape, NEAR } from "./landscape/index.js";
+import { Plain } from "./landscape/plain.js";
+
+export { FAR, NEAR }; // limits of every camera that may see a landscape
 
 const GATE_OPEN = "#ff2d20"; // filling of a gate that still has to be flown through
 const GATE_DONE = "#35ff86"; // filling once it counts
@@ -129,7 +134,7 @@ function swissFlagTexture() {
 function buildSky(scene) {
   scene.background = new THREE.Color("#9ec9f0");
   scene.fog = new THREE.Fog("#9ec9f0", 800, 9000);
-  addLights(scene);
+  return { background: scene.background, fog: scene.fog, lights: addLights(scene) };
 }
 
 // size, [north, east]: only a piece of ground around a point, for the review.
@@ -162,10 +167,10 @@ function buildGround(world, size = 20000, middle = [0, 0]) {
 }
 
 export function addLights(scene) {
-  scene.add(new THREE.HemisphereLight("#ffffff", "#4a5a3a", 1.6));
-  const sun = new THREE.DirectionalLight("#ffffff", 1.6);
+  const sky = new THREE.HemisphereLight("#ffffff", "#4a5a3a", 1.6), sun = new THREE.DirectionalLight("#ffffff", 1.6);
   sun.position.set(300, 800, 200);
-  scene.add(sun);
+  scene.add(sky, sun);
+  return [sky, sun];
 }
 
 function buildTrees([n0, n1, e0, e1]) {
@@ -318,7 +323,7 @@ function buildGate(gd, stripes) {
   grp.userData = { name: gd.name, width: w, sheet, flash: 0 };
   grp.position.copy(nedToThree(gd.center));
   // three.js: north = -z, east = +x. Passage heading psi -> the group's -z axis points along it.
-  grp.rotation.y = -gd.heading;
+  grp.rotation.set(gd.tilt || 0, -gd.heading, 0, "YXZ");
   return grp;
 }
 
@@ -334,23 +339,40 @@ export function extent(w) {
 // ------------------------------------------------------------------- world
 // The review shows it as a model: without sky and trees, on a piece of ground, see-through.
 export class WorldModel {
-  constructor(scene, { model = false } = {}) {
-    this.model = model;
+  // renderer: needed for landscapes. said(text): for the user, "" when it is over.
+  constructor(scene, { model = false, renderer = null, said = () => {} } = {}) {
+    Object.assign(this, { model, renderer, said, land: null, wanted: 0 });
     this.scene = scene;
     this.group = null;
     this.gates = [];
     this.flags = [];
     this.t = 0;
     this.race = null; // frame.race: which gates count, which one is next
-    if (!model) buildSky(scene);
+    if (!model) this.sky = buildSky(scene);
   }
 
+  // landed(): called when a landscape is there. patient: a landscape that is chosen isn't loaded
+  // before ``begin()``; ready: nothing is missing and nothing is on its way.
+  get ready() { return !this.due && !this.busy; }
+  begin() {
+    if (!this.due) return;
+    const name = this.due;
+    this.due = null;
+    this._landscape(name);
+  }
   set(world) {
-    this.dispose();
-    const w = world || {};
+    this._clear();
+    const w = (this.world = world || {});
     this.group = new THREE.Group();
-    this.group.add(this.model ? buildGround(w, ...extent(w)) : buildGround(w));
-    if (w.trees !== false && !this.model) this.group.add(buildTrees(w.clear || [-150, 900, -80, 80]));
+    this.plain = new THREE.Group(); // the ground as long as there is no landscape
+    this.group.add(this.plain);
+    if (!w.landscape) this.plain.add(this.model ? buildGround(w, ...extent(w)) : buildGround(w));
+    if (!this.model) {
+      const name = w.landscape || null, here = this.land && this.land.key.startsWith(`${name} `);
+      this.due = null;
+      if (name && this.patient && !here) { this.wanted++; this.busy = false; this._leave(); this.due = name; this.said(""); } else this._landscape(name);
+    }
+    if (w.trees !== false && !w.landscape && !this.model) this.group.add(buildTrees(w.clear || [-150, 900, -80, 80]));
     const materials = {};
     (w.obstacles || []).forEach((o, i) => { const mesh = buildObstacle(o, i, materials); mesh.userData.thing = { i, gate: false }; this.group.add(mesh); });
     this.flags = (w.flags || []).map(buildFlag);
@@ -360,7 +382,7 @@ export class WorldModel {
     this.gates.forEach((g, i) => { g.userData.thing = { i, gate: true }; });
     if ((w.line || []).length > 1) this.group.add(buildCourseLine(w));
     this.race = null;
-    this.group.add(...this.flags, ...this.gates);
+    for (const o of [...this.flags, ...this.gates]) this.group.add(o);
     this.scene.add(this.group);
     if (this.opacity !== undefined) this.setOpacity(this.opacity);
   }
@@ -378,7 +400,50 @@ export class WorldModel {
     });
   }
 
-  dispose() {
+  // Loads a landscape, or keeps the one that is there. Without one the map has flat ground.
+  async _landscape(name) {
+    this.busy = true;
+    const mine = ++this.wanted, get = (file) => fetch(`/landscapes/${encodeURIComponent(name)}/${encodeURIComponent(file)}`);
+    try {
+      const info = name ? await get("landscape.json") : null;
+      if (info && !info.ok) throw new Error(`There is no landscape "${name}" in maps/landscapes`);
+      const now = info ? await info.json() : null;
+      const key = now && `${name} ${now.revision || "preview"}`;
+      if (mine !== this.wanted || (now && this.land && this.land.key === key)) return;
+      this._leave();
+      if (!now) return;
+      this.said(`Loading the landscape "${name}"…`);
+      if (now.format !== FORMAT) throw new Error(`The landscape "${name}" has the format ${now.format}, needed is ${FORMAT}: make it again`);
+      const land = now.preview ? await Plain.load(get, now) : await Landscape.load(this.renderer, get);
+      if (mine !== this.wanted) return land.dispose(); // another map was chosen in the meantime
+      this.land = land; land.key = key; this.scene.add(land.group);
+      if (now.preview) { this.said(""); this.landed?.(); return; } // under the plain sky
+      const [sky, sun] = this.sky.lights, { light } = land, up = light(0, 1, 0), down = light(0, -1, 0);
+      this.scene.background = null; this.scene.fog = null; // it has its own
+      const as = (lamp, color, c) => { const most = Math.max(...c, 1e-3); color.setRGB(...c.map((v) => v / most)); lamp.intensity = most * Math.PI; };
+      as(sky, sky.color, up); sky.groundColor.setRGB(...down.map((v) => v / Math.max(...up, 1e-3)));
+      as(sun, sun.color, land.beam.toArray()); sun.position.copy(land.sun).multiplyScalar(1000);
+      this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 0.95;
+      this.said(""); this.landed?.();
+    } catch (e) {
+      if (mine !== this.wanted) return;
+      this._leave(); console.error(e); this.said(e.message);
+      if (this.plain && !this.plain.children.length) this.plain.add(buildGround({ runway: false }));
+    } finally { if (mine === this.wanted) this.busy = false; }
+  }
+  _leave() { // back to the plain sky
+    if (!this.land) return;
+    this.scene.remove(this.land.group); this.land.dispose(); this.land = null;
+    for (const l of this.sky.lights) this.scene.remove(l);
+    this.sky = buildSky(this.scene); this.renderer.toneMapping = THREE.NoToneMapping;
+  }
+  // Height of the ground under a point [m].
+  ground(x, z) { return this.land ? this.land.ground(x, z) : 0; }
+  // Right before a picture, when the camera stands where it will be.
+  prepare(camera, dt) { if (this.land) this.land.update(camera, dt); }
+
+  dispose() { this._clear(); this.wanted++; if (!this.model) this._leave(); }
+  _clear() {
     if (!this.group) return;
     this.scene.remove(this.group);
     this.group.traverse((o) => {

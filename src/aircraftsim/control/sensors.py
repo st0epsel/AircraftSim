@@ -1,4 +1,4 @@
-"""Noisy readings of the channels: delay, update rate, bias and noise, in JAX, so that they can be
+"""The faults of sensors: delay, update rate, bias and noise, in JAX, so that they can be
 part of the training. Concept: docs/concepts/block-diagrams.md, section 5."""
 
 from __future__ import annotations
@@ -16,7 +16,6 @@ MAX_DELAY = 0.5  # s
 #: channel -> {name of a part: (title, unit, its fields, noise, bias)}, delay [s], rate [Hz] (0:
 #: every update). "angle" turns the attitude.
 MODELS = {
-    "rc": ({"stick": ("Sticks", "", ("roll", "pitch", "yaw", "throttle"), 0.0, 0.0)}, 0.0, 0.0),
     "imu": ({"gyro": ("Gyro", "rad/s", ("gyro",), 0.00076, 0.0087),
              "accel": ("Accelerometer", "m/s²", ("accel",), 0.011, 0.2)}, 0.002, 0.0),
     "magnetometer": ({"field": ("Field", "µT", ("field",), 0.3, 1.0)}, 0.01, 100.0),
@@ -28,11 +27,7 @@ MODELS = {
     "airspeed": ({"speed": ("Airspeed", "m/s", ("speed",), 0.3, 0.5)}, 0.02, 50.0),
     "battery": ({"voltage": ("Voltage", "V", ("voltage",), 0.02, 0.05),
                  "current": ("Current", "A", ("current",), 0.2, 0.3)}, 0.0, 10.0),
-    "course": ({"place": ("Places", "m", ("gate", "point"), 0.0, 0.0)}, 0.0, 0.0),
-    "obstacles": ({"distance": ("Distance", "m", ("distance",), 0.0, 0.0)}, 0.0, 0.0),
 }  # fmt: skip
-#: New blocks of these start with the true reading.
-EXACT = ("rc", "course", "obstacles")
 
 
 def values(name: str) -> dict:

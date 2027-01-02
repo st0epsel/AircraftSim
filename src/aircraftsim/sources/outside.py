@@ -54,19 +54,20 @@ class OutsideFlight:
         self.coast = jax.jit(self._coast, static_argnums=0)
         self.last = None  # (state, vectors) after the last frame
 
-    # ``given``: constants, what may be tuned, the pilot's command, surroundings, key
+    # ``given``: constants, what may be tuned and the ground, the pilot's command, surroundings, key
     def _parts(self, vectors, given):
-        numbers, tune, cmd, frame, key = unpacked(given, self.given)
+        numbers, given, cmd, frame, key = unpacked(given, self.given)
         state, sensed, memory, u, signals = unpacked(vectors, self.now)
         diagram = eqx.combine(numbers, self.fixed)
-        return diagram, tune, cmd, frame, key, [state, sensed, memory, u, signals]
+        return diagram, given, cmd, frame, key, [state, sensed, memory, u, signals]
 
-    def _run(self, stage, now, diagram, tune, cmd, frame, answer):
+    def _run(self, stage, now, diagram, free, cmd, frame, answer):
         """The blocks of one stage. Returns what is asked at its end."""
         s, sensed, memory, _, signals = now
         src = self.source
-        v = observe(s, sensed, cmd, src.env, self.every * src.dt, frame)
-        plant = (src._with(tune), src.env, s, cmd)
+        env = src.around(free)
+        v = observe(s, sensed, cmd, env, self.every * src.dt, frame)
+        plant = (src._with(free), env, s, cmd)
         memory, u, signals, ask = diagram.stage(
             stage, memory, unpack(v), self.every * src.dt, plant, signals, answer
         )
@@ -76,37 +77,35 @@ class OutsideFlight:
         return ask
 
     def _begin(self, vectors, given):
-        d, tune, cmd, frame, _, now = self._parts(vectors, given)
-        ask = self._run(0, now, d, tune, cmd, frame, None)
+        d, free, cmd, frame, _, now = self._parts(vectors, given)
+        ask = self._run(0, now, d, free, cmd, frame, None)
         return pack(now), ask
 
     def _middle(self, stage, vectors, given, answer):
-        d, tune, cmd, frame, _, now = self._parts(vectors, given)
-        ask = self._run(stage, now, d, tune, cmd, frame, answer)
+        d, free, cmd, frame, _, now = self._parts(vectors, given)
+        ask = self._run(stage, now, d, free, cmd, frame, answer)
         return pack(now), ask
 
     def _finish(self, n, again, vectors, given, answer, k):
-        d, tune, cmd, frame, key, now = self._parts(vectors, given)
-        self._run(self.stages, now, d, tune, cmd, frame, answer)
+        d, free, cmd, frame, key, now = self._parts(vectors, given)
+        self._run(self.stages, now, d, free, cmd, frame, answer)
         seen = now[4]
-        out, peaks = self._physics(n, now, tune, cmd, jax.random.fold_in(key, k))
-        ask = self._run(0, now, d, tune, cmd, frame, None) if again else jnp.zeros(0)
+        out, peaks = self._physics(n, now, free, cmd, jax.random.fold_in(key, k))
+        ask = self._run(0, now, d, free, cmd, frame, None) if again else jnp.zeros(0)
         return pack(now), ask, out, peaks, seen
 
     def _coast(self, n, vectors, given, k):
-        _, tune, cmd, _, key, now = self._parts(vectors, given)
-        out, peaks = self._physics(n, now, tune, cmd, jax.random.fold_in(key, k))
+        _, free, cmd, _, key, now = self._parts(vectors, given)
+        out, peaks = self._physics(n, now, free, cmd, jax.random.fold_in(key, k))
         return pack(now), out, peaks, now[4]
 
-    def _physics(self, n, now, tune, cmd, key):
+    def _physics(self, n, now, free, cmd, key):
         """``n`` steps under the command that is held."""
         src = self.source
-        vehicle, u = src._with(tune), now[3]
+        vehicle, env, u = src._with(free), src.around(free), now[3]
 
         def body(carry, k):
-            s, sensed, out = commanded_step(
-                vehicle, src.env, carry[0], cmd, u, self.level, k, src.dt
-            )
+            s, sensed, out = commanded_step(vehicle, env, carry[0], cmd, u, self.level, k, src.dt)
             return (s, sensed), (out, contact_peaks(out))
 
         carry, (outs, peaks) = jax.lax.scan(body, (now[0], now[1]), jax.random.split(key, n))

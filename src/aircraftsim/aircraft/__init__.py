@@ -136,20 +136,6 @@ def _registry() -> dict[str, AircraftEntry]:
         )
     except ImportError:  # pragma: no cover
         pass
-    try:
-        from . import rc_trainer
-
-        reg["rc_trainer"] = AircraftEntry(
-            "rc_trainer",
-            "RC trainer, 1.5 m (AeroSandbox tables)",
-            "fixed_wing",
-            rc_trainer.build,
-            rc_trainer.VISUAL,
-            cruise_speed=14.0,
-            spawn_altitude=60.0,
-        )
-    except ImportError:  # pragma: no cover
-        pass
     return reg
 
 

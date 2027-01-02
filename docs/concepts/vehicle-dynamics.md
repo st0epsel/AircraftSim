@@ -8,7 +8,7 @@ Code: [rigid_body.py](../../src/aircraftsim/fdm/rigid_body.py), [vehicle.py](../
 
 ![Body axes, angle of attack and sideslip](../../media/frames_alpha_beta.png)
 
-- **World: NED**, flat and non-rotating, with the ground plane at `z = env.ground_z`. A flat earth is accurate to a fraction of a percent over the few kilometres and the speeds we fly. Earth rotation (Coriolis, ~7·10⁻⁵ rad/s) is far below any force we model.
+- **World: NED**, flat and non-rotating, with the ground given by `env.terrain` (level at z = 0 by default, [slopes](ground-contact-and-crashes.md#1-contact-model)). A flat earth is accurate to a fraction of a percent over the few kilometres and the speeds we fly. Earth rotation (Coriolis, ~7·10⁻⁵ rad/s) is far below any force we model.
 - **Body: FRD** (x forward, y right wing, z down), with its origin at the centre of gravity.
 - **Attitude:** the unit quaternion `q = [w, x, y, z]` rotates body to NED. Euler angles are only *outputs* (HUD, controllers). The state never contains them, so there is no gimbal lock at θ = ±90° (rule 5 in the outline).
 - **Air data** ([`air_data()`](../../src/aircraftsim/fdm/vehicle.py)). The relative wind is `v_rel = v_body − Rᵀ(wind_ned + gust)`. From it:

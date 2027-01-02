@@ -14,6 +14,14 @@
 </script>
 </head>
 <body class="at-home">
+<div id="splash" class="loading-screen" role="status">
+  <div><b>AircraftSim</b><span class="bar"></span><small>Starting…</small></div>
+  <i>Creux du Van · © swisstopo</i>
+</div>
+<div id="boarding" class="loading-screen hidden" role="status">
+  <div><b id="boarding-title"></b><span class="bar"></span><small id="boarding-what"></small><button id="boarding-back" class="menu-button">← Back to the menu</button></div>
+  <i>Gotthard · © swisstopo</i>
+</div>
 <header>
   <div class="brand">AircraftSim</div>
   <nav id="tabs">
@@ -45,7 +53,7 @@
         <button class="big-card" id="card-aircraft">
           <span class="card-title">Aircraft</span>
           <span class="picture"><img id="aircraft-img" alt="">
-            <span id="menu-loading" class="loading-note hidden" role="status"><span class="spinner"></span><b>Loading aircraft…</b><small>The first time takes a few seconds.</small></span></span>
+            <span id="menu-loading" class="loading-note hidden" role="status"><span class="spinner"></span><small>Loading in the background…</small></span></span>
           <span class="card-name" id="aircraft-name">–</span>
           <span class="facts" id="aircraft-facts"></span>
           <span class="card-action">Change aircraft</span>
@@ -127,7 +135,6 @@
       <span id="st-ground" class="pill hidden" title="At least one contact point touches the ground">on ground</span>
       <span id="st-gates" class="pill hidden" title="Race clock and gates flown through in order">gates 0</span>
       <span id="st-code" class="pill hidden"></span>
-      <span id="st-crash" class="pill hidden bad" title="Crash detected: the flight ends 5 s later">CRASH</span>
     </div>
     <div id="countdown" class="hidden"><b></b><span>Set your throttle. The flight starts at zero.</span></div>
     <div id="start-window" class="hidden">
@@ -147,6 +154,8 @@
     <aside id="tune-dock"><div id="constants" class="ed-form"></div></aside>
     <canvas id="code-watch" class="hidden"></canvas>
     <div id="live-msg" class="toast hidden"></div>
+    <div id="land-note" role="status"></div>
+    <div id="land-source"></div>
     <div id="end-banner" class="hidden"><b id="end-title"></b><span id="end-msg"></span><small id="end-note"></small></div>
     <div id="result" class="hidden">
       <b id="result-title"></b>
@@ -328,6 +337,23 @@
     <button class="choice" data-start="quad"><b>From a 5-inch quad</b><span>Flies at once. Change what you like, also add wings.</span></button>
   </div>
   <p class="hint warn" id="new-message"></p>
+  <form method="dialog"><button class="menu-button">Cancel</button></form>
+</dialog>
+
+<dialog id="new-map">
+  <h2>New map</h2>
+  <label class="field"><span>Name</span><input type="text" id="new-map-name" maxlength="60" placeholder="My map"></label>
+  <div class="choices">
+    <button class="choice" id="new-map-plain"><b>Manual</b><span>Flat ground with four gates to start from. Gates are moved with the mouse, everything else is written in the map's file.</span></button>
+  </div>
+  <form id="new-map-swiss">
+    <h3>Switzerland</h3>
+    <label class="field"><span>Place in the middle</span><input type="text" id="new-map-place" required placeholder="2686000, 1157000 or 46.5606, 8.5617"></label>
+    <p class="hint">Swiss coordinates, or latitude and longitude, as maps on the internet show them for a point.</p>
+    <label class="field"><span>Size</span><select id="new-map-size"><option value="1000">1 × 1 km</option><option value="2000">2 × 2 km</option><option value="3000" selected>3 × 3 km</option><option value="4000">4 × 4 km</option><option value="5000">5 × 5 km</option></select></label>
+    <div class="btnrow"><button class="ed-button go" id="new-map-go">Show this place</button></div>
+  </form>
+  <p class="hint" id="new-map-message" role="status"></p>
   <form method="dialog"><button class="menu-button">Cancel</button></form>
 </dialog>
 

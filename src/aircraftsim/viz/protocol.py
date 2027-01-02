@@ -1,6 +1,6 @@
 """Wire protocol between simulator sources and the browser viewer (JSON over WebSocket).
 
-Every source (live FDM, JSBSim, replay, RL rollouts written to logs) produces
+Every source (live FDM, replay, RL rollouts written to logs) produces
 ``StateFrame`` dicts; the browser sends ``ControlFrame`` dicts. Positions are
 NED metres relative to the local origin, quaternions [w, x, y, z] body -> NED.
 """

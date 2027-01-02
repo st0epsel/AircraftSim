@@ -334,9 +334,9 @@ Changing a ready-made setup saves it as a diagram of your own. Diagrams are file
 
 An aircraft can have as many as you like, for example a gentle and an aggressive one. Change between them in the bar at the top, with `N`, or with a transmitter switch.
 
-### 10.2 True and noisy sensors
+### 10.2 The aircraft and its sensors
 
-A sensor block has two readings: **noisy** (new blocks start with it) and **true**. It says on the block which one it is. A click on the block shows the noise, bias, delay and rate, with standard values from data sheets of common sensors; change them for this diagram there. The same *seed* gives the same noise in every flight, so two controllers can be compared fairly.
+The block **Aircraft** gives the exact state of the aircraft: attitude, place, velocity, body rates, airspeed, battery. A **sensor** block (*IMU*, *GPS*, *Airspeed*, …) measures it: pull lines from the aircraft to the sensor, and from the sensor to your controller. A click on a sensor shows its noise, bias, delay and rate, with standard values from data sheets of common sensors; change them for this diagram there. To see how much the noise matters, pull the line past the sensor. The same *seed* gives the same noise in every flight, so two controllers can be compared fairly.
 
 ### 10.3 Your code in between
 
@@ -391,4 +391,4 @@ The name in brackets is the block's id, which stays the same when you change its
 
 ### 10.6 Later on a real aircraft
 
-There is no export to C++ yet. If you want to fly a diagram for real one day, avoid the blocks with a yellow mark (true readings, course, obstacles) and keep your own functions free of heap and hidden state (section 5).
+There is no export to C++ yet. If you want to fly a diagram for real one day, avoid the blocks with a yellow mark (aircraft, course, obstacles) and keep your own functions free of heap and hidden state (section 5).

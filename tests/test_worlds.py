@@ -145,7 +145,7 @@ def test_worlds_are_well_formed():
         json.dumps(w.as_dict())
         assert len(w.shapes()) == len(w.obstacles) + 4 * len(w.gates)
         assert w is flat or w.course and w.suits
-        assert set(w.suits) <= {*shipped_names(), "jsbsim_c172p"}
+        assert set(w.suits) <= set(shipped_names())
         for o in w.obstacles:  # everything stands on or above the ground
             half = 0.5 * (o.size[2] if isinstance(o, Box) else o.height)
             assert o.middle[2] + half <= 1e-9

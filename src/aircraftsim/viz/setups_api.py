@@ -160,8 +160,6 @@ def setups_router(session=None) -> APIRouter:
         return page(aircraft)
 
     def find(aircraft: str, ident: str) -> tuple[setups.Book, int]:
-        if aircraft.startswith("jsbsim"):
-            raise ValueError("JSBSim's aircraft has no control setups")
         book = setups.of(aircraft)
         for i, s in enumerate(book.setups):
             if s.id == ident:

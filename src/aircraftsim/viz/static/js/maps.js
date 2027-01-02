@@ -1,15 +1,19 @@
-// The map page: shows a map while its file is edited somewhere else, for example in VS Code.
-// Nothing can be moved here. Whether the file is valid is said by the server.
+// The map page: gates are placed here with the mouse and written into the map's file by the
+// server. Everything else is edited in the file, for example in VS Code; the page follows it. A
+// Swiss landscape is built from here. Whether the file is valid is said by the server.
 // Concept: docs/concepts/maps.md.
 import * as THREE from "three";
 import { OrbitControls } from "three/OrbitControls";
 import { api } from "./api.js";
 import { button, h } from "./editor/forms.js";
 import { nedToThree } from "./frames.js";
-import { extent, WorldModel } from "./world.js";
+import { takePicture } from "./pictures.js";
+import { extent, FAR, NEAR, WorldModel } from "./world.js";
 
 const DEG = 180 / Math.PI;
+const LIFT = 3; // [m] from the ground to the lower side of a new gate
 const m = (v) => +Number(v).toFixed(2);
+const turned = (deg) => +(((deg % 360) + 360) % 360).toFixed(1);
 const angle = (rad) => m(((rad * DEG) % 360 + 360) % 360);
 let page = null;
 
@@ -18,7 +22,8 @@ addEventListener("keydown", (e) => {
   if (!page || !page.on) return;
   e.onCanvas = true;
   if (!page.box.contains(e.target)) e.stopImmediatePropagation();
-  if (e.key === "Escape") page.select(null);
+  if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.target.type !== "range") return;
+  if (page.key(e)) e.preventDefault();
 }, true);
 
 export function openMap(name, actions) {
@@ -46,28 +51,34 @@ class MapPage {
     this.course = h("input", { type: "range", min: 0, max: 1000, value: 0, "aria-label": "Along the course", oninput: () => this.along(this.course.value / 1000) });
     this.views = { free: button("Free", () => this.view("free")), above: button("From above", () => this.view("above")), course: button("Along the course", () => this.view("course")) };
     this.grid = h("input", { type: "checkbox", checked: true, onchange: () => { if (this.help) this.help.visible = this.grid.checked; } });
+    this.adding = button("Add gates", () => this.add(!this.placing), { title: "Then click on the ground, once for each gate. Esc ends it" });
+    this.undoButton = button("Undo", () => this.undo(), { title: "The last change of the gates (Ctrl+Z)" });
     this.flyButton = button("Fly this map", () => this.fly(), { class: "ed-button go" });
     this.side = h("div", { class: "dg-side ed-form" });
     this.box = h("div", { id: "map-page", class: "hidden" },
-      h("div", { class: "dg-top" }, button("← Back", () => this.close()), this.title, this.state, h("span", { class: "dg-gap" }), ...Object.values(this.views), this.course, h("label", { class: "mp-grid" }, this.grid, "Grid"), this.flyButton),
+      h("div", { class: "dg-top" }, button("← Back", () => this.close()), this.title, this.state, this.adding, this.undoButton, h("span", { class: "dg-gap" }), ...Object.values(this.views), this.course, h("label", { class: "mp-grid" }, this.grid, "Grid"), this.flyButton),
       this.stage, this.side);
     this.stage.append(this.under);
     document.body.append(this.box);
     this.box.addEventListener("keydown", (e) => e.stopPropagation());
 
-    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, logarithmicDepthBuffer: true });
+    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.scene = new THREE.Scene();
-    this.model = new WorldModel(this.scene);
-    this.camera = new THREE.PerspectiveCamera(50, 1, 0.5, 40000);
+    this.model = new WorldModel(this.scene, { renderer: this.renderer, said: (text) => { this.land = text; this._side(); } });
+    this.camera = new THREE.PerspectiveCamera(50, 1, NEAR, FAR);
     this.orbit = new OrbitControls(this.camera, this.canvas);
     this.orbit.maxPolarAngle = Math.PI / 2 - 0.01;
     this.ray = new THREE.Raycaster();
     this.marks = []; // frames around what is new or chosen: {lines, until}
     let from = null;
-    this.canvas.addEventListener("pointerdown", (e) => { from = [e.clientX, e.clientY]; });
-    this.canvas.addEventListener("pointerup", (e) => { if (from && Math.hypot(e.clientX - from[0], e.clientY - from[1]) < 4) this.select(this._hit(e).thing); from = null; });
-    this.canvas.addEventListener("pointermove", (e) => { this.pointer = e; });
+    this.canvas.addEventListener("pointerdown", (e) => { from = [e.clientX, e.clientY]; if (e.button === 0 && !this.placing) this._grab(e); }, true); // before the camera gets it
+    this.canvas.addEventListener("pointerup", (e) => {
+      const still = from && Math.hypot(e.clientX - from[0], e.clientY - from[1]) < 4; from = null;
+      if (this.held) this._drop(still); else if (still && e.button === 0) { if (this.placing) this._place(e); else this.select(this._hit(e).thing); }
+    });
+    this.canvas.addEventListener("pointercancel", () => { if (this.held) this._drop(true); });
+    this.canvas.addEventListener("pointermove", (e) => { this.pointer = e; if (this.held && from && Math.hypot(e.clientX - from[0], e.clientY - from[1]) >= 4) this.held.moved = true; if (this.held && this.held.moved) this._pull(e); });
     this.canvas.addEventListener("pointerleave", () => { this.pointer = null; this.under.textContent = ""; });
     new ResizeObserver(() => this._size()).observe(this.stage);
   }
@@ -75,7 +86,8 @@ class MapPage {
   get path() { return `/maps/${encodeURIComponent(this.name)}`; }
 
   async open(name, { closed, fly }) {
-    Object.assign(this, { name, closed, flies: fly, world: null, chosen: null, info: null, sure: null, note: "" });
+    Object.assign(this, { name, closed, flies: fly, world: null, chosen: null, info: null, sure: null, note: "", past: [], first: null, land: "", edited: false });
+    this.add(false);
     const info = await api(`${this.path}/open`, { method: "POST", json: {} });
     this.box.classList.remove("hidden");
     this._size();
@@ -87,37 +99,53 @@ class MapPage {
     const draw = (now) => { if (!this.on) return; requestAnimationFrame(draw); if (!(now - this.before < 13)) this._draw(now); }; // at most 60 to 70 a second
     requestAnimationFrame(draw);
   }
-  close() {
+  async close() {
     clearInterval(this.timer);
+    clearTimeout(this.later);
+    if (this.held) this._drop(true);
+    // The picture for the start window, as long as everything is loaded.
+    const { info, world, model } = this;
+    if (world && info && info.valid && !info.picture && (!world.landscape || model.land)) {
+      this._unmark(() => true); if (this.help) this.help.visible = false; if (this.handle) this.handle.visible = false;
+      await takePicture(this.renderer, this.scene, model).catch((e) => console.warn("picture failed", e));
+      if (this.help) this.help.visible = this.grid.checked;
+    }
     this.box.classList.add("hidden");
     this._unmark(() => true);
+    this._handle(null);
     this.model.dispose();
     if (this.closed) this.closed();
   }
-  fly() { const { flies, name } = this; this.close(); flies(name); }
+  async fly() { const { flies, name } = this; await this.close(); flies(name); }
 
   // ------------------------------------------------------------------ following the file
   async _look() {
-    if (this.busy || document.hidden) return;
+    if (this.busy || this.held || document.hidden) return;
     this.busy = true;
     const { name } = this;
     try {
       const info = await api(`${this.path}?seen=${(this.world || {}).revision || ""}`);
-      if (this.on && name === this.name) this._take(info);
+      if (this.on && name === this.name && !this.held && !this.saving) this._take(info);
     } catch (e) { if (this.on) { this.state.textContent = e.message; this.state.className = "pill bad"; } }
     this.busy = false;
   }
   _take(info) {
     const key = JSON.stringify({ ...info, world: 0 });
-    if (info.world) this._show(info.world, info.lines);
+    if (info.world) {
+      if (!this.mine && this.world && JSON.stringify(info.gates) !== JSON.stringify(this.raw)) this.past = []; // somebody else changed them
+      Object.assign(this, { raw: info.gates, laps: info.laps, size: info.gate_size, place: info.landscape || null });
+      this._show(info.world, info.lines);
+    }
     if (key === this.last && this.info) return;
     this.last = key; this.info = info;
     this.title.textContent = info.title || info.name;
     this.state.textContent = info.valid ? "follows the file" : `not valid: ${info.problems.length} error${info.problems.length > 1 ? "s" : ""}`;
     this.state.className = `pill ${info.valid ? "good" : "bad"}`;
     this.flyButton.disabled = !this.world;
+    this.adding.disabled = !this._may(); this.undoButton.disabled = !this.past.length || !this._may();
     this.flyButton.title = info.valid ? "" : "Flies the last valid version, the one you see";
-    this._side();
+    const at = document.activeElement;
+    if (this.mine || !(at && at.type === "number" && this.side.contains(at))) this._side(); // not while a number is typed
   }
   _show(world, lines) {
     const before = this.world, key = (o) => JSON.stringify(o);
@@ -129,15 +157,16 @@ class MapPage {
     this.views.course.disabled = this.course.disabled = !has;
     if (!has && this.mode === "course") this.view("free");
     this._help();
-    if (known) { // what is new or different lights up
+    if (known && !this.mine) { // what is new or different lights up
       const fresh = [];
       this.model.group.traverse((o) => { if (o.userData.thing && !known.has(key(this._data(o.userData.thing)))) fresh.push(o); });
       for (const o of fresh.slice(0, 300)) this._mark(o, "#ffe14d", performance.now() + 2500);
     }
     if (this.mode === "course") this.along(this.course.value / 1000);
     // The same place in the file may be another object now.
-    if (this.chosen && before && key(this._data(this.chosen)) !== key(this._data(this.chosen, before))) this.chosen = null;
-    if (this.chosen) this.select(this.chosen);
+    if (this.chosen && this.mine) { if (this.chosen.gate && this.chosen.i >= world.gates.length) this.chosen = null; }
+    else if (this.chosen && before && key(this._data(this.chosen)) !== key(this._data(this.chosen, before))) this.chosen = null;
+    if (this.chosen) this.select(this.chosen); else this._handle(null);
   }
   _data(thing, world = this.world) { return (thing.gate ? world.gates : world.obstacles)[thing.i]; }
 
@@ -158,14 +187,15 @@ class MapPage {
     this.gridStep = step;
     const half = (n * step) / 2, north = new THREE.ArrowHelper(new THREE.Vector3(0, 0, -1), new THREE.Vector3(c[1] - half, 0.1, -(c[0] + half * 0.8)), half * 0.2, "#ff5a4d", half * 0.05, half * 0.025);
     const N = sign("N", "#ff8a80"); N.position.set(c[1] - half, 0.1, -(c[0] + half * 1.05));
-    g.add(grid, north, N);
+    if (this.world.landscape) grid.geometry.dispose(); else g.add(grid, north, N); // it would be inside the mountains
     this.world.gates.forEach((gate, i) => { const s = sign(String(i)); s.position.copy(nedToThree(gate.center)); s.position.y += gate.height / 2 + 0.25 * gate.height; g.add(s); });
     g.visible = this.grid.checked;
     this.scene.add(g);
   }
   _fit(above) {
-    const [size, [n, e]] = extent(this.world);
-    this.orbit.target.set(e, 0, -n);
+    let [size, [n, e]] = extent(this.world);
+    if (this.place && !this.world.gates.length) [size, n, e] = [0.7 * this.place.size, 0, 0];
+    this.orbit.target.set(e, this.world.gates.length ? nedToThree(this.world.gates[0].center).y : 0, -n);
     this.camera.position.copy(this.orbit.target).add(above ? new THREE.Vector3(0, 1.12 * size, 0.001 * size) : new THREE.Vector3(-0.35 * size, 0.5 * size, 0.65 * size));
     this.orbit.update();
   }
@@ -191,11 +221,14 @@ class MapPage {
     const dt = Math.min(0.1, (now - (this.before || now)) / 1000);
     this.before = now;
     if (this.orbit.enabled) this.orbit.update();
-    if (this.camera.position.y < 0.5) this.camera.position.y = 0.5;
+    const low = this.model.ground(this.camera.position.x, this.camera.position.z) + 0.5;
+    if (this.camera.position.y < low) this.camera.position.y = low;
     this.model.update(dt, this.camera.position);
+    if (this.handle) this.handle.scale.setScalar(Math.max(1, 0.07 * this.camera.position.distanceTo(this.handle.position) / this.handle.userData.far)); // never too small to take
     this._unmark((k) => k.until && k.until < now);
     for (const k of this.marks) if (k.until) k.lines.material.opacity = Math.min(1, (k.until - now) / 1000);
     if (this.pointer) { this._where(this.pointer); this.pointer = null; }
+    this.model.prepare(this.camera, dt);
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -209,9 +242,131 @@ class MapPage {
       while (o && !o.userData.thing) o = o.parent;
       if (o) { thing = o.userData.thing; point = hit.point; break; }
     }
-    if (!point) point = this.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
+    if (!thing || !thing.gate) { // from far away a gate is only a few pixels: near it is enough
+      let near = 16;
+      this.model.gates.forEach((g, i) => { const q = g.position.clone().project(this.camera), d = Math.hypot((q.x + 1) / 2 * r.width - (e.clientX - r.left), (1 - q.y) / 2 * r.height - (e.clientY - r.top)); if (q.z < 1 && d < near) { near = d; thing = { i, gate: true }; point = g.position.clone(); } });
+      if (near < 16) return { thing, point };
+    }
+    const ground = this._ground();
+    if (ground && (!point || (this.model.land && ground.distanceTo(this.ray.ray.origin) < point.distanceTo(this.ray.ray.origin) - 1))) { thing = null; point = ground; } // the thing is behind a hill
     return { thing, point };
   }
+  // Where the ray of the last ``_hit`` or ``_aim`` comes to the ground, or so many metres above it.
+  _ground(lift = 0) {
+    const { origin: o, direction: d } = this.ray.ray, over = (t) => o.y + t * d.y - this.model.ground(o.x + t * d.x, o.z + t * d.z) - lift;
+    if (!this.model.land) return this.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -lift), new THREE.Vector3());
+    for (let t = 0, before = 0, h; t < 12000; before = t, t += Math.min(150, Math.max(0.5, 0.4 * h))) {
+      h = over(t);
+      if (h > 0) continue;
+      for (let k = 0, a = before, b = t; k < 14; k++) { const c = (a + b) / 2; if (over(c) > 0) a = c; else b = c; if (k === 13) return this.ray.ray.at(b, new THREE.Vector3()); }
+    }
+    return null;
+  }
+  _aim(e) { const r = this.canvas.getBoundingClientRect(); this.ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2), this.camera); }
+
+  // ------------------------------------------------------------------------------ gates
+  _may() { return !!(this.world && this.info && this.info.valid && this.info.own); }
+  _up(north, east) { return this.model.ground(east, -north); } // height of the ground
+  add(on) {
+    this.placing = on; this.adding.classList.toggle("active", on); this.stage.classList.toggle("on-handle", on);
+    if (!on && this.first) { this.first = null; this._mark0(null); }
+    this._tell(on ? "Click on the ground where a gate goes. It comes after the chosen gate, or last." : "");
+  }
+  _tell(text) { this.note = text; if (this.info) this._side(); }
+  _mark0(at) { // a course needs two gates: the first one is only a sign until the second is there
+    if (this.sign0) { this.scene.remove(this.sign0); this.sign0.material.map.dispose(); this.sign0.material.dispose(); this.sign0 = null; }
+    if (at) { this.sign0 = sign("0", "#7ee787"); this.sign0.position.copy(at); this.scene.add(this.sign0); }
+  }
+  _place(e) {
+    const { point } = this._hit(e);
+    if (!point || !this._may() || this.saving) return;
+    const { raw } = this, north = m(-point.z), east = m(point.x), up = m(this._up(north, east) + LIFT + this.size[1] / 2), at = [north, east, up];
+    const towards = (a, b) => turned(Math.atan2(b[1] - a[1], b[0] - a[0]) * DEG);
+    if (!raw.length && !this.first) { this.first = at; this._mark0(new THREE.Vector3(east, up, -north)); this._tell("This is the start. Now click where the next gate goes."); return; }
+    const list = raw.length ? [...raw] : [{ at: this.first, heading: towards(this.first, at) }], k = this.chosen && this.chosen.gate ? this.chosen.i + 1 : list.length;
+    this.first = null; this._mark0(null);
+    const before = list[k - 1], after = list[k] || (this.laps ? list[0] : null); // in the middle of the course it looks from the gate before to the next one
+    list.splice(k, 0, { at, heading: towards(before.at, after ? after.at : at) });
+    this.chosen = { i: k, gate: true };
+    this._save(list);
+  }
+  // Writes the gates into the file. What was there before goes to the steps of Undo.
+  async _save(gates, laps = this.laps, step = true) {
+    if (this.saving) return;
+    const was = { gates: this.raw, laps: this.laps };
+    this.saving = this.mine = true;
+    try {
+      const info = await api(`${this.path}/gates`, { method: "PUT", json: { gates, laps, seen: this.world.revision } });
+      if (step) this.past.push(was);
+      this.note = ""; this.last = ""; this._take(info);
+    } catch (e) { this.note = e.message; this._show(this.world, this.lines); this._side(); }
+    this.saving = this.mine = false;
+  }
+  undo() { const last = this.past.pop(); if (last) this._save(last.gates, last.laps, false); }
+  change(i, fn) { const gates = structuredClone(this.raw); fn(gates[i]); this._save(gates); }
+  remove() { // the last two go together: one gate isn't a course
+    if (!this.chosen || !this.chosen.gate || !this._may()) return;
+    const gates = this.raw.filter((_, i) => i !== this.chosen.i);
+    this.chosen = null; this._save(gates.length < 2 ? [] : gates);
+  }
+  key(e) {
+    if (e.key === "Escape") { if (this.placing) this.add(false); else this.select(null); return true; }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { this.undo(); return true; }
+    if (e.ctrlKey || e.metaKey || e.altKey || !this.chosen || !this.chosen.gate || !this._may()) return false;
+    const { i } = this.chosen, far = e.shiftKey ? 5 : 1;
+    if (e.key === "Delete") { this.remove(); return true; }
+    const go = { ArrowLeft: (g) => { g.heading = turned(g.heading - 5 * far); }, ArrowRight: (g) => { g.heading = turned(g.heading + 5 * far); }, ArrowUp: (g) => { g.at[2] = m(g.at[2] + far); }, ArrowDown: (g) => { g.at[2] = m(g.at[2] - far); } }[e.key];
+    if (go) this.change(i, go);
+    return !!go;
+  }
+  // Dragging: a gate keeps its height above the ground; with Shift it goes up and down; the ball
+  // in front of it turns it.
+  _grab(e) {
+    if (!this._may() || this.saving || this.mode === "course") return;
+    this._aim(e);
+    if (this.handle && this.ray.intersectObject(this.handle, true).length) this._hold("turn", this.chosen.i);
+    else { const { thing } = this._hit(e); if (thing && thing.gate) this._hold(e.shiftKey ? "raise" : "move", thing.i); }
+    if (!this.held) return;
+    this.orbit.enabled = false; this.canvas.setPointerCapture(e.pointerId);
+    const g = this.held.gate, p = this.model.gates[this.held.i].position; // where it was taken, so that it doesn't jump
+    const hit = this.held.how === "raise" ? this._upright(p) : this.held.how === "move" ? this._ground(g.at[2] - this._up(...g.at)) : null;
+    this.held.off = hit ? p.clone().sub(hit) : new THREE.Vector3();
+  }
+  _hold(how, i) { this.held = { how, i, gate: structuredClone(this.raw[i]), moved: false }; }
+  _upright(p) { const d = this.camera.getWorldDirection(new THREE.Vector3()).setY(0).normalize(); return this.ray.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(d, p), new THREE.Vector3()); }
+  _pull(e) {
+    const { how, i, gate, off } = this.held, mesh = this.model.gates[i], start = this.raw[i];
+    this._aim(e);
+    if (how === "move") {
+      const lift = start.at[2] - this._up(...start.at), p = this._ground(lift);
+      if (!p || p.distanceTo(mesh.position) > 2000) return;
+      const north = m(-(p.z + off.z)), east = m(p.x + off.x);
+      gate.at = [north, east, m(this._up(north, east) + lift)];
+    } else if (how === "raise") { const p = this._upright(mesh.position); if (p) gate.at[2] = m(p.y + off.y); } else {
+      const p = this.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -mesh.position.y), new THREE.Vector3());
+      if (p) gate.heading = turned(Math.atan2(p.x - mesh.position.x, -(p.z - mesh.position.z)) * DEG);
+    }
+    mesh.position.set(gate.at[1], gate.at[2], -gate.at[0]); mesh.rotation.y = -gate.heading / DEG;
+    this._unmark(() => true); this._handle(i, gate);
+    this.under.textContent = `gate ${i}: north ${gate.at[0]}, east ${gate.at[1]}, up ${gate.at[2]} (${m(gate.at[2] - this._up(...gate.at))} above the ground), heading ${gate.heading}°`;
+  }
+  _drop(still) {
+    const { i, gate, moved } = this.held;
+    this.held = null; this.orbit.enabled = this.mode !== "course";
+    if (still || !moved) return this.select({ i, gate: true });
+    const gates = structuredClone(this.raw); gates[i] = gate;
+    this.chosen = { i, gate: true };
+    this._save(gates);
+  }
+  _handle(i, gate = null) { // the ball in front of the chosen gate
+    if (this.handle) { this.scene.remove(this.handle); this.handle.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); }); this.handle = null; }
+    if (i === null || !this._may() || !this.model.gates[i]) return;
+    const g = this.world.gates[i], mesh = this.model.gates[i], heading = gate ? gate.heading / DEG : g.heading, far = 1.1 * g.width, grp = (this.handle = new THREE.Group()), look = new THREE.MeshBasicMaterial({ color: "#ffe14d", depthTest: false, transparent: true });
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.11 * g.width, 16, 12), look), bar = new THREE.Mesh(new THREE.CylinderGeometry(0.015 * g.width, 0.015 * g.width, far, 6), look);
+    ball.position.z = -far; bar.position.z = -far / 2; bar.rotation.x = Math.PI / 2; ball.renderOrder = bar.renderOrder = 16;
+    grp.userData.far = far; grp.add(ball, bar); grp.position.copy(mesh.position); grp.rotation.y = -heading; this.scene.add(grp); grp.updateMatrixWorld(true);
+  }
+
   _where(e) {
     const { thing, point } = this._hit(e);
     const o = thing && this._data(thing);
@@ -240,10 +395,37 @@ class MapPage {
     this.chosen = thing;
     this._unmark((k) => !k.until);
     if (thing && this.model.group) this.model.group.traverse((o) => { const t = o.userData.thing; if (t && t.i === thing.i && t.gate === thing.gate) this._mark(o, "#4da3ff"); });
+    this._handle(thing && thing.gate ? thing.i : null);
     this._side();
   }
 
   // -------------------------------------------------------------------- right-hand side
+  _number(label, unit, value, step, set) {
+    const input = h("input", { type: "number", step, value: String(value), disabled: !this._may(), onchange: () => { const v = parseFloat(input.value); if (Number.isFinite(v)) set(v); else this._side(); } });
+    return h("label", { class: "ed-row" }, h("span", { text: label }), input, h("small", { text: unit }));
+  }
+  _gate() { // the numbers of the chosen gate
+    const { i } = this.chosen, g = this.raw[i], own = (fn) => (v) => this.change(i, (x) => fn(x, v)), size = g.size || this.size;
+    return [
+      this._number("North", "m", g.at[0], 1, own((x, v) => { x.at[0] = v; })), this._number("East", "m", g.at[1], 1, own((x, v) => { x.at[1] = v; })),
+      this._number("Above the ground", "m", m(g.at[2] - this._up(...g.at)), 0.5, own((x, v) => { x.at[2] = m(v + this._up(...x.at)); })),
+      this._number("Heading", "°", g.heading, 5, own((x, v) => { x.heading = turned(v); })), this._number("Climb", "°", g.tilt || 0, 5, own((x, v) => { if (v) x.tilt = v; else delete x.tilt; })),
+      this._number("Width", "m", size[0], 0.5, own((x, v) => { x.size = [v, size[1]]; })), this._number("Height", "m", size[1], 0.5, own((x, v) => { x.size = [size[0], v]; })),
+      h("div", { class: "btnrow" }, button("Delete this gate", () => this.remove(), { disabled: !this._may(), class: "ed-button danger" })),
+      h("p", { class: "hint", text: "Drag the gate to move it, with Shift to raise it, its yellow ball to turn it. Arrow keys turn and raise it, too." }),
+    ];
+  }
+  _swiss() { // the landscape and its build
+    const { place: p, info: i } = this;
+    if (!p) return [];
+    const job = i.job, act = (method) => async () => { try { const info = await api(`${this.path}/build`, { method }); this.last = ""; this._take(info); } catch (e) { this._tell(e.message); } };
+    const where = h("div", { class: "mp-fact" }, h("span", { text: "Middle, size" }), h("b", { text: `${Math.round(p.place.east)}, ${Math.round(p.place.north)} · ${p.size / 1000} km` }));
+    if (job && job.running) return [h("h4", { text: "Landscape" }), where, h("progress", { max: 1, value: job.share, class: "mp-bar" }), h("p", { class: "hint", text: `${Math.round(100 * job.share)} % ${job.text}` }), h("div", { class: "btnrow" }, button("Cancel", act("DELETE")))];
+    const text = p.preview ? "This is a preview. Place the gates first: along the course the landscape gets its full detail." : "After moving the course far away from where it was, build again: full detail is only near the course.";
+    return [h("h4", { text: "Landscape" }), where, job && job.error ? h("p", { class: "hint warn", text: `The build failed: ${job.error}. ${p.preview ? "" : "The landscape from before is still there."}` }) : null, job && job.cancelled ? h("p", { class: "hint", text: "The build was cancelled." }) : null,
+      h("p", { class: "hint", text }), p.shared ? h("p", { class: "hint", text: "Other maps use this landscape, too: the build makes a new one for this map." }) : null,
+      h("div", { class: "btnrow" }, button(p.preview ? "Build the landscape" : "Build again", act("POST"), { class: "ed-button go", disabled: !i.valid })), h("p", { class: "hint", text: "Takes some minutes and up to 5 GB of memory. You can leave this page in the meantime, but not close the simulator." })];
+  }
   _copy(text, label, title) {
     const b = button(label, async () => {
       try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; } catch { this.note = text; this._side(); return; }
@@ -265,27 +447,28 @@ class MapPage {
       return b;
     };
     this.side.replaceChildren(...[
+      this.land ? h("p", { class: "hint warn", text: this.land }) : null,
+      this.note ? h("p", { class: "hint mp-path warn", text: this.note }) : null,
+      ...this._thing(), ...this._swiss(),
       h("h2", { text: "The file" }), h("p", { class: "hint mp-path", text: i.path }),
       h("div", { class: "btnrow" }, this._copy(i.path, "Copy the path"), this._copy(`code "${i.path}"`, "Copy: open in VS Code", "A command for the terminal inside VS Code")),
-      this.note ? h("p", { class: "hint mp-path warn", text: this.note }) : null,
-      i.valid ? h("p", { class: "hint", text: "Edit it there. What you see here changes with every save." }) : null,
+      i.valid ? h("p", { class: "hint", text: "Gates are placed here, everything else is edited in the file. What you see changes with every save." }) : null,
       ...(i.valid ? [] : [h("h4", { text: w ? "Not valid. You see the last valid version" : "Not valid yet" }), ...list(i.problems)]),
       h("div", { class: "btnrow" },
         revert("valid", "Back to the last valid version", "Overwrites the file. The text that is there now is kept beside it in .versions", i.valid || !w),
         revert("opened", "Back to when I opened it", "Overwrites the file. The text that is there now is kept beside it in .versions", !i.opened)),
       ...(i.hints.length ? [h("h4", { text: "Hints" }), ...list(i.hints)] : []),
-      ...this._thing(),
-      ...(w ? [h("h4", { text: "The map" }), ...[["Gates after the start", Math.max(0, w.gates.length - 1)], ["Course", `${Math.round(length)} m${w.laps ? ` × ${w.laps} laps` : ""}`], ["Obstacles", w.obstacles.length], ["Grid", `${this.gridStep} m`]].map(([a, b]) => h("div", { class: "mp-fact" }, h("span", { text: a }), h("b", { text: String(b) })))] : []),
+      ...(w ? [h("h4", { text: "The map" }), ...[["Gates after the start", Math.max(0, w.gates.length - 1)], ["Course", `${Math.round(length)} m${w.laps ? ` × ${w.laps} laps` : ""}`], ["Obstacles", w.obstacles.length], ...(w.landscape ? [] : [["Grid", `${this.gridStep} m`]])].map(([a, b]) => h("div", { class: "mp-fact" }, h("span", { text: a }), h("b", { text: String(b) }))), this._number("Laps", "0: one way", this.laps, 1, (v) => this._save(this.raw, Math.max(0, Math.round(v))))] : []),
     ].filter(Boolean));
   }
   _thing() {
-    if (!this.chosen || !this.world) return [h("p", { class: "hint", text: "Click on something in the picture to find its line in the file." })];
-    const t = this.chosen, o = this._data(t), p = o.center || o.base, up = t.gate ? -p[2] : o.size ? -p[2] - o.size[2] / 2 : -p[2];
-    const rows = [["North, east", `${m(p[0])}, ${m(p[1])}`], [t.gate ? "Up (middle)" : "Bottom", `${m(up)} m`]];
-    if (t.gate) rows.push(["Opening", `${m(o.width)} × ${m(o.height)} m`], ["Heading", `${angle(o.heading)}°`]);
+    if (!this.chosen || !this.world) return [h("p", { class: "hint", text: "Click on something in the picture to choose it. “Add gates” places new ones." })];
+    const t = this.chosen, o = this._data(t), p = o.center || o.base, up = o.size ? -p[2] - o.size[2] / 2 : -p[2];
+    const rows = [["North, east", `${m(p[0])}, ${m(p[1])}`], ["Bottom", `${m(up)} m`]];
+    if (t.gate) rows.length = 0;
     else if (o.size) rows.push(["Size", `${o.size.map(m).join(" × ")} m`], ["Heading", `${angle(o.yaw)}°`]);
     else rows.push(["Radius, height", `${m(o.r)}, ${m(o.height)} m`]);
     const n = (t.gate ? this.lines.gates : this.lines.obstacles)[t.i], many = !t.gate && this.lines.obstacles.filter((x) => x === n).length;
-    return [h("h4", { text: "Chosen" }), h("div", { class: "mp-item" }, this._line(n), h("span", { text: `${o.name}${many > 1 ? ` (one of ${many} from this entry)` : ""}` })), ...rows.map(([a, b]) => h("div", { class: "mp-fact" }, h("span", { text: a }), h("b", { text: b })))];
+    return [h("h4", { text: "Chosen" }), h("div", { class: "mp-item" }, this._line(n), h("span", { text: `${o.name}${many > 1 ? ` (one of ${many} from this entry)` : ""}` })), ...rows.map(([a, b]) => h("div", { class: "mp-fact" }, h("span", { text: a }), h("b", { text: b }))), ...(t.gate ? this._gate() : [])];
   }
 }

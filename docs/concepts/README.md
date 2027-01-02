@@ -20,7 +20,6 @@ These pages explain *what* the simulator models and *why*: the physics, the nume
 | [Control setups](control-setups.md) | One kind of aircraft for wings, quads and both; outputs, setups (direct, stabilised, code), the built-in controller, transition, tilting motors |
 | [Block diagrams](block-diagrams.md) | Drawing a controller: blocks and lines, order and time, noisy sensors, functions of your own, what is differentiable |
 | [Signal channels and flight code](signal-channels.md) | Controllers of your own in Python, JAX or C++: what they can read, the three command levels, timing, who flies. The guide: [Writing controllers](../writing-controllers.md) |
-| [JSBSim](jsbsim.md) | What JSBSim does each time step, its units (**can it run in SI?**), how we import and compare against it |
 
 ## These pages are the specification
 

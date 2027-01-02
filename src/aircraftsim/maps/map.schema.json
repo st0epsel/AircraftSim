@@ -874,7 +874,7 @@
       },
       {
        "maximum": 5000,
-       "minimum": 0,
+       "minimum": -5000,
        "type": "number"
       }
      ],
@@ -886,6 +886,14 @@
      "maximum": 360,
      "minimum": -360,
      "title": "Heading",
+     "type": "number"
+    },
+    "tilt": {
+     "default": 0.0,
+     "description": "The way through climbs by so many degrees, negative: falls.",
+     "maximum": 80,
+     "minimum": -80,
+     "title": "Tilt",
      "type": "number"
     },
     "size": {
@@ -1010,7 +1018,7 @@
       },
       {
        "maximum": 5000,
-       "minimum": 0,
+       "minimum": -5000,
        "type": "number"
       }
      ],
@@ -1034,7 +1042,7 @@
       },
       {
        "maximum": 5000,
-       "minimum": 0,
+       "minimum": -5000,
        "type": "number"
       }
      ],
@@ -1348,6 +1356,20 @@
    "title": "Ground",
    "type": "string"
   },
+  "landscape": {
+   "anyOf": [
+    {
+     "pattern": "^[a-z0-9][a-z0-9_-]{0,47}$",
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "description": "A finished landscape in maps/landscapes/, in place of ground and trees.",
+   "title": "Landscape"
+  },
   "runway": {
    "default": true,
    "description": "800 x 30 m, from the origin to the north.",
@@ -1485,7 +1507,7 @@
     },
     {
      "maximum": 5000,
-     "minimum": 0,
+     "minimum": -5000,
      "type": "number"
     }
    ],

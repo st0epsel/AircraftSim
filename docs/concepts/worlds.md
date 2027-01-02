@@ -2,7 +2,7 @@
 
 Code: [sim/worlds.py](../../src/aircraftsim/sim/worlds.py) (what a world is), [sim/maps.py](../../src/aircraftsim/sim/maps.py) (the worlds, from [map files](maps.md)), [sim/obstacles.py](../../src/aircraftsim/sim/obstacles.py) (shapes and strike detection), [sim/gates.py](../../src/aircraftsim/sim/gates.py) (gates), [app/live.py](../../src/aircraftsim/app/live.py) (selection), [world.js](../../src/aircraftsim/viz/static/js/world.js) (drawing).
 
-A **world** is what surrounds the aircraft: obstacles, [gates](gates.md), decoration and the place where the RC pilot stands. It belongs to the game layer. The physics core knows only the flat ground, the wind and the turbulence (`Environment`), so the same aircraft flies identically in every world.
+A **world** is what surrounds the aircraft: obstacles, [gates](gates.md), decoration and the place where the RC pilot stands. It belongs to the game layer. The physics core knows only the ground, the wind and the turbulence (`Environment`), so the same aircraft flies identically in every world.
 
 ## 1. The worlds
 
@@ -25,7 +25,7 @@ Every world is a [map file](maps.md) that you can change and copy, and you can m
 
 *Small aeroplanes* are the Aerosonde, the flying wing and the three [shipped aircraft](aircraft-editor.md#8-shipped-aircraft): Ultra Stick, racing wing and pylon racer.
 
-Every world except `flat` has a [race course](races.md): a start gate, intermediate gates and a finish gate. The coast is a closed loop: its start gate is also the finish. The place on the floor behind the start gate, where [multirotors start](races.md#2-the-start), is dry and free of obstacles in every world; in the alpine valley it is a gravel bank in the river.
+Every world except `flat` has a [race course](races.md): a start gate, intermediate gates and a finish gate. The coast is a closed loop: its start gate is also the finish. The place on the floor behind the start gate, where [multirotors start](races.md#2-the-start), is dry and free of obstacles in every world; in the alpine valley it is a gravel bank in the river. In a [landscape](maps.md#7-landscapes) it is a level free place near there; on a hillside there may be none, and then multirotors start in the gate, too.
 
 | Course | Gates (with start and finish) | Opening [m] | Length [m] | Tightest turn [m] | Time of the computed line |
 |---|---|---|---|---|---|
@@ -47,14 +47,20 @@ Rock walls, forest and city blocks are generated from a fixed random seed, so th
 
 ## 2. Obstacles
 
-Obstacles are built from two **primitives**, given in NED metres:
+Obstacles of a map are built from two **primitives**, given in NED metres; landscapes add four:
 
 | Shape | Fields |
 |---|---|
 | `Box` | centre, size (along, across, vertical), yaw about the vertical |
 | `Cylinder` | centre of the base, radius, height; always vertical |
+| `Cone` | tip, height, radius of the base; vertical: the crown of a conifer |
+| `Ellipsoid` | centre, half axes: the crown of a broadleaf tree |
+| `Rod` | two ends, radius: a wire, a leaning stem or pole |
+| `Mesh` | triangles: houses, boulders |
 
 The building is a list of wall boxes with gaps for the door and the windows. A gate's frame is four boxes ([`Gate.bar_boxes`](../../src/aircraftsim/sim/gates.py)). The viewer draws exactly the shapes that are tested, so what you see is what you can hit. The exception are pines: they are tested as cylinders but drawn with a pointed top. Beach and river (`World.patches`) are colour on the flat ground, so water carries an aircraft like land does.
+
+**Landscapes.** [sim/solid.py](../../src/aircraftsim/sim/solid.py) reads the same files that are drawn. The ground is solid in the physics ([slopes](ground-contact-and-crashes.md#1-contact-model)). Trees, houses, poles, wires and boulders are strike shapes like the other obstacles; only those near the path of the aircraft are made, from tables that are sorted by place. Small differences to the picture: crowns are smooth bodies without gaps between the boughs, a lattice mast is one slim body, and a wire is at least as thick as your hand. The cracks and ledges of rock faces are only drawn: the face itself is as smooth as the terrain. Shrubs, flowers and grass aren't solid.
 
 ## 3. Strike detection
 
@@ -87,10 +93,11 @@ Two limits to keep in mind:
 
 | Concept | Code today | Target / open |
 |---|---|---|
-| Eight worlds, selectable in the viewer and with `--world` | done | terrain that is not flat: **open** |
+| Eight worlds, selectable in the viewer and with `--world` | done | — |
 | Building, flagpole and gate frames raise the crash flag | done (`sim/obstacles.py`, tested) | physical collision: later |
 | Seven race courses, checked with the computed line | done, provisional positions | — |
 | Worlds and courses from files, own ones | done ([maps](maps.md)) | — |
-| Trees | decoration only | could become cylinders |
-| Terrain heightfield in `Environment` | not built | section 4 |
+| Landscapes: solid ground, trees, houses, wires | done (`sim/solid.py`, tested) | distance sensors see only the objects of the map, not the landscape |
+| Trees of flat maps | decoration only | could become cylinders |
+| Terrain heightfield in `Environment` | done (`fdm/terrain.py`) | — |
 | Signed distances as training costs | not built | section 4 |

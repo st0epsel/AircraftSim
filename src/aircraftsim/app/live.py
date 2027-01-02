@@ -13,7 +13,7 @@ from collections import deque
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
-from ..aircraft import entries, entry_stats, lookup, stats, suits
+from ..aircraft import cards, entry_stats, lookup, suits
 from ..hangar import setups
 from ..sim.crash import CrashDetector
 from ..sim.gates import GateDetector
@@ -30,7 +30,7 @@ log = logging.getLogger("aircraftsim.live")
 
 FAILSAFE_TIMEOUT = 0.25  # s without a control frame -> wings level (stabilized), throttle cut
 HOLD_TIMEOUT = 1.0  # s without a control frame -> freeze the sim (no controller / tab hidden)
-END_AFTER = 5.0  # s of simulated time from a crash or the finish to the end of the flight
+END_AFTER = 3.0  # s of simulated time from a crash or the finish to the end of the flight
 RUN_PERIOD = 1 / 30  # s between the stored points of a race run
 
 
@@ -89,10 +89,6 @@ class LiveSession:
     # ---------------------------------------------------------------- sources
     @staticmethod
     def _default_factory(name: str, frame_hz: float):
-        if name == "jsbsim_c172p":
-            from ..sources.jsbsim_source import JSBSimSource
-
-            return JSBSimSource("c172p", frame_hz=frame_hz)
         from ..sources.fdm_source import FDMSource
 
         return FDMSource(lookup(name), frame_hz=frame_hz)
@@ -115,14 +111,7 @@ class LiveSession:
         }
 
     def available(self) -> list[dict]:
-        out = [self._describe(e) for e in entries()]
-        try:
-            from ..sources.jsbsim_source import JSBSIM_INFO
-
-            text = "The C172P computed by JSBSim itself, to compare our model with."
-            out.append({**JSBSIM_INFO.model_dump(), "description": text, "stats": stats("c172p")})
-        except ImportError:  # pragma: no cover
-            pass
+        out = cards.all_of(self._describe)
         entry = getattr(self.source, "entry", None)
         if entry and all(v["name"] != entry.name for v in out):
             # deleted or changed for the worse meanwhile: it can still be flown until the next one
@@ -294,7 +283,8 @@ class LiveSession:
         span = visual.get("span") or 3 * visual.get("arm", 0.0)
         if gate.width <= 1.2 * span:
             return own
-        return [*(["floor"] if self.source.info.hovers else []), "gate", *own]
+        floor = self.source.info.hovers and self.world.floor_start is not None
+        return [*(["floor"] if floor else []), "gate", *own]
 
     def reset(self, spawn: str | None = None):
         with self._lock:
@@ -307,6 +297,9 @@ class LiveSession:
         edited = world is not None and world is not self.world
         if edited:  # its file was changed: a new flight begins on the new version
             self.world, self.surroundings = world, Surroundings(world)
+        land = self.world.land
+        if hasattr(self.source, "stand_on"):
+            self.source.stand_on(land)
         spawn, offered = spawn or self.spawn, self.spawns()
         if spawn not in offered:
             spawn = offered[0]
@@ -314,6 +307,8 @@ class LiveSession:
             frame = self.source.reset("gate", self.world.start)
         elif spawn == "floor":
             frame = self.source.reset("floor", self.world.floor_start)
+        elif land is not None:  # the origin may be in a wood or a house
+            frame = self.source.reset(spawn, land.start)
         else:
             frame = self.source.reset(spawn)
         self.spawn = getattr(self.source, "spawn", spawn)
@@ -326,6 +321,7 @@ class LiveSession:
             self.world.shapes(),
             getattr(self.source, "body_points", None),
             getattr(self.source, "point_names", ()),
+            land,
         )
         self.obstacle_detector.reset(frame["pos"], frame["quat"])
         frame["gates"] = self.gate_detector.flag()

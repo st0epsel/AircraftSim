@@ -19,15 +19,16 @@ import jax.numpy as jnp
 import numpy as np
 
 from ..fdm.models.airframe import FUNCTIONS, Airframe, all_aux
+from ..fdm.rotations import euler_from_quat
 from ..fdm.types import Command
 from . import blocks, functions, program, sensors
 from .blocks import ANY, BlockError, common
-from .channels import FIELDS, LEVELS, N_DEBUG, N_IN, N_OUT, SLICES, Inputs, unpack
+from .channels import EARTH_FIELD, FIELDS, LEVELS, N_DEBUG, N_IN, N_OUT, SLICES, Inputs, unpack
 from .loop import JaxController
 from .node import divisor
 from .program import EXAMPLES, CodeError
 
-FORMAT = 1
+FORMAT = 2  # 1: a sensor block also gave the true reading; such files are translated
 MAX_BLOCKS = 300
 MAX_HANDLES = 12  # per line
 MAX_SHOWN = 64  # values on the board in flight, over all displays
@@ -37,7 +38,26 @@ READY = ("ready/stabilised", "ready/direct", "ready/code")
 #: What a stick function of the built-in controller is called among the channels.
 STICKS = {"roll": "rc.roll", "pitch": "rc.pitch", "yaw": "rc.yaw", "throttle": "rc.throttle",
           "flaps": "rc.flaps", "transition": "rc.transition"}  # fmt: skip
+#: What the block “Aircraft” gives: its true state. output: (channel, field)
+AIRCRAFT = {
+    "quat": ("attitude", "quat"), "angles": ("attitude", "euler"), "ned": ("position", "ned"),
+    "height": ("position", "height"), "velocity": ("velocity", "ned"), "rates": ("imu", "gyro"),
+    "accel": ("imu", "accel"), "airspeed": ("airspeed", "speed"),
+    **{k: ("battery", k) for k in ("charge", "voltage", "current")},
+}  # fmt: skip
+#: The sensor blocks and which part of the true state each one measures.
+SENSORS = {
+    "imu": ("rates", "accel"), "magnetometer": ("quat",), "gps": ("ned", "velocity"),
+    "attitude": ("quat",), "position": ("ned", "height"), "velocity": ("velocity",),
+    "airspeed": ("airspeed",), "battery": ("charge", "voltage", "current"),
+}  # fmt: skip
 TITLES = {
+    "aircraft": (
+        "Aircraft",
+        "Its true state: attitude (quaternion; roll, pitch, yaw), place, "
+        "height, velocity, body rates, specific force, airspeed, battery. Sensor blocks "
+        "measure it.",
+    ),
     "rc": ("Remote", "Sticks and switches of the transmitter."),
     "imu": ("IMU", "Gyro: body rates. Accelerometer: specific force."),
     "magnetometer": ("Magnetometer", "The Earth's magnetic field in body axes."),
@@ -118,6 +138,8 @@ def free(title: str) -> str:
 
 def checked(doc) -> dict:
     """The form of a file (not whether it makes sense). ``ValueError`` if it is wrong."""
+    if isinstance(doc, dict) and doc.get("format") == 1:
+        doc = _with_aircraft(doc)
     if not isinstance(doc, dict) or doc.get("format") != FORMAT:
         raise ValueError(f"not a diagram of format {FORMAT}")
     number = lambda x: isinstance(x, int | float) and not isinstance(x, bool) and np.isfinite(x)
@@ -155,6 +177,40 @@ def checked(doc) -> dict:
     if routes := _routes(doc.get("routes", ()), {(x[2], x[3]) for x in lines}):
         out["routes"] = routes
     return out
+
+
+def _with_aircraft(doc: dict) -> dict:
+    """A file of format 1: true readings now come from the aircraft, noisy ones from a sensor that
+    measures it."""
+    blocks_, lines = [dict(b) for b in doc.get("blocks", ())], [list(x) for x in doc["lines"]]
+    sensed = [b for b in blocks_ if b.get("type") in SENSORS]
+    names, k = {b.get("id") for b in blocks_}, "aircraft"
+    while k in names:
+        k += "_"
+    gives = {v: o for o, v in AIRCRAFT.items()}
+    gives |= {("gps", "ned"): "ned", ("gps", "velocity"): "velocity"}
+    for b in blocks_:
+        kind, b["set"] = b.get("type"), dict(b.get("set", {}))
+        noisy = b["set"].pop("reading", "true") == "noisy"
+        if kind in FIELDS and kind not in SENSORS:
+            b["values"] = {}
+        if kind not in SENSORS:
+            continue
+        used = [x for x in lines if x[0] == b["id"]]
+        if not noisy and all((kind, x[1]) in gives for x in used):
+            b["type"] = None
+            for x in used:
+                x[0], x[1] = k, gives[kind, x[1]]
+            continue
+        if not noisy:  # nothing true gives this: a sensor without faults
+            b["values"] = dict.fromkeys(sensors.values(kind), 0.0)
+        lines += [[k, o, b["id"], o] for o in SENSORS[kind]]
+    if sensed:
+        x = min(b.get("at", [0, 0])[0] for b in blocks_) - 220
+        y = min(b.get("at", [0, 0])[1] for b in sensed)
+        blocks_.append({"id": k, "type": "aircraft", "at": [x, y]})
+    kept = [b for b in blocks_ if b.get("type") is not None]
+    return {**doc, "format": FORMAT, "blocks": kept, "lines": lines}
 
 
 def _routes(raw, inputs: set) -> list:
@@ -290,8 +346,10 @@ class Maker:
     def make(self, b: dict) -> Node:
         kind = b["type"]
         node = Node(b["id"], kind, b["title"])
-        if kind in FIELDS:
-            self._sensor(node, b)
+        if kind in SENSORS:
+            self._sensor(node)
+        elif kind == "aircraft" or kind in FIELDS:
+            self._true(node)
         elif kind in blocks.KINDS:
             self._ready(node, b)
         elif kind == "own":
@@ -346,27 +404,46 @@ class Maker:
 
             node.run = run
 
-    def _sensor(self, node, b):
+    def _true(self, node):
+        """What the simulator knows exactly."""
+        name = node.type
+        if name == "aircraft":
+            where = AIRCRAFT
+        else:
+            where = {f: (name, f) for f in FIELDS[name]}
+        node.outs, node.title = list(where), node.title or TITLES[name][0]
+        node.real = name in ("rc", "time")
+        sizes = {o: FIELDS[c][f] for o, (c, f) in where.items()}
+        node.size = lambda n, last: sizes
+        node.run = lambda v, x, m, c: (
+            {o: jnp.atleast_1d(getattr(getattr(c.inputs, ch), f)) for o, (ch, f) in where.items()},
+            m,
+        )
+
+    def _sensor(self, node):
         name, own = node.type, FIELDS[node.type]
         node.outs, node.title = list(own), node.title or TITLES[name][0]
+        node.ins = [[k, FIELDS[AIRCRAFT[k][0]][AIRCRAFT[k][1]], ".".join(AIRCRAFT[k])]
+                    for k in SENSORS[name]]  # fmt: skip
         node.size = lambda n, last: own
-        reading = b["set"].get("reading", "true")
-        if reading not in ("true", "noisy"):
-            raise BlockError("reading: true or noisy")
-        node.real = name not in ("course", "obstacles") and (
-            reading == "noisy" or name in ("rc", "time"))  # fmt: skip
-        true = lambda c: jnp.concatenate([jnp.ravel(f) for f in getattr(c.inputs, name)])
-        ends = np.cumsum([0, *own.values()])
-        parted = lambda s: {f: s[ends[i] : ends[i + 1]] for i, f in enumerate(own)}
-        if reading == "true" or name == "time":
-            node.run = lambda v, x, m, c: (parted(true(c)), m)
-            return
         node.values = sensors.values(name)
         node.memory = lambda n, c: sensors.memory(name, c.key, c.steps, c.dt.dtype)
+        ends = np.cumsum([0, *own.values()])
+
+        def measured(x, dtype):
+            """The signal without faults, all fields in one list."""
+            x = [jnp.broadcast_to(x[k], (n,)) for k, n, _ in node.ins]
+            if name == "magnetometer":
+                return blocks.quat_to_dcm(x[0]).T @ jnp.asarray(EARTH_FIELD, dtype)
+            if name == "attitude":
+                return jnp.concatenate([x[0], euler_from_quat(x[0])])
+            if name == "gps":
+                x.append(jnp.ones(1, dtype))
+            return jnp.concatenate(x)
 
         def run(v, x, m, c):
-            s, m = sensors.noisy(name, v, true(c), m, c.dt)
-            return parted(s), m
+            s, m = sensors.noisy(name, v, measured(x, c.dt.dtype), m, c.dt)
+            return {f: s[ends[i] : ends[i + 1]] for i, f in enumerate(own)}, m
 
         node.run = run
 
@@ -1068,13 +1145,13 @@ def ready(ident: str, file: str = "") -> dict:
         on = ("roll", "pitch", "yaw", "throttle", "mode", "flaps", "transition")
         return _doc(
             "Stabilised",
-            [("remote", "rc", [40, 80], {}), ("imu", "imu", [40, 340], {}),
-             ("attitude", "attitude", [40, 440], {}), ("velocity", "velocity", [40, 540], {}),
+            [("remote", "rc", [40, 80], {}), ("aircraft", "aircraft", [40, 400], {}),
              ("controller", "controller", [360, 160], {}),
              ("outputs", "out_actuators", [680, 160], {})],
-            [*(["remote", k, "controller", k] for k in on), ["imu", "gyro", "controller", "gyro"],
-             ["attitude", "quat", "controller", "quat"],
-             ["velocity", "ned", "controller", "velocity"],
+            [*(["remote", k, "controller", k] for k in on),
+             ["aircraft", "rates", "controller", "gyro"],
+             ["aircraft", "quat", "controller", "quat"],
+             ["aircraft", "velocity", "controller", "velocity"],
              ["controller", "all", "outputs", "all"]],
         )  # fmt: skip
     if ident != "ready/code":
@@ -1083,15 +1160,22 @@ def ready(ident: str, file: str = "") -> dict:
     channels = [c for c in about["channels"] if c != "time"]
     y, places = 40, []
     for c in channels:
-        places.append((c if c != "rc" else "remote", c, [40, y], {}))
-        y += 70 + 20 * len(FIELDS[c])
+        if c not in SENSORS or c in ("gps", "magnetometer"):  # the aircraft doesn't give these
+            places.append((c if c != "rc" else "remote", c, [40, y], {}))
+            y += 70 + 20 * len(FIELDS[c])
+    gives = {v: o for o, v in AIRCRAFT.items()}
+    lines = [[p[0], f, "code", f"{p[1]}.{f}"] for p in places for f in FIELDS[p[1]]]
+    true = [(c, f) for c in channels for f in FIELDS[c] if (c, f) in gives]
+    lines += [["aircraft", gives[v], "code", ".".join(v)] for v in true]
+    if true:
+        places.append(("aircraft", "aircraft", [40, y], {}))
     level = about["level"]
     ports = ("all",) if level == "actuators" else LEVELS[level]
     return _doc(
         file.partition("/")[2],
         [*places, ("code", "file", [360, 80], {"file": file}),
          ("outputs", f"out_{level}", [680, 80], {})],
-        [*([p[0], f, "code", f"{p[1]}.{f}"] for p in places for f in FIELDS[p[1]]),
+        [*lines,
          *(["code", k, "outputs", k] for k in ports)],
     )  # fmt: skip
 
@@ -1108,10 +1192,9 @@ def catalogue() -> dict:
     """All blocks for the canvas."""
     out = []
     for name, (title, text) in TITLES.items():
-        noisy = name != "time"
-        start = "true" if name in sensors.EXACT else "noisy"
-        out.append({"type": name, "title": title, "group": "Inputs", "text": text,
-                    "sets": {"reading": ["Reading", start, ["true", "noisy"]]} if noisy else {},
+        noisy = name in SENSORS
+        out.append({"type": name, "title": title, "group": "Sensors" if noisy else "Inputs",
+                    "text": text, "sets": {},
                     "values": {k: list(v) for k, v in sensors.values(name).items()}
                     if noisy else {}})  # fmt: skip
     for name, k in blocks.KINDS.items():

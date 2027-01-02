@@ -61,11 +61,6 @@ def rotate(q: Array, v_body: Array) -> Array:
     return quat_to_dcm(q) @ v_body
 
 
-def rotate_inv(q: Array, v_ned: Array) -> Array:
-    """NED -> body."""
-    return quat_to_dcm(q).T @ v_ned
-
-
 def quat_derivative(q: Array, omega_body: Array) -> Array:
     """dq/dt = 0.5 * q ⊗ [0, omega] for body angular rate omega."""
     w0 = jnp.concatenate(
@@ -108,11 +103,3 @@ def quat_to_rotvec(q: Array) -> Array:
     # angle / s -> 2 as s -> 0; use a series-safe ratio.
     ratio = jnp.where(s > 1e-6, angle / s, 2.0)
     return v * ratio
-
-
-def skew(v: Array) -> Array:
-    x, y, z = v[..., 0], v[..., 1], v[..., 2]
-    o = jnp.zeros_like(x)
-    return jnp.stack(
-        [jnp.stack([o, -z, y], -1), jnp.stack([z, o, -x], -1), jnp.stack([-y, x, o], -1)], -2
-    )

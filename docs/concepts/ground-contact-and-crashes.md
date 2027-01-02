@@ -40,31 +40,39 @@ friction       F_x = −μ_x N · v_x / √(v_x² + ε²)               (rolling
 | Flying wing (foam belly) | 0.35 | 3 s from 9 m/s | hand launch |
 | Quad (pads) | 0.6 | — | — |
 
-- JSBSim's own C172P has 0.02. The imported spec keeps that value, and only our contact model replaces it. The JSBSim reference source therefore rolls much further than our C172P.
+- JSBSim's own C172P has 0.02. The data file keeps that value, and only our contact model replaces it.
 - The C172P's engine still gives about 100 N at idle. That is why it takes longer to stop than its speed alone suggests.
 
 ![Normal force, friction and a drop](../../media/contact_model.png)
 
-**Smooth Coulomb friction** has no stiction. Below about ε, friction is viscous rather than static. An aircraft with some thrust therefore creeps instead of standing perfectly still, which is the price of differentiability. The creep speed is about ε · T / (μ_x N): a few mm/s for the C172P at idle. On the flat ground we use, nothing else creeps.
+**Slopes.** The ground is a piece of terrain, `Environment.terrain` ([terrain.py](../../src/aircraftsim/fdm/terrain.py)): a square grid of heights with a place and a spacing. Between its points the height follows a Catmull-Rom surface, whose slope has no jumps. Every contact point touches the plane that lies on the ground below it:
+
+- with the height `h` of the point over the ground and the unit normal `n`, the penetration is `−h · cos γ`, and the damper takes the speed along `n`;
+- the normal force acts along `n`, rolling and lateral friction act in the plane, in the directions of the wheel;
+- the plane is exact for an even slope. An edge sharper than the distance of the grid points is rounded, and a wall counts as a steep slope.
+
+Flat ground is the same code with equal heights. The grid is data like the wind, so another piece of ground never compiles the step again, and gradients with respect to heights exist. For a [landscape](maps.md#7-landscapes) the game passes 64 × 64 points at 0.5 m around the aircraft and moves this window along, without changing any height in it.
+
+**Smooth Coulomb friction** has no stiction. Below about ε, friction is viscous rather than static. An aircraft with some thrust therefore creeps instead of standing perfectly still, which is the price of differentiability. The creep speed is about ε · T / (μ_x N): a few mm/s for the C172P at idle. On level ground nothing else creeps. On a slope of angle γ everything creeps downhill, at about ε · tan γ / μ for standing legs; wheels with μ = 0.10 begin to roll at 6°, as real ones do on grass.
 
 **Not modelled:**
 - tyre slip curves (Pacejka), and rolling resistance that varies with speed
 - oleo or air-spring strut non-linearity; the strut is a linear spring and a linear damper
-- terrain other than a flat plane; no slopes. Obstacles are detected but do not push back ([worlds](worlds.md#2-obstacles))
+- obstacles that push back: trees, houses and wires are detected, and the aircraft passes through them ([worlds](worlds.md#2-obstacles))
 
 ## 2. The crash flag
 
-The crash flag never feeds back into the physics: the aircraft flies, slides or falls on as if nothing had happened. But **a crash ends the flight**, 5 s of simulated time later ([the end of a flight](#the-end-of-a-flight)). It appears as a red **CRASH** banner with its reason (e.g. *"hard landing: left main wheel 3.4 m/s sink"*) and a *CRASH* status pill, latched until reset (Ctrl + R). There is also an *on ground* pill. Touchdowns appear as small toasts with their sink rate. Damage is deliberately not modelled yet.
+The crash flag never feeds back into the physics: the aircraft flies, slides or falls on as if nothing had happened. But **a crash ends the flight**, 3 s of simulated time later ([the end of a flight](#the-end-of-a-flight)). It appears as a red **CRASH** banner with its reason (e.g. *"hard landing: left main wheel 3.4 m/s sink"*), latched until reset (Ctrl + R). There is also an *on ground* pill. Touchdowns appear as small toasts with their sink rate. Damage is deliberately not modelled yet.
 
 ### The end of a flight
 
-The first **crash**, or the **finish** of a [race course](races.md) (successful or failed), starts a timer of 5 s of simulated time. A pause stops it.
+The first **crash**, or the **finish** of a [race course](races.md) (successful or failed), starts a timer of 3 s of simulated time. A pause stops it.
 
-1. During the 5 s you keep flying and the recording goes on. A banner shows the reason and the seconds left.
+1. During the 3 s the aircraft still follows the sticks and the recording goes on. A banner shows the reason and the seconds left. **After a crash** the view changes to a spectator who looks at the aircraft from outside, from the side it came from and then slowly around it, whatever camera was chosen. Instruments, displays and status pills disappear. Both come back with the reset. After a finish without a crash camera and instruments stay.
 2. Then the simulation and the recording stop. The last picture stays, with a window above it: the reason of the crash or the result of the race, and the buttons **Reset** and **Menu**.
 3. The start key (**Enter**) or the [throttle gesture](races.md#2-the-start) flies again: back to the start position, then the 3 s countdown. The gesture has to begin after the window has opened. A reset (Ctrl + R) does what it does in flight: on a course the aircraft waits in the start gate, anywhere else it flies again at once.
 
-This holds in every world, with and without a course, and for our models and JSBSim.
+This holds in every world, with and without a course.
 
 After a **successful** finish crashes are ignored: no flag, no message, nothing in the log. After a failed finish they are still reported.
 
@@ -87,9 +95,9 @@ How it is computed, without touching the physics:
 | Aerosonde | 2.0 m/s | 1.0 m/s | 9 |
 | Flying wing (belly skids) | 2.0 m/s | 1.5 m/s | 12 |
 | Quad 250 (all three presets) | 3.0 m/s | 1.5 m/s | 36 |
-| C172P (ours and JSBSim's) | 3.0 m/s | 1.0 m/s | 21 |
+| C172P | 3.0 m/s | 1.0 m/s | 21 |
 
-A touchdown is reported after at least 0.5 s in the air, so bounces and taxiing don't spam events. The JSBSim reference source reports the same quantities from JSBSim's own gear properties (`gear/unit[i]/compression-velocity-fps`, `forces/fbz-gear-lbs`), so both C172s are judged identically.
+A touchdown is reported after at least 0.5 s in the air, so bounces and taxiing don't spam events.
 
 ## 3. Why sink rate first, load factor second
 
@@ -123,7 +131,8 @@ The **load backstop** catches what a per-point check misses: several points load
 | Rolling friction of a grass field, stops without a brake | done (`MU_ROLL_GRASS`, test) | one surface everywhere; friction per surface (runway, grass) with richer worlds |
 | Per-point depth and vertical speed as diagnostics, peaks over substeps | done | — |
 | Crash flag: sink per gear point, structure strike, load backstop, latched, display only | done (`sim/crash.py`, banner and pills in the viewer) | damage: **open** (later) |
-| The flight ends 5 s after a crash or the finish | done (`app/live.py`, tested; window in the viewer) | — |
+| The flight ends 3 s after a crash or the finish | done (`app/live.py`, tested; window in the viewer) | — |
+| Spectator's camera without instruments after a crash | done (`views/live.js`) | keeping clear of trees and houses |
 | Limits consistent with drop tests in both attitudes | done (test) | re-check whenever contact parameters change |
 | In-flight over-stress, gear side load, sliding speed | not built | see extensions above |
 | Calibrated, non-linear gear | not built | only if realistic g readings are wanted |

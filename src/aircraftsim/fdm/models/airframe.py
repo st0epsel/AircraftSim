@@ -482,7 +482,7 @@ class Airframe(Vehicle):
         )
         steer = jnp.clip(cmd.sticks[2], -1.0, 1.0) * self.law.wing.steer_max_frac
         f_c, m_c, normal, cinfo = contact_wrench(
-            self.contacts, rb.pos, rb.vel, rb.quat, rb.omega, steer, cmd.aux[0], env.ground_z
+            self.contacts, rb.pos, rb.vel, rb.quat, rb.omega, steer, cmd.aux[0], env.terrain
         )
         force = jnp.sum(thrust, 0) + drag + f_a + f_c + env.ext_force_b
         moment = moment + m_a + m_c + env.ext_moment_b
