@@ -1,9 +1,12 @@
-// The preview of a landscape: terrain with the aerial photo, and trees, houses, masts and cables
-// as simple shapes. Loads in a moment, for placing gates before the landscape is built.
+// The simple view of a landscape, for placing gates: terrain with the aerial photo, and trees,
+// houses, masts and cables as simple shapes. Loads in a moment and runs on small computers. It
+// reads previews and finished landscapes alike; the latter with the measured trees.
 import * as THREE from "three";
 import { obstacleBars } from "./obstacles.js";
 
 const MOST = 750; // squares of the terrain along a side
+const BLOCKS = 8, WOOD = 300, NEAR = 350; // pieces of the terrain along a side; [m] side of a piece of wood; up to where its crowns are round
+const WALL = [0.72, 0.68, 0.6], PAINT = { 1: [0.36, 0.25, 0.16], 2: [0.34, 0.16, 0.11], 3: [0.2, 0.24, 0.28], 10: [0.05, 0.07, 0.14] }; // materials of a finished house
 const Y = new THREE.Vector3(0, 1, 0);
 
 export class Plain {
@@ -27,21 +30,36 @@ export class Plain {
     for (let i = 0, q = 0; i < m; i++) for (let j = 0; j < m; j++, q += 6) { const a = i * (m + 1) + j, b = a + m + 1; index.set([a, a + 1, b, b, a + 1, b + 1], q); }
     const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.setAttribute("uv", new THREE.BufferAttribute(uv, 2)); g.setIndex(new THREE.BufferAttribute(index, 1)); g.computeVertexNormals();
     const map = new THREE.Texture(photo); map.flipY = false; map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8; map.needsUpdate = true;
-    this.group.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ map })));
+    const material = new THREE.MeshLambertMaterial({ map }), cut = (i) => Math.round(i * m / BLOCKS), p = new THREE.Vector3();
+    for (let a = 0; a < BLOCKS; a++) for (let b = 0; b < BLOCKS; b++) { // in pieces: what is behind the camera isn't drawn
+      const part = new Uint32Array(6 * (cut(a + 1) - cut(a)) * (cut(b + 1) - cut(b))), box = new THREE.Box3(), one = new THREE.BufferGeometry();
+      for (let i = cut(a), q = 0; i < cut(a + 1); i++, q += 6 * (cut(b + 1) - cut(b))) part.set(index.subarray(6 * (i * m + cut(b)), 6 * (i * m + cut(b + 1))), q);
+      for (let i = cut(a); i <= cut(a + 1); i++) for (let j = cut(b); j <= cut(b + 1); j++) box.expandByPoint(p.fromArray(pos, 3 * (i * (m + 1) + j)));
+      for (const name of ["position", "normal", "uv"]) one.setAttribute(name, g.attributes[name]);
+      one.setIndex(new THREE.BufferAttribute(part, 1)); one.boundingBox = box; one.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+      this.group.add(new THREE.Mesh(one, material));
+    }
   }
 
-  #trees(trees) {
-    const q = new THREE.Quaternion(), M = new THREE.Matrix4(), kinds = this.info.tree_kinds.map((k) => k.shape);
-    for (const [shape, geometry, color] of [["fir", new THREE.ConeGeometry(1, 1, 6).translate(0, 0.5, 0), "#3d5b3c"], ["broadleaf", new THREE.IcosahedronGeometry(0.5, 1).translate(0, 0.5, 0), "#5d8043"]]) {
-      const some = trees.filter((t) => (kinds[t.kind] === "fir") === (shape === "fir")), mesh = new THREE.InstancedMesh(geometry, new THREE.MeshLambertMaterial({ color, flatShading: true }), some.length), round = shape !== "fir";
-      some.forEach((t, i) => mesh.setMatrixAt(i, M.compose(new THREE.Vector3(t.east, t.up + 0.12 * t.height, -t.north), q, new THREE.Vector3((round ? 2 : 1) * t.crown, 0.88 * t.height, (round ? 2 : 1) * t.crown))));
-      this.group.add(mesh);
+  #trees(trees) { // in pieces of wood, with simpler crowns from afar
+    const q = new THREE.Quaternion(), M = new THREE.Matrix4(), at = new THREE.Vector3(), by = new THREE.Vector3(), fir = this.info.tree_kinds.map((k) => k.shape === "fir"), woods = new Map();
+    for (const t of trees) { const k = `${fir[t.kind]} ${Math.floor(t.east / WOOD)} ${Math.floor(t.north / WOOD)}`; if (!woods.has(k)) woods.set(k, []); woods.get(k).push(t); }
+    const cone = new THREE.ConeGeometry(1, 1, 6, 1, true).translate(0, 0.5, 0), ball = [1, 0].map((n) => new THREE.IcosahedronGeometry(0.5, n).translate(0, 0.5, 0));
+    const [dark, light] = ["#3d5b3c", "#5d8043"].map((color) => new THREE.MeshLambertMaterial({ color, flatShading: true }));
+    this.woods = [];
+    for (const [k, some] of woods) {
+      const pointed = k.startsWith("true"), mesh = new THREE.InstancedMesh(pointed ? cone : ball[0], pointed ? dark : light, some.length), wide = pointed ? 1 : 2;
+      some.forEach((t, i) => mesh.setMatrixAt(i, M.compose(at.set(t.east, t.up + 0.12 * t.height, -t.north), q, by.set(wide * t.crown, 0.88 * t.height, wide * t.crown))));
+      mesh.computeBoundingSphere(); this.group.add(mesh);
+      if (pointed) continue;
+      const far = new THREE.InstancedMesh(ball[1], light, 0); far.instanceMatrix = mesh.instanceMatrix; far.count = some.length; far.boundingSphere = mesh.boundingSphere;
+      this.group.add(far); this.woods.push([mesh, far]);
     }
   }
 
   #houses(corners) {
     const pos = new Float32Array(3 * corners.length), color = new Float32Array(3 * corners.length);
-    corners.forEach((c, i) => { pos.set([c.east, c.up, -c.north], 3 * i); color.set(c.material ? [0.34, 0.16, 0.11] : [0.72, 0.68, 0.6], 3 * i); });
+    corners.forEach((c, i) => { pos.set([c.east, c.up, -c.north], 3 * i); color.set((this.info.preview ? c.material && PAINT[2] : PAINT[c.material]) || WALL, 3 * i); });
     const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.setAttribute("color", new THREE.BufferAttribute(color, 3)); g.computeVertexNormals();
     this.group.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })));
   }
@@ -60,6 +78,6 @@ export class Plain {
     const { size } = this.info, m = this.n - 1, h = this.heights, n = this.n, f = (v) => Math.min(m - 1e-6, Math.max(0, (v / size + 0.5) * m)), i = f(-z), j = f(x), a = Math.floor(i), b = Math.floor(j), p = i - a, q = j - b;
     return (h[a * n + b] * (1 - q) + h[a * n + b + 1] * q) * (1 - p) + (h[(a + 1) * n + b] * (1 - q) + h[(a + 1) * n + b + 1] * q) * p;
   }
-  update() {}
+  update(camera) { for (const [near, far] of this.woods) { const s = near.boundingSphere; near.visible = camera.position.distanceTo(s.center) < s.radius + NEAR; far.visible = !near.visible; } }
   dispose() { this.group.traverse((o) => { o.geometry?.dispose(); if (o.isInstancedMesh) o.dispose(); if (o.material) { o.material.map?.image.close?.(); o.material.map?.dispose(); o.material.dispose(); } }); }
 }

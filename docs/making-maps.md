@@ -15,14 +15,14 @@ Switch on *File → Auto Save* in VS Code and the picture follows while you type
 | | |
 |---|---|
 | add | **Add gates**, then click on the ground, once for each. They come after the chosen gate, or last, and look along the course. Esc ends it |
-| move | drag the gate, or its arrows with **Move**; the height above the ground stays |
+| move | drag the gate, or its arrows with **Move**; the height above the ground stays. A gate never goes into the ground: it stops standing on it |
 | raise | the arrow that points up, drag the gate with Shift, or arrow up and down |
 | turn | **Rotate** (`R` switches), then drag the level ring; or arrow left and right; with Shift in larger steps |
 | tilt | **Rotate**, then drag the upright ring, so that the way through climbs or falls; or Page Up and Page Down, with Shift in larger steps. At most 80° |
 | delete | `Del` |
 | exact values, tilt, size, laps | on the right |
 
-**Looking around:** turn with the left mouse button, move with the right one, zoom with the wheel; *From above*; *Along the course* with the slider. The numbers at the bottom left are north and east under the pointer, for typing into the file. A click on something shows its line in the file.
+**Looking around:** turn with the left mouse button and move with the right one. What is under the pointer stays under it, near or far. The wheel goes to what is under the pointer, by the same share of the way with every notch. A double-click on a gate, or **Go there**, flies to it. *From above* shows everything. **Along the course** flies through all gates: Space pauses, the wheel changes the speed, the slider jumps; *Free* stops where you are, so that you can change the gate in front of you. The numbers at the bottom left are north and east under the pointer, for typing into the file. A click on something shows its line in the file.
 
 ## 2. A whole map
 

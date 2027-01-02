@@ -339,9 +339,9 @@ export function extent(w) {
 // ------------------------------------------------------------------- world
 // The review shows it as a model: without sky and trees, on a piece of ground, see-through.
 export class WorldModel {
-  // renderer: needed for landscapes. said(text): for the user, "" when it is over.
-  constructor(scene, { model = false, renderer = null, said = () => {} } = {}) {
-    Object.assign(this, { model, renderer, said, land: null, wanted: 0 });
+  // renderer: needed for landscapes. simple: finished landscapes are shown like previews, too. said(text): for the user, "" when it is over.
+  constructor(scene, { model = false, renderer = null, simple = false, said = () => {} } = {}) {
+    Object.assign(this, { model, renderer, simple, said, land: null, wanted: 0 });
     this.scene = scene;
     this.group = null;
     this.gates = [];
@@ -400,6 +400,7 @@ export class WorldModel {
     });
   }
 
+  setSimple(on) { if (on === this.simple) return; this.simple = on; if (this.world) this._landscape(this.world.landscape || null); }
   // Loads a landscape, or keeps the one that is there. Without one the map has flat ground.
   async _landscape(name) {
     this.busy = true;
@@ -408,16 +409,16 @@ export class WorldModel {
       const info = name ? await get("landscape.json") : null;
       if (info && !info.ok) throw new Error(`There is no landscape "${name}" in maps/landscapes`);
       const now = info ? await info.json() : null;
-      const key = now && `${name} ${now.revision || "preview"}`;
+      const simple = now && (now.preview || this.simple), key = now && `${name} ${now.revision || "preview"}${simple ? " simple" : ""}`;
       if (mine !== this.wanted || (now && this.land && this.land.key === key)) return;
       this._leave();
       if (!now) return;
       this.said(`Loading the landscape "${name}"…`);
       if (now.format !== FORMAT) throw new Error(`The landscape "${name}" has the format ${now.format}, needed is ${FORMAT}: make it again`);
-      const land = now.preview ? await Plain.load(get, now) : await Landscape.load(this.renderer, get);
+      const land = simple ? await Plain.load(get, now) : await Landscape.load(this.renderer, get);
       if (mine !== this.wanted) return land.dispose(); // another map was chosen in the meantime
       this.land = land; land.key = key; this.scene.add(land.group);
-      if (now.preview) { this.said(""); this.landed?.(); return; } // under the plain sky
+      if (simple) { this.said(""); this.landed?.(); return; } // under the plain sky
       const [sky, sun] = this.sky.lights, { light } = land, up = light(0, 1, 0), down = light(0, -1, 0);
       this.scene.background = null; this.scene.fog = null; // it has its own
       const as = (lamp, color, c) => { const most = Math.max(...c, 1e-3); color.setRGB(...c.map((v) => v / most)); lamp.intensity = most * Math.PI; };

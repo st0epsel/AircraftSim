@@ -33,6 +33,7 @@ from . import swiss
 
 MIN_ROOM = 3.0  # [m] between the course line and an obstacle; less where gates are small
 MAX_PICTURE = 2_000_000  # bytes
+DEEP = 0.5  # [m] a gate may stand in the ground: the editor's simple view is that much coarser
 MAX_BANK = 60.0  # [deg] in a bend at cruise speed
 Json = Annotated[dict, Body(default_factory=dict)]
 
@@ -117,7 +118,7 @@ def solid_hints(loaded: Loaded, land) -> tuple[dict, ...]:
         low = np.asarray(g.center) + 0.5 * g.height * g.under
         across = np.linspace(-0.5, 0.5, 9)[:, None] * g.width * aside + low
         deep = float((land.heights(across[:, 0], across[:, 1]) + across[:, 2]).max())
-        if deep > 0.2:
+        if deep > DEEP:
             say(i, f"gate {i} stands {deep:.1f} m deep in the ground")
             continue
         corners = [low + k * g.width * aside - h * g.height * g.under

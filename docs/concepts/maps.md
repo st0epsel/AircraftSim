@@ -122,6 +122,8 @@ Every map has one still picture, drawn by the same renderer as the flight, from 
 2. **Gates** are placed on it.
 3. **Build:** the finished landscape with full detail near the course. It takes some minutes and up to 5 GB of memory, in the background.
 
+- **The page keeps the simple view**, also after the build, because it runs on any computer. It then reads the finished landscape's terrain, photo, houses and measured trees, so heights are right. *Show built map (requires beefy PC)* draws it as in flight; the browser remembers the choice.
+- **Gates stand on the ground at the lowest:** the page lifts a gate whose lower side would be in the ground anywhere along its width. A file may still say otherwise; from 0.5 m on there is a hint.
 - **Nothing is lost:** the work happens beside the folder, and takes its place only when it is complete and valid. After an error, a cancel or the end of the program the one from before is still there.
 - **Shared landscapes** aren't built over: the map gets a new one.
 - **The format number** has to be the same in both programs. It is checked after the work and whenever a landscape is opened.
