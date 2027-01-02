@@ -4,6 +4,7 @@
 // Concept: docs/concepts/maps.md.
 import * as THREE from "three";
 import { OrbitControls } from "three/OrbitControls";
+import { TransformControls } from "three/TransformControls";
 import { api } from "./api.js";
 import { button, h } from "./editor/forms.js";
 import { nedToThree } from "./frames.js";
@@ -14,6 +15,7 @@ const DEG = 180 / Math.PI;
 const LIFT = 3; // [m] from the ground to the lower side of a new gate
 const m = (v) => +Number(v).toFixed(2);
 const turned = (deg) => +(((deg % 360) + 360) % 360).toFixed(1);
+const lean = (g, deg) => { const v = m(Math.max(-80, Math.min(80, deg))); if (v) g.tilt = v; else delete g.tilt; }; // the limits of the file format
 const angle = (rad) => m(((rad * DEG) % 360 + 360) % 360);
 let page = null;
 
@@ -52,11 +54,12 @@ class MapPage {
     this.views = { free: button("Free", () => this.view("free")), above: button("From above", () => this.view("above")), course: button("Along the course", () => this.view("course")) };
     this.grid = h("input", { type: "checkbox", checked: true, onchange: () => { if (this.help) this.help.visible = this.grid.checked; } });
     this.adding = button("Add gates", () => this.add(!this.placing), { title: "Then click on the ground, once for each gate. Esc ends it" });
+    this.tools = { translate: button("Move", () => this.setTool("translate"), { title: "Arrows on the chosen gate (R)" }), rotate: button("Rotate", () => this.setTool("rotate"), { title: "Rings on the chosen gate: turn and tilt it (R)" }) };
     this.undoButton = button("Undo", () => this.undo(), { title: "The last change of the gates (Ctrl+Z)" });
     this.flyButton = button("Fly this map", () => this.fly(), { class: "ed-button go" });
     this.side = h("div", { class: "dg-side ed-form" });
     this.box = h("div", { id: "map-page", class: "hidden" },
-      h("div", { class: "dg-top" }, button("← Back", () => this.close()), this.title, this.state, this.adding, this.undoButton, h("span", { class: "dg-gap" }), ...Object.values(this.views), this.course, h("label", { class: "mp-grid" }, this.grid, "Grid"), this.flyButton),
+      h("div", { class: "dg-top" }, button("← Back", () => this.close()), this.title, this.state, this.adding, ...Object.values(this.tools), this.undoButton, h("span", { class: "dg-gap" }), ...Object.values(this.views), this.course, h("label", { class: "mp-grid" }, this.grid, "Grid"), this.flyButton),
       this.stage, this.side);
     this.stage.append(this.under);
     document.body.append(this.box);
@@ -75,11 +78,23 @@ class MapPage {
     this.canvas.addEventListener("pointerdown", (e) => { from = [e.clientX, e.clientY]; if (e.button === 0 && !this.placing) this._grab(e); }, true); // before the camera gets it
     this.canvas.addEventListener("pointerup", (e) => {
       const still = from && Math.hypot(e.clientX - from[0], e.clientY - from[1]) < 4; from = null;
+      if (this.handles.dragging) return; // it ends the drag itself, after this
       if (this.held) this._drop(still); else if (still && e.button === 0) { if (this.placing) this._place(e); else this.select(this._hit(e).thing); }
     });
-    this.canvas.addEventListener("pointercancel", () => { if (this.held) this._drop(true); });
-    this.canvas.addEventListener("pointermove", (e) => { this.pointer = e; if (this.held && from && Math.hypot(e.clientX - from[0], e.clientY - from[1]) >= 4) this.held.moved = true; if (this.held && this.held.moved) this._pull(e); });
+    this.canvas.addEventListener("pointercancel", () => { if (!this.held) return; this._giveUp(); this._show(this.world, this.lines); });
+    this.canvas.addEventListener("pointermove", (e) => { this.pointer = e; if (this.handles.dragging) return; if (this.held && from && Math.hypot(e.clientX - from[0], e.clientY - from[1]) >= 4) this.held.moved = true; if (this.held && this.held.moved) this._pull(e); });
     this.canvas.addEventListener("pointerleave", () => { this.pointer = null; this.under.textContent = ""; });
+    // The same arrows and rings as for the parts of an aircraft. They hold on to a point of their
+    // own that only has the gate's heading: one ring turns about the vertical, one tilts.
+    this.grip = new THREE.Object3D(); this.scene.add(this.grip);
+    this.handles = new TransformControls(this.camera, this.canvas);
+    this.handles.setTranslationSnap(0.1); this.handles.setRotationSnap(1 / DEG); this.handles.setSize(0.75);
+    this.scene.add(this.handles.getHelper());
+    this.handles.addEventListener("dragging-changed", (e) => {
+      if (e.value) { this._hold("handles", this.chosen.i); this.orbit.enabled = false; } else if (this.held) this._drop(false);
+    });
+    this.handles.addEventListener("objectChange", () => { if (this.held) { this.held.moved = true; this._pulled(); } });
+    this.setTool("translate");
     new ResizeObserver(() => this._size()).observe(this.stage);
   }
   get on() { return !this.box.classList.contains("hidden"); }
@@ -102,11 +117,11 @@ class MapPage {
   async close() {
     clearInterval(this.timer);
     clearTimeout(this.later);
-    if (this.held) this._drop(true);
+    if (this.held) this._giveUp();
     // The picture for the start window, as long as everything is loaded.
     const { info, world, model } = this;
     if (world && info && info.valid && !info.picture && (!world.landscape || model.land)) {
-      this._unmark(() => true); if (this.help) this.help.visible = false; if (this.handle) this.handle.visible = false;
+      this._unmark(() => true); if (this.help) this.help.visible = false; this._handle(null);
       await takePicture(this.renderer, this.scene, model).catch((e) => console.warn("picture failed", e));
       if (this.help) this.help.visible = this.grid.checked;
     }
@@ -206,6 +221,7 @@ class MapPage {
     this.course.classList.toggle("hidden", mode !== "course");
     this.orbit.enabled = mode !== "course";
     if (!this.world) return;
+    this._handle(this.chosen && this.chosen.gate ? this.chosen.i : null);
     if (mode === "course") this.along(this.course.value / 1000);
     else if (mode === "above" || before !== "free") this._fit(mode === "above");
   }
@@ -224,7 +240,6 @@ class MapPage {
     const low = this.model.ground(this.camera.position.x, this.camera.position.z) + 0.5;
     if (this.camera.position.y < low) this.camera.position.y = low;
     this.model.update(dt, this.camera.position);
-    if (this.handle) this.handle.scale.setScalar(Math.max(1, 0.07 * this.camera.position.distanceTo(this.handle.position) / this.handle.userData.far)); // never too small to take
     this._unmark((k) => k.until && k.until < now);
     for (const k of this.marks) if (k.until) k.lines.material.opacity = Math.min(1, (k.until - now) / 1000);
     if (this.pointer) { this._where(this.pointer); this.pointer = null; }
@@ -294,13 +309,13 @@ class MapPage {
   async _save(gates, laps = this.laps, step = true) {
     if (this.saving) return;
     const was = { gates: this.raw, laps: this.laps };
-    this.saving = this.mine = true;
+    this.saving = this.mine = true; this.handles.enabled = false;
     try {
       const info = await api(`${this.path}/gates`, { method: "PUT", json: { gates, laps, seen: this.world.revision } });
       if (step) this.past.push(was);
       this.note = ""; this.last = ""; this._take(info);
     } catch (e) { this.note = e.message; this._show(this.world, this.lines); this._side(); }
-    this.saving = this.mine = false;
+    this.saving = this.mine = false; this.handles.enabled = true;
   }
   undo() { const last = this.past.pop(); if (last) this._save(last.gates, last.laps, false); }
   change(i, fn) { const gates = structuredClone(this.raw); fn(gates[i]); this._save(gates); }
@@ -312,24 +327,30 @@ class MapPage {
   key(e) {
     if (e.key === "Escape") { if (this.placing) this.add(false); else this.select(null); return true; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { this.undo(); return true; }
-    if (e.ctrlKey || e.metaKey || e.altKey || !this.chosen || !this.chosen.gate || !this._may()) return false;
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "r") { if (!this.held) this.setTool(this.handles.mode === "rotate" ? "translate" : "rotate"); return true; }
+    if (this.held || e.ctrlKey || e.metaKey || e.altKey || !this.chosen || !this.chosen.gate || !this._may()) return false;
     const { i } = this.chosen, far = e.shiftKey ? 5 : 1;
     if (e.key === "Delete") { this.remove(); return true; }
-    const go = { ArrowLeft: (g) => { g.heading = turned(g.heading - 5 * far); }, ArrowRight: (g) => { g.heading = turned(g.heading + 5 * far); }, ArrowUp: (g) => { g.at[2] = m(g.at[2] + far); }, ArrowDown: (g) => { g.at[2] = m(g.at[2] - far); } }[e.key];
+    const go = { ArrowLeft: (g) => { g.heading = turned(g.heading - 5 * far); }, ArrowRight: (g) => { g.heading = turned(g.heading + 5 * far); }, ArrowUp: (g) => { g.at[2] = m(g.at[2] + far); }, ArrowDown: (g) => { g.at[2] = m(g.at[2] - far); }, PageUp: (g) => lean(g, (g.tilt || 0) + 5 * far), PageDown: (g) => lean(g, (g.tilt || 0) - 5 * far) }[e.key];
     if (go) this.change(i, go);
     return !!go;
   }
-  // Dragging: a gate keeps its height above the ground; with Shift it goes up and down; the ball
-  // in front of it turns it.
+  setTool(tool) { // "translate" or "rotate"
+    this.handles.setMode(tool);
+    for (const axis of ["Y", "Z"]) this.handles[`show${axis}`] = tool === "translate" || axis === "Y"; // a gate doesn't roll
+    this.handles.setSpace(tool === "rotate" ? "local" : "world");
+    for (const [k, b] of Object.entries(this.tools)) b.classList.toggle("active", k === tool);
+  }
+  // Dragging the gate itself: it keeps its height above the ground; with Shift it goes up and down.
   _grab(e) {
-    if (!this._may() || this.saving || this.mode === "course") return;
+    if (!this._may() || this.saving || this.mode === "course" || this.handles.axis) return; // on an arrow or a ring
     this._aim(e);
-    if (this.handle && this.ray.intersectObject(this.handle, true).length) this._hold("turn", this.chosen.i);
-    else { const { thing } = this._hit(e); if (thing && thing.gate) this._hold(e.shiftKey ? "raise" : "move", thing.i); }
-    if (!this.held) return;
+    const { thing } = this._hit(e);
+    if (!thing || !thing.gate) return;
+    this._hold(e.shiftKey ? "raise" : "move", thing.i);
     this.orbit.enabled = false; this.canvas.setPointerCapture(e.pointerId);
     const g = this.held.gate, p = this.model.gates[this.held.i].position; // where it was taken, so that it doesn't jump
-    const hit = this.held.how === "raise" ? this._upright(p) : this.held.how === "move" ? this._ground(g.at[2] - this._up(...g.at)) : null;
+    const hit = this.held.how === "raise" ? this._upright(p) : this._ground(g.at[2] - this._up(...g.at));
     this.held.off = hit ? p.clone().sub(hit) : new THREE.Vector3();
   }
   _hold(how, i) { this.held = { how, i, gate: structuredClone(this.raw[i]), moved: false }; }
@@ -338,18 +359,28 @@ class MapPage {
     const { how, i, gate, off } = this.held, mesh = this.model.gates[i], start = this.raw[i];
     this._aim(e);
     if (how === "move") {
-      const lift = start.at[2] - this._up(...start.at), p = this._ground(lift);
+      const p = this._ground(start.at[2] - this._up(...start.at));
       if (!p || p.distanceTo(mesh.position) > 2000) return;
-      const north = m(-(p.z + off.z)), east = m(p.x + off.x);
-      gate.at = [north, east, m(this._up(north, east) + lift)];
-    } else if (how === "raise") { const p = this._upright(mesh.position); if (p) gate.at[2] = m(p.y + off.y); } else {
-      const p = this.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -mesh.position.y), new THREE.Vector3());
-      if (p) gate.heading = turned(Math.atan2(p.x - mesh.position.x, -(p.z - mesh.position.z)) * DEG);
-    }
-    mesh.position.set(gate.at[1], gate.at[2], -gate.at[0]); mesh.rotation.y = -gate.heading / DEG;
-    this._unmark(() => true); this._handle(i, gate);
-    this.under.textContent = `gate ${i}: north ${gate.at[0]}, east ${gate.at[1]}, up ${gate.at[2]} (${m(gate.at[2] - this._up(...gate.at))} above the ground), heading ${gate.heading}°`;
+      this._along(gate, start, -(p.z + off.z), p.x + off.x);
+    } else { const p = this._upright(mesh.position); if (p) gate.at[2] = m(p.y + off.y); }
+    this._moved();
   }
+  _along(gate, start, north, east) { gate.at = [m(north), m(east), m(this._up(north, east) + start.at[2] - this._up(...start.at))]; }
+  _pulled() { // by an arrow or a ring
+    const { i, gate } = this.held, start = this.raw[i], { axis, mode, rotationAngle } = this.handles, p = this.grip.position;
+    if (mode === "rotate") { if (axis === "X") lean(gate, (start.tilt || 0) + rotationAngle * DEG); else gate.heading = turned(start.heading - rotationAngle * DEG); }
+    else if (axis.includes("Y")) gate.at = [m(-p.z), m(p.x), m(p.y)];
+    else this._along(gate, start, -p.z, p.x);
+    this._moved();
+  }
+  _moved() { // shows the gate that is held where it is now
+    const { i, gate } = this.held, mesh = this.model.gates[i];
+    mesh.position.set(gate.at[1], gate.at[2], -gate.at[0]); mesh.rotation.set((gate.tilt || 0) / DEG, -gate.heading / DEG, 0, "YXZ");
+    this._unmark(() => true);
+    if (this.held.how === "handles") this._put(gate); else this._handle(null);
+    this.under.textContent = `gate ${i}: north ${gate.at[0]}, east ${gate.at[1]}, up ${gate.at[2]} (${m(gate.at[2] - this._up(...gate.at))} above the ground), heading ${gate.heading}°, tilt ${gate.tilt || 0}°`;
+  }
+  _giveUp() { this.held.moved = false; if (this.handles.dragging) this.handles.pointerUp(null); else this._drop(true); } // nothing is saved
   _drop(still) {
     const { i, gate, moved } = this.held;
     this.held = null; this.orbit.enabled = this.mode !== "course";
@@ -358,13 +389,10 @@ class MapPage {
     this.chosen = { i, gate: true };
     this._save(gates);
   }
-  _handle(i, gate = null) { // the ball in front of the chosen gate
-    if (this.handle) { this.scene.remove(this.handle); this.handle.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); }); this.handle = null; }
-    if (i === null || !this._may() || !this.model.gates[i]) return;
-    const g = this.world.gates[i], mesh = this.model.gates[i], heading = gate ? gate.heading / DEG : g.heading, far = 1.1 * g.width, grp = (this.handle = new THREE.Group()), look = new THREE.MeshBasicMaterial({ color: "#ffe14d", depthTest: false, transparent: true });
-    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.11 * g.width, 16, 12), look), bar = new THREE.Mesh(new THREE.CylinderGeometry(0.015 * g.width, 0.015 * g.width, far, 6), look);
-    ball.position.z = -far; bar.position.z = -far / 2; bar.rotation.x = Math.PI / 2; ball.renderOrder = bar.renderOrder = 16;
-    grp.userData.far = far; grp.add(ball, bar); grp.position.copy(mesh.position); grp.rotation.y = -heading; this.scene.add(grp); grp.updateMatrixWorld(true);
+  _put(gate) { this.grip.position.set(gate.at[1], gate.at[2], -gate.at[0]); this.grip.rotation.set(0, -gate.heading / DEG, 0); }
+  _handle(i) { // arrows or rings on the chosen gate
+    if (i === null || !this._may() || !this.raw[i] || this.mode === "course") { this.handles.detach(); return; }
+    this._put(this.raw[i]); this.handles.attach(this.grip);
   }
 
   _where(e) {
@@ -409,10 +437,10 @@ class MapPage {
     return [
       this._number("North", "m", g.at[0], 1, own((x, v) => { x.at[0] = v; })), this._number("East", "m", g.at[1], 1, own((x, v) => { x.at[1] = v; })),
       this._number("Above the ground", "m", m(g.at[2] - this._up(...g.at)), 0.5, own((x, v) => { x.at[2] = m(v + this._up(...x.at)); })),
-      this._number("Heading", "°", g.heading, 5, own((x, v) => { x.heading = turned(v); })), this._number("Climb", "°", g.tilt || 0, 5, own((x, v) => { if (v) x.tilt = v; else delete x.tilt; })),
+      this._number("Heading", "°", g.heading, 5, own((x, v) => { x.heading = turned(v); })), this._number("Tilt", "°, up: climbs", g.tilt || 0, 5, own(lean)),
       this._number("Width", "m", size[0], 0.5, own((x, v) => { x.size = [v, size[1]]; })), this._number("Height", "m", size[1], 0.5, own((x, v) => { x.size = [size[0], v]; })),
       h("div", { class: "btnrow" }, button("Delete this gate", () => this.remove(), { disabled: !this._may(), class: "ed-button danger" })),
-      h("p", { class: "hint", text: "Drag the gate to move it, with Shift to raise it, its yellow ball to turn it. Arrow keys turn and raise it, too." }),
+      h("p", { class: "hint", text: "Drag its arrows to move it, its rings to turn and tilt it (R switches), or the gate itself: with Shift that raises it. Arrow keys turn and raise it, Page Up and Page Down tilt it." }),
     ];
   }
   _swiss() { // the landscape and its build

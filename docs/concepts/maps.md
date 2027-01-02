@@ -134,7 +134,7 @@ Every map has one still picture, drawn by the same renderer as the flight, from 
 | All maps as files, rules, checks with line numbers, schema | done (tested) | — |
 | Last valid version, reverts | done (tested) | — |
 | Page that follows the file, hints | done (tested) | — |
-| Gates: add, drag, turn, raise, tilt, delete, undo with the mouse | done (file and routes tested) | — |
+| Gates: add, drag, turn, raise, tilt, delete, undo with the mouse or keys | done (file and routes tested) | — |
 | Moving other objects with the mouse | — | not wanted for now |
 | Landscapes from swissloader: preview, build, cancel | done (tested with a stand-in) | version pinned as an optional dependency, once swissloader has one |
 | A picture for every map | done (tested) | — |
